@@ -190,7 +190,7 @@ column names the milestone that writes it.
 | 4 | One Buildroot board folder per machine; hardware found at boot (uplink by name pattern and carrier, partitions by label) | A new machine needs one new folder, not code changes | |
 | 5 | Go for `feniced` and `fenice`, with `CGO_ENABLED=0` | Pure-Go netlink, nftables and SQLite; static binaries; easy cross-builds from the Mac | M0 |
 | 6 | Our own small Firecracker API client, no SDK | `firecracker-go-sdk` was archived on 2026-11-10; we need about 10 calls | |
-| 7 | API: Connect + protobuf, package `fenice.v1`, declarative spec and status with a reconcile loop, a `host` field on every resource, a request id on every change | Typed clients, curl still works, self-repair after crashes | M0 |
+| 7 | API: Connect (connect-go v2) + protobuf, package `fenice.v1`, breaking-change check `WIRE_JSON`, declarative spec and status with a reconcile loop, a `host` field on every resource, a request id on every change | Typed clients, curl still works, self-repair after crashes | M0 |
 | 8 | State in SQLite (`modernc.org/sqlite`); `feniced` adopts running VMs after a restart; a copy of the database before every schema migration | No cgo; a rollback must find a database it can read | |
 | 9 | Routed network: one `/30` per VM in its own netns, NAT out; `inet` tables with default drop; drop all private, link-local, CGNAT and multicast destinations; one source-address rule per TAP; IPv6 off on every VM-facing interface | A shared bridge needs many defenses on the LAN; these close the remaining leaks | M2 |
 | 10 | The Mac reaches the VMs through a route on the Mac (`networksetup -setadditionalroutes`) | The home router cannot set static routes; only the Mac gets access | |
@@ -202,7 +202,7 @@ column names the milestone that writes it.
 | 16 | Claude Code: a separate `/login` with the subscription in each VM (it works over SSH: a URL to open on the Mac and a code to paste back); the CLI reads `claude auth status --text` over SSH, shows when each login ends, and warns before it does. Logins end after a fixed time (reportedly about 30 days) and use does not extend them | No shared long-lived token; `claude setup-token` would put a one-year secret that cannot be renewed in every VM; API keys cost too much | |
 | 17 | No guest agent in v1 | Crash-consistent backups and pre-boot setup cover v1; one program fewer to secure | |
 | 18 | Backups: pause, XFS reflink copy, resume, then restic to `rest-server --append-only --private-repos --tls` in a container on the NAS; the VM spec goes into the backup; the restic password is made on the Mac and kept in the password manager; prune runs only on the NAS, with `--keep-within` rules only | The host can add backups but not delete them; a lost host does not lose the backups | |
-| 19 | `feniced` and the CLI authenticate with pinned Ed25519 keys over TLS, like SSH; no CA, no expiring certificates | Nothing expires and locks you out; a CA key beside the client key added nothing | M0 |
+| 19 | `feniced` and the CLI authenticate with pinned Ed25519 keys over TLS 1.3, like SSH; no CA, no expiring certificates. The pin is checked in `tls.Config.VerifyConnection`, which also runs on resumed sessions, never in `VerifyPeerCertificate` (`docs/research/connect-buf-api.md`) | Nothing expires and locks you out; a CA key beside the client key added nothing | M0 |
 | 20 | Host updates: one EFI partition per slot; the new slot boots once with `BootNext`; it becomes the default only after `fenice host confirm` from the Mac within 10 minutes, otherwise the host reboots into the old slot; `panic=10` on the built-in command line; hardware watchdog where it works | A local health check cannot see "the Mac cannot reach me"; one partition per slot survives a power cut during an update | M1b |
 | 21 | Update images are accepted only with a valid GitHub attestation and a signature made with the Mac's key; the host checks the signature, the CLI checks both | A VM that can push to this repository cannot get an image onto the host | |
 | 22 | The repository lives in the `plumarius` organization. VM tokens for it belong to a separate machine account, `fenice-dev`: an organization member with the write role and no ruleset bypass. The owner is an organization admin and keeps the bypass. Rulesets protect `main` and `v*` tags; immutable releases are on | fenice is developed inside a fenice VM, whose token has Contents write. A fine-grained token can only reach repositories of its own account or of an organization the account belongs to, and an owner's token carries the owner's bypass (question 8) | M0 |
@@ -271,8 +271,10 @@ fenice/
     network/  store/  backup/  image/
     model/               # Spec, Status, VM: plain Go types with no dependencies
     keys/  version/      # pinned Ed25519 keys; the build version
-  api/fenice/v1/*.proto  # buf.yaml, buf.gen.yaml
-  tools/go.mod           # pinned Go tools (buf, protoc plugins), run with `go tool -modfile=tools/go.mod`
+  buf.yaml  buf.gen.yaml # at the root; the buf module is api/
+  api/fenice/v1/*.proto
+  tools/buf/go.mod       # buf alone, run with `go tool -modfile=tools/buf/go.mod buf`
+  tools/protoc/go.mod    # protoc-gen-go and protoc-gen-connect-go
   os/                    # Buildroot BR2_EXTERNAL tree, name FENICE
     external.desc  Config.in  external.mk
     configs/             # qemu_test_defconfig, dell_precision_5540_defconfig, rescue_defconfig
@@ -346,7 +348,9 @@ fenice/
   weekly. Locally with `make test`.
 - Every job: minimal `permissions`, actions pinned to a commit SHA with a
   version comment, `persist-credentials: false`, a timeout.
-- Dependabot weekly for gomod and github-actions, 7-day cooldown.
+- Dependabot weekly for gomod and github-actions, 7-day cooldown. It does not
+  update the tool modfiles yet (no support for the `tool` directive); they
+  are updated by hand.
 
 ### Releases
 
