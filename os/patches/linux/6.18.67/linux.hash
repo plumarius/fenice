@@ -1,0 +1,3 @@
+# From https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc, signed by
+# the kernel.org checksum autosigner (B8868C80BA62A1FFFAF5FDA9632D3A06589DA6B1).
+sha256  5101aecb9198c8153f6915b5f5186333b8e5f01b7f19ae465f39c14dc3a0a54c  linux-6.18.67.tar.xz

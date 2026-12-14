@@ -1,0 +1,26 @@
+#!/bin/sh
+# Downloads a Buildroot release into a cache folder and checks its SHA-256.
+# Usage: fetch-buildroot VERSION SHA256 CACHE_DIR
+set -eu
+
+version=$1
+sha256=$2
+cache=$3
+tarball="$cache/buildroot-$version.tar.xz"
+
+mkdir -p "$cache"
+if [ ! -f "$tarball" ]; then
+	curl -fsSL -o "$tarball.part" "https://buildroot.org/downloads/buildroot-$version.tar.xz"
+	mv "$tarball.part" "$tarball"
+fi
+
+if ! echo "$sha256  $tarball" | sha256sum -c --quiet; then
+	echo "fetch-buildroot: $tarball does not match the pinned SHA-256; deleting it" >&2
+	rm -f "$tarball"
+	exit 1
+fi
+
+rm -rf "$cache/buildroot-$version.tmp"
+mkdir "$cache/buildroot-$version.tmp"
+tar -xJf "$tarball" -C "$cache/buildroot-$version.tmp" --strip-components=1
+mv "$cache/buildroot-$version.tmp" "$cache/buildroot-$version"

@@ -281,8 +281,9 @@ fenice/
     board/               # common/, qemu-test/, dell-precision-5540/, rescue/
     kernel/              # fragments by feature: kvm, hardening, efi, net, microcode, ...
     package/             # feniced, firecracker (pinned version and hash)
-    patches/
-  buildroot/             # not in git; the Makefile downloads the pinned release and checks its hash
+    patches/             # also the hashes of pinned packages, such as the kernel
+                         # (Buildroot itself is not in git: the Makefile downloads the pinned
+                         #  release into ~/.cache/fenice on the build machine and checks its hash)
   guest/
     kernel/              # Firecracker's CI config for the same LTS + Docker options
     rootfs/debian/       # mmdebstrap script and overlay for the minimal base image
