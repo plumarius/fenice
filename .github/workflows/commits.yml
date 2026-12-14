@@ -1,0 +1,37 @@
+name: Commits
+
+# A separate workflow, because it must also run when the pull request title
+# is edited: the squash merge uses the title as the commit subject on main.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: commits-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  subjects:
+    name: commit subjects
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # The title and the SHAs reach the shell only as environment variables,
+      # never as expressions inside the script.
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          status=0
+          scripts/check-commits --subject "$TITLE" || status=1
+          scripts/check-commits "$BASE..$HEAD" || status=1
+          exit "$status"

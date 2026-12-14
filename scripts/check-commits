@@ -1,0 +1,58 @@
+#!/bin/sh
+# Checks that commit subjects follow Conventional Commits (PLAN.md section 6).
+#
+# Usage:
+#   check-commits --subject TEXT    check one subject, such as a pull request title
+#   check-commits RANGE...          check every commit that git log RANGE... lists
+#
+# Examples:
+#   scripts/check-commits origin/main..HEAD
+#   scripts/check-commits --subject 'feat(cli): print the version'
+#
+# A good subject is "type(scope)!: description", where the scope and the "!"
+# are optional. Merge commits are skipped: main takes only squash merges, so
+# they never reach it.
+set -eu
+
+types='build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
+pattern="^($types)(\\([a-z0-9][a-z0-9-]*\\))?!?: ([^ .]|[^ ].*[^.])\$"
+max=72
+
+# check SUBJECT NAME: prints a problem and returns 1 if SUBJECT is bad.
+check() {
+	if ! printf '%s\n' "$1" | grep -Eq "$pattern"; then
+		echo "check-commits: $2: \"$1\"" >&2
+		echo "  want \"type(scope): description\", type one of: $(echo "$types" | tr '|' ' ')" >&2
+		echo "  the scope is optional and lowercase; the description does not end with a period" >&2
+		return 1
+	fi
+	if [ "${#1}" -gt "$max" ]; then
+		echo "check-commits: $2: \"$1\"" >&2
+		echo "  the subject has ${#1} characters; at most $max are allowed" >&2
+		return 1
+	fi
+}
+
+if [ "$#" -eq 0 ]; then
+	echo "usage: check-commits --subject TEXT | check-commits RANGE..." >&2
+	exit 2
+fi
+
+if [ "$1" = "--subject" ]; then
+	if [ "$#" -ne 2 ]; then
+		echo "usage: check-commits --subject TEXT" >&2
+		exit 2
+	fi
+	check "$2" "subject"
+	exit
+fi
+
+log=$(git log --no-merges --format='%h %s' "$@")
+bad=0
+while IFS= read -r line; do
+	[ -n "$line" ] || continue
+	check "${line#* }" "commit ${line%% *}" || bad=1
+done <<END
+$log
+END
+exit "$bad"

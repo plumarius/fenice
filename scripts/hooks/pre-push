@@ -1,0 +1,22 @@
+#!/bin/sh
+# Checks the subjects of the commits being pushed (scripts/check-commits).
+# Install it once per clone; worktrees share the setting:
+#   git config core.hooksPath scripts/hooks
+set -eu
+
+root=$(git rev-parse --show-toplevel)
+
+# git writes one line per ref: <local ref> <local oid> <remote ref> <remote oid>
+while read -r _ local_oid _ remote_oid; do
+	case "$local_oid" in
+	*[!0]*) ;;
+	*) continue ;; # deleting a remote ref: nothing to check
+	esac
+	if git cat-file -e "$remote_oid^{commit}" 2>/dev/null; then
+		"$root/scripts/check-commits" "$remote_oid..$local_oid"
+	else
+		# A new remote branch, or a remote commit this clone does not have:
+		# check the commits that no remote-tracking branch has yet.
+		"$root/scripts/check-commits" "$local_oid" --not --remotes
+	fi
+done
