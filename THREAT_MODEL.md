@@ -81,7 +81,9 @@ What is left:
 | Threat | Control | When |
 |---|---|---|
 | Another device on the home network talks to `feniced` | nftables lets only the Mac's address reach its port | M3 |
-| Someone fakes the Mac's address, or sits in the middle | TLS 1.3 with pinned Ed25519 keys on both sides, like SSH; no CA and nothing that expires (decision 19) | M3 |
+| Someone fakes the Mac's address, or sits in the middle | TLS 1.3 with pinned keys on both sides, like SSH; no CA and nothing that expires (decision 19) | M3 |
+| Recorded traffic is decrypted later by a quantum computer | Go's default hybrid post-quantum key exchange (`X25519MLKEM768`) stays on, and a test checks it (decision 19) | M3 |
+| A quantum computer forges the pinned key | ML-DSA keys, or Ed25519 replaced by ML-DSA before 2030, when NIST deprecates EdDSA (decision 19) | M3 |
 | A removed client comes back through TLS session resumption | The pin is checked in `tls.Config.VerifyConnection`, which also runs on resumed sessions, never in `VerifyPeerCertificate` (decision 19) | M3 |
 | A VM talks to `feniced` | VMs reach the Host only on DNS (section 1) | M2 |
 
