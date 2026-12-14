@@ -1,6 +1,8 @@
 #!/bin/sh
 # Creates the OrbStack Linux machine that builds the host OS on a Mac, and
-# installs the packages Buildroot and the boot test need.
+# installs the packages Buildroot and the boot test need. flex, bison and the
+# x86_64 cross compiler are for scripts/resolve-kernel-config, which runs the
+# kernel's own config tools outside Buildroot.
 # Usage: build-machine NAME (the Makefile passes BUILD_MACHINE: make build-machine)
 set -eu
 
@@ -12,4 +14,5 @@ fi
 orb -m "$name" sudo apt-get update -qq
 orb -m "$name" sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
 	build-essential file wget curl cpio unzip rsync bc git python3 perl \
-	libncurses-dev xz-utils qemu-system-x86 ovmf
+	libncurses-dev xz-utils qemu-system-x86 ovmf \
+	flex bison gcc-x86-64-linux-gnu

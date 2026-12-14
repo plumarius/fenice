@@ -254,7 +254,7 @@ fenice/
   AGENTS.md  CLAUDE.md (@AGENTS.md)
   README.md  LICENSE (MIT)  SECURITY.md  THREAT_MODEL.md  GLOSSARY.md
   CHANGELOG.md  CONTRIBUTING.md  CODE_OF_CONDUCT.md
-  Makefile               # entry point: make cli, agent, check, generate, os BOARD=..., rescue, guest-image, test, release
+  Makefile               # entry point: make cli, agent, check, generate, os BOARD=..., kernel-config BOARD=..., rescue, guest-image, test, release
   go.mod  go.sum         # one Go module: github.com/plumarius/fenice
   release-please-config.json  .release-please-manifest.json
   cmd/
@@ -280,6 +280,7 @@ fenice/
     configs/             # qemu_test_defconfig, dell_precision_5540_defconfig, rescue_defconfig
     board/               # common/, qemu-test/, dell-precision-5540/, rescue/
     kernel/              # fragments by feature: kvm, hardening, efi, net, microcode, ...
+                         # and rules.txt, the rules for the final config (check-kernel-config)
     package/             # feniced, firecracker (pinned version and hash)
     patches/             # also the hashes of pinned packages, such as the kernel
                          # (Buildroot itself is not in git: the Makefile downloads the pinned

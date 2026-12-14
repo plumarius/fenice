@@ -72,3 +72,22 @@ jobs:
       - env:
           AGAINST: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: go tool -modfile=tools/buf/go.mod buf breaking --against ".git#ref=${AGAINST}"
+
+  kernel-config:
+    name: kernel config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The kernel's config tools need flex and bison; install them only if
+      # the runner image lacks them.
+      - run: |
+          if ! command -v flex >/dev/null || ! command -v bison >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends flex bison
+          fi
+      - run: make kernel-config BOARD=qemu-test

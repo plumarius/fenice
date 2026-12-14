@@ -1,0 +1,80 @@
+#!/bin/sh
+# Makes the kernel .config of a board without building anything, for
+# scripts/check-kernel-config in CI. It follows Buildroot's steps: the arch
+# default config, then the board's fragments with merge_config.sh -m, then
+# olddefconfig, which resolves the dependencies.
+#
+# Usage: resolve-kernel-config DEFCONFIG CACHE_DIR OUT
+#   DEFCONFIG  a Buildroot defconfig in os/configs
+#   CACHE_DIR  downloads go to CACHE_DIR/dl/linux (Buildroot's layout, so a
+#              tarball that Buildroot fetched is used again)
+#   OUT        where to write the .config
+#
+# The result can differ a little from the real build: Buildroot also changes
+# a few options itself (for example CONFIG_INITRAMFS_SOURCE), and its own
+# compiler can differ from this one. The real build checks its own .config
+# too (make os).
+set -eu
+
+if [ "$#" -ne 3 ]; then
+	echo "usage: resolve-kernel-config DEFCONFIG CACHE_DIR OUT" >&2
+	exit 2
+fi
+defconfig=$1
+cache=$2
+out=$3
+os=$(cd "$(dirname "$defconfig")/.." && pwd)
+
+value() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$defconfig"; }
+
+if [ "$(value BR2_x86_64)" != y ] || [ "$(value BR2_LINUX_KERNEL_USE_ARCH_DEFAULT_CONFIG)" != y ]; then
+	echo "resolve-kernel-config: $defconfig: only x86_64 with the arch default config is supported" >&2
+	exit 2
+fi
+version=$(value BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE)
+fragments=$(value BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES | sed "s|\$(BR2_EXTERNAL_FENICE_PATH)|$os|g")
+tarball="linux-$version.tar.xz"
+sha256=$(awk -v f="$tarball" '$1 == "sha256" && $3 == f { print $2 }' "$os/patches/linux/$version/linux.hash")
+if [ -z "$sha256" ]; then
+	echo "resolve-kernel-config: no sha256 for $tarball in os/patches/linux/$version/linux.hash" >&2
+	exit 2
+fi
+
+dl="$cache/dl/linux"
+mkdir -p "$dl"
+if [ ! -f "$dl/$tarball" ]; then
+	curl -fsSL -o "$dl/$tarball.part" "https://cdn.kernel.org/pub/linux/kernel/v${version%%.*}.x/$tarball"
+	mv "$dl/$tarball.part" "$dl/$tarball"
+fi
+if ! echo "$sha256  $dl/$tarball" | sha256sum -c --quiet; then
+	echo "resolve-kernel-config: $dl/$tarball does not match the pinned SHA-256; deleting it" >&2
+	rm -f "$dl/$tarball"
+	exit 1
+fi
+
+# The source is extracted once per version and never changed: the config
+# is made in a separate output folder.
+src="$cache/kernel-config/linux-$version"
+if [ ! -f "$src/.fenice-extracted" ]; then
+	rm -rf "$src"
+	mkdir -p "$src"
+	tar -xJf "$dl/$tarball" -C "$src" --strip-components=1
+	touch "$src/.fenice-extracted"
+fi
+
+# Outside x86_64, use the cross compiler (Kconfig asks the compiler what it
+# supports, so the host compiler of another arch would give wrong answers).
+cross=
+if [ "$(uname -m)" != x86_64 ]; then
+	cross=x86_64-linux-gnu-
+fi
+
+build=$(mktemp -d)
+trap 'rm -rf "$build"' EXIT
+kmake() { make -s -C "$src" O="$build" ARCH=x86_64 CROSS_COMPILE="$cross" "$@"; }
+kmake defconfig
+# shellcheck disable=SC2086 # the fragment list is split on spaces on purpose
+"$src/scripts/kconfig/merge_config.sh" -m -O "$build" "$build/.config" $fragments >/dev/null
+kmake olddefconfig
+mkdir -p "$(dirname "$out")"
+cp "$build/.config" "$out"
