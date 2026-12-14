@@ -1,0 +1,3 @@
+# Only the owner's review counts for the main ruleset (decision 22): a
+# VM token can write to this repository but must not be able to approve.
+* @agustingianni
