@@ -39,6 +39,7 @@ generate:
 	$(BUF) generate
 
 check:
+	shellcheck scripts/* os/board/*/*.sh
 	$(BUF) lint
 	$(BUF) format -d --exit-code
 	$(MAKE) generate
