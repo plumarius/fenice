@@ -33,10 +33,12 @@ BR_MAKE           := BR2_DL_DIR=$(BR_CACHE)/dl $(MAKE) -C $(BR_SRC) O=$(BR_OUT) 
 DEFCONFIG         := os/configs/$(subst -,_,$(BOARD))_defconfig
 KERNEL_VERSION    := $(shell sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\(.*\)"/\1/p' $(DEFCONFIG))
 
-# The boot test waits for this line on the serial console. Until the health
-# line exists (#44), it is the login prompt of the test getty.
-BOOT_EXPECT  ?= fenice login:
-BOOT_TIMEOUT ?= 120
+# The boot test (tests/boot/run.sh) waits for BOOT_EXPECT on the serial
+# console, for BOOT_TIMEOUT seconds (120 when not set). Until the health line
+# exists (#44), the line is the login prompt of the test getty. Both go
+# through the environment, so quotes and spaces in them are safe.
+BOOT_EXPECT ?= fenice login:
+export BOOT_EXPECT BOOT_TIMEOUT
 
 cli:
 	GOOS=darwin GOARCH=arm64 $(GOBUILD) -o bin/fenice-darwin-arm64 ./cmd/fenice
@@ -69,8 +71,8 @@ build-machine:
 ifeq ($(shell uname -s),Darwin)
 # On the Mac, run the same target in the Linux build machine (scripts/build-machine).
 os kernel-config test:
-	orb -m $(BUILD_MACHINE) make -C $(CURDIR) $@ BOARD=$(BOARD) \
-		BOOT_EXPECT='$(BOOT_EXPECT)' BOOT_TIMEOUT=$(BOOT_TIMEOUT)
+	orb -m $(BUILD_MACHINE) env BOOT_EXPECT="$$BOOT_EXPECT" BOOT_TIMEOUT="$$BOOT_TIMEOUT" \
+		make -C $(CURDIR) $@ BOARD=$(BOARD)
 else
 # The real build checks its own kernel config before the image is copied out.
 os: $(BR_SRC)/Makefile
@@ -85,11 +87,10 @@ kernel-config:
 	scripts/resolve-kernel-config $(DEFCONFIG) $(BR_CACHE) $(BR_CACHE)/kernel-config/$(BOARD).config
 	scripts/check-kernel-config $(DEFCONFIG) $(BR_CACHE)/kernel-config/$(BOARD).config
 
-# Boots the image of BOARD in QEMU with OVMF (no KVM, no network) and waits
-# for BOOT_EXPECT on the serial console. Not part of make check. Run make os
-# first.
+# Boots the image of BOARD in QEMU with OVMF and waits for BOOT_EXPECT on the
+# serial console. Not part of make check. Run make os first.
 test:
-	scripts/boot-test bin/fenice-$(BOARD).efi bin/fenice-$(BOARD).serial.log "$(BOOT_EXPECT)" $(BOOT_TIMEOUT)
+	tests/boot/run.sh bin/fenice-$(BOARD).efi bin/fenice-$(BOARD).serial.log
 endif
 
 $(BR_SRC)/Makefile:
