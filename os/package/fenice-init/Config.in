@@ -1,0 +1,8 @@
+config BR2_PACKAGE_FENICE_INIT
+	bool "fenice-init"
+	depends on BR2_PACKAGE_HOST_GO_TARGET_ARCH_SUPPORTS
+	select BR2_PACKAGE_HOST_GO
+	help
+	  The Host's /init (PID 1): cmd/fenice-init of this repository,
+	  a static Go program. It replaces Buildroot's /init script, so
+	  the boot needs no shell.

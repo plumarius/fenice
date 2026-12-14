@@ -71,8 +71,9 @@ about to expire, low disk space, an update waiting for confirmation.
 ### Must have
 
 1. **Host OS:** one EFI-stub kernel with the initramfs built in, running from
-   RAM. No shell and no SSH. A separate rescue image on a USB stick has a
-   console shell.
+   RAM. No shell and no SSH: the normal image has no `/bin/sh` or other
+   shell, no getty and no login, and `/init` is a Go program (ADR 0008). A
+   separate rescue image on a USB stick has a console shell.
 2. **Host updates:** A/B slots with rollback. A new image becomes permanent
    only after the Mac confirms it can reach it.
 3. **VM lifecycle from the Mac:** create, start, stop, delete, list, console,
@@ -261,10 +262,12 @@ fenice/
   cmd/
     feniced/             # host agent (linux/amd64)
     fenice/              # CLI (darwin/arm64, linux/amd64)
+    fenice-init/         # the Host's /init (PID 1), built by Buildroot (os/package/fenice-init)
   internal/
     api/gen/             # generated protobuf and Connect code (buf); never edited by hand
     api/server/          # Connect server; converts between api/gen and model (feniced only)
     api/client/          # Connect client (fenice only)
+    boot/                # the boot steps of fenice-init: mounts, root, network, clock
     cli/                 # CLI commands and the steps that run on the Mac: SSH config,
                          #   GitHub tokens, signing keys, site config, the route
     core/                # reconcile loop; combines the packages below it
@@ -282,7 +285,7 @@ fenice/
     board/               # common/, qemu-test/, dell-precision-5540/, rescue/
     kernel/              # fragments by feature: kvm, hardening, efi, net, microcode, ...
                          # and rules.txt, the rules for the final config (check-kernel-config)
-    package/             # feniced, firecracker (pinned version and hash)
+    package/             # fenice-init, feniced, firecracker (pinned version and hash)
     patches/             # also the hashes of pinned packages, such as the kernel
                          # (Buildroot itself is not in git: the Makefile downloads the pinned
                          #  release into ~/.cache/fenice on the build machine and checks its hash)
@@ -314,6 +317,7 @@ fenice/
   ```
   cmd/feniced -> api/server -> core -> driver, network, store, backup, image -> model, keys, version
   cmd/fenice  -> cli -> api/client -> model, keys, version
+  cmd/fenice-init -> boot -> model, keys, version
   ```
 
   - Packages in the same layer do not import each other (`backup` does not
