@@ -1,3 +1,6 @@
 # Facts about one home network. Never commit.
 *.local.md
 *.local.toml
+
+# Build output.
+/bin/
