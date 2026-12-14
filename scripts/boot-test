@@ -1,0 +1,87 @@
+#!/bin/sh
+# Boots a host image in QEMU with OVMF, the way a real machine starts it: the
+# firmware finds EFI/BOOT/BOOTX64.EFI on a FAT disk, with no UEFI shell step.
+# Then it waits for one line on the serial console.
+#
+# Usage: boot-test EFI LOG EXPECT [SECONDS]
+#   EFI      the host image (bin/fenice-BOARD.efi)
+#   LOG      where the serial console is written; it is kept after the test
+#   EXPECT   a fixed string; the test passes when a line of LOG contains it
+#   SECONDS  how long to wait, 120 by default
+#
+# QEMU uses TCG (no KVM) and no network, so the test needs no internet and
+# runs the same in the build machine on a Mac and on a Linux CI runner.
+#
+# Exit status: 0 when EXPECT appeared, 1 when it did not (on timeout, or when
+# QEMU stopped first, as after a kernel panic), 2 on bad input.
+set -eu
+
+if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
+	echo "usage: boot-test EFI LOG EXPECT [SECONDS]" >&2
+	exit 2
+fi
+efi=$1
+log=$2
+expect=$3
+limit=${4:-120}
+ovmf_code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
+ovmf_vars=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
+
+for f in "$efi" "$ovmf_code" "$ovmf_vars"; do
+	if [ ! -f "$f" ]; then
+		echo "boot-test: $f: no such file" >&2
+		exit 2
+	fi
+done
+
+work=$(mktemp -d)
+pid=
+# shellcheck disable=SC2329 # called by the trap below
+cleanup() {
+	if [ -n "$pid" ]; then
+		kill "$pid" 2>/dev/null || true
+		wait "$pid" 2>/dev/null || true
+	fi
+	rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+# The EFI disk: QEMU shows the folder to the guest as a read-only FAT disk.
+mkdir -p "$work/esp/EFI/BOOT"
+cp "$efi" "$work/esp/EFI/BOOT/BOOTX64.EFI"
+# OVMF writes its variables, so each run gets a fresh copy.
+cp "$ovmf_vars" "$work/vars.fd"
+: >"$log"
+
+qemu-system-x86_64 -machine q35 -accel tcg -m 1024 \
+	-nodefaults -display none -monitor none -no-reboot \
+	-drive if=pflash,format=raw,readonly=on,file="$ovmf_code" \
+	-drive if=pflash,format=raw,file="$work/vars.fd" \
+	-drive if=virtio,format=raw,readonly=on,file=fat:"$work/esp" \
+	-serial file:"$log" &
+pid=$!
+
+waited=0
+while ! grep -qF -- "$expect" "$log"; do
+	if ! kill -0 "$pid" 2>/dev/null; then
+		why="QEMU stopped"
+		break
+	fi
+	if [ "$waited" -ge "$limit" ]; then
+		why="no match after ${limit}s"
+		break
+	fi
+	sleep 1
+	waited=$((waited + 1))
+done
+
+# QEMU can print the line and stop between the two checks above.
+if grep -qF -- "$expect" "$log"; then
+	echo "boot-test: found \"$expect\" after about ${waited}s"
+	exit 0
+fi
+echo "boot-test: $why, \"$expect\" did not appear. The end of $log:" >&2
+# Only printable ASCII: the firmware writes terminal escape codes.
+tail -n 30 "$log" | tr -cd '\n\t -~' >&2
+exit 1
