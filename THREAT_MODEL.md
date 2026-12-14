@@ -1,0 +1,183 @@
+# Threat model
+
+Version 0, written in milestone 0, before the Host exists. It says what fenice
+must protect, from whom, and how. Each control names the milestone that builds
+it, or says "in place". Words such as Host, VM and Spec are defined in
+`GLOSSARY.md`; the numbered decisions and questions are in `PLAN.md`.
+
+Update this file when a milestone changes a boundary, adds a control, or
+settles an unknown.
+
+## What we protect
+
+- **The Mac.** It holds the keys that matter most: the `gh` login (with the
+  scope to add signing keys), the key that signs Host images, the TLS client
+  key for `feniced`, and the password manager with the restic password.
+- **The Host.** `feniced` runs as root and holds the Host's TLS key and the
+  restic password.
+- **Every other VM**, with its code and its secrets (GitHub token, signing
+  key, Claude login).
+- **The home network**: the NAS, the router and every other device.
+- **The backups** on the NAS.
+- **This repository and its releases**, because a bad release becomes the
+  Host image.
+
+## Who we defend against
+
+- **A hostile VM.** The main attacker. Assume root inside the VM and
+  malicious code: a bad dependency, a leaked token, or a coding agent that
+  does something wrong or was told to by text it read.
+- **Someone on the home network**, such as another device that was
+  compromised.
+- **A compromised dependency or CI action** in the build of fenice itself.
+- **A thief** who takes the laptop.
+
+Out of scope: an attacker who controls the Mac (it holds every key), an
+attacker with long physical access to the laptop (Secure Boot is off until
+milestone 10), and GitHub or Anthropic themselves.
+
+## 1. The main boundary: a VM versus everything else
+
+A VM must not reach the Host, another VM, the Mac or the home network.
+
+| Threat | Control | When |
+|---|---|---|
+| Escape from the VM into the Host | KVM and Firecracker (a small device model); the jailer runs each Firecracker process as its own uid, in a chroot, with default seccomp filters, its own network namespace and its own cgroup. An escape from the guest lands in that process, not in root | M2 |
+| Side channels between VMs on one CPU core | Each VM is pinned to whole cores (both threads), and two VMs never share a core; core 0 is for the Host (decision 26). Microcode built into the kernel (decision 27) | M2, M1 |
+| Attacks through nested virtualization | `kvm_intel.nested=0` (decision 27) | M1 |
+| Reaching the home network or another VM | One `/30` per VM in its own network namespace; `inet` tables that drop by default; every private, link-local, CGNAT and multicast destination dropped; the Host answers only DNS on the gateway (decision 9) | M2 |
+| Faked source addresses | One source-address rule per TAP device (decision 9) | M2 |
+| IPv6 paths around the rules | IPv6 off on every VM-facing interface (decision 9) | M2 |
+| Unseen misuse of the network | nftables logs every new connection per VM; dnsmasq (not root) logs every DNS lookup (decision 11) | M2 |
+| Known kernel or Firecracker bugs | Pinned versions with hashes; kernel point releases on a schedule, with automated rebuilds | M2, M10 |
+
+What is left:
+
+- An escape bug in KVM or Firecracker together with a second bug that gets out of the jailer gives root on the Host, and with it every VM and every secret on the Host.
+- Outgoing traffic is open in v1 (decision 12), so a VM can send its own data anywhere. The connection log shows where; it does not stop it.
+- A guest can avoid the DNS log (by using another resolver); it cannot avoid the connection log.
+
+## 2. The Mac's clients
+
+The programs on the Mac that talk to a VM are part of the boundary: a client
+that trusts the VM lets the VM reach the Mac.
+
+| Threat | Control | When |
+|---|---|---|
+| The VM uses the SSH connection to reach the Mac | Plain `ssh` with `ForwardAgent no`, `ForwardX11 no` and no other forwarding; a pinned host key per VM, written before the first boot | M4 |
+| A remote editor runs code on the Mac for the VM | Remote editors whose client trusts the remote side (VS Code Remote-SSH and similar) are not supported. Editing happens inside the VM, in a terminal or in code-server in the browser (decision 13) | M4, M5 |
+| A shared folder lets the VM write to the Mac | No shared folders; code lives only inside the VM (decision 13) | v1 |
+| The terminal acts on output that the VM controls | The terminal that runs `ssh` must not let that output write the clipboard (OSC 52) or run actions on the Mac. No terminal server runs inside VMs | Setup on the Mac |
+| A link printed by the VM leads somewhere else | The Claude `/login` flow prints a URL in the VM that you open on the Mac. A hostile VM can print any URL. Open only links whose address you checked | Your habit |
+
+What is left:
+
+- The route to the VMs stays on the Mac's Wi-Fi service away from home (question 7). The pinned host keys stop a login, but a connection attempt still goes out on the other network.
+
+## 3. The network versus `feniced`
+
+`feniced` runs as root and listens on all addresses.
+
+| Threat | Control | When |
+|---|---|---|
+| Another device on the home network talks to `feniced` | nftables lets only the Mac's address reach its port | M3 |
+| Someone fakes the Mac's address, or sits in the middle | TLS 1.3 with pinned Ed25519 keys on both sides, like SSH; no CA and nothing that expires (decision 19) | M3 |
+| A removed client comes back through TLS session resumption | The pin is checked in `tls.Config.VerifyConnection`, which also runs on resumed sessions, never in `VerifyPeerCertificate` (decision 19) | M3 |
+| A VM talks to `feniced` | VMs reach the Host only on DNS (section 1) | M2 |
+
+What is left:
+
+- How a new Mac or a new Host learns the other side's key (enrollment) is not designed yet. It is designed first in milestone 3.
+- A device on the home network can still flood the Host's network port.
+
+## 4. The release chain
+
+fenice is developed inside fenice VMs, and each such VM has a token that can
+push to this repository. A VM must not be able to change `main`, create a
+release, or get an image onto the Host.
+
+| Threat | Control | When |
+|---|---|---|
+| A VM token merges to `main` or creates a `v*` tag | The repository is in the `plumarius` organization; VM tokens belong to the machine account `fenice-dev` (write role, no bypass). Rulesets: `main` needs a pull request, an approval by the code owner from someone other than the last pusher, squash merge, and the required checks; `v*` tags can be created only by an organization admin (decision 22, ADR 0001) | In place |
+| A release is changed after it is published | Immutable releases | In place |
+| A CI workflow is used to write to the repository | The workflow token is read-only by default and cannot approve pull requests; each job asks only for the permissions it needs, and checkouts keep no credentials | In place |
+| A compromised CI action | Every action is pinned to a commit SHA, with Dependabot updates after a 7-day cooldown | In place |
+| A changed download in the build | Buildroot itself and the kernel are checked against pinned SHA-256 hashes; Buildroot is set to refuse any download without a hash; Go modules are checked by `go.sum` | In place |
+| A kernel option silently dropped or turned on | `scripts/check-kernel-config` in CI and at the end of every build | In place |
+| A VM, or a compromised CI, gets an image onto the Host | The Host accepts an image only with a signature made with the Mac's key; the CLI also checks the GitHub attestation (decision 21) | M7 |
+
+What is left:
+
+- The owner's GitHub account has the bypass. If it is taken over, the code
+  on `main` falls; the Host still refuses images that the Mac did not sign.
+- A malicious new upstream release that we choose to update to passes every
+  hash check. The cooldown and review are the only defense.
+- In milestone 7 the release workflow needs a bypass for `v*` tags, which
+  makes that workflow part of this boundary.
+
+## 5. What a compromised VM exposes
+
+These secrets are inside the VM, so a VM that is fully compromised gives them
+away. Only VMs created with `--repo` hold them.
+
+| Secret | Reach | Until |
+|---|---|---|
+| Its GitHub token | The repositories selected for this VM, with Contents, Pull requests and Issues. For repositories in `plumarius` it cannot merge or tag (section 4); for a repository under a personal account it carries that account's bypass | You revoke it, or 90 days |
+| Its signing key | Registered on the owner's account (decision 15), so it signs as the owner in every repository | `fenice delete` removes it, or you remove it by hand |
+| Its Claude login | The owner's Claude subscription | It ends (about 30 days), or you sign out (question 4) |
+| Its own code and data | Everything inside the VM | |
+
+The VM can also use the home internet connection, so its traffic comes from
+your address.
+
+A secret stays valid until you revoke it by hand. In milestone 5, `fenice`
+lists exactly what to revoke for a VM.
+
+## 6. What a stolen laptop exposes
+
+- Every VM disk in plain text, and with it every secret in section 5 for
+  every VM. Disk encryption is not in v1; this is a known gap.
+- The restic password, so the thief can read the backups (not delete them:
+  the server on the NAS is append-only).
+- The Host's TLS key. Replace it by enrolling a new Host.
+
+What to do: revoke every VM's secrets (the list from `fenice`), change the
+restic password, and enroll a new Host.
+
+## 7. Resource abuse
+
+A VM must not take the Host down or starve the other VMs.
+
+| Threat | Control | When |
+|---|---|---|
+| A VM takes all memory | `memory.max` per VM in its cgroup | M2 |
+| A VM takes all CPU | Pinned whole cores; core 0 is for the Host | M2 |
+| A VM fills the disk | Create and backup refuse to run below a free-space floor | M4 |
+| A VM fills the Host's memory or disk with logs | Capped, rate-limited logs on the data partition; a DNS flood test | M2, M4 |
+| Endless serial console output | Bounded serial output | M3 |
+
+What is left:
+
+- Network bandwidth is not limited in v1. One VM can fill the home uplink.
+
+## Unknowns
+
+- **Question 4: Claude login revocation.** Can one VM's login be signed out
+  alone? If not, a compromised VM means signing out everywhere.
+- **Question 5: Verified commits after key removal.** Do old commits stay
+  "Verified" after `fenice delete` removes the VM's signing key? If not,
+  removing a key also changes how old work looks.
+- **Question 9: Which account holds the signing keys?** On the owner's
+  account a stolen key signs as the owner in every repository; on the machine
+  account it signs only as the machine account, but commits then do not show
+  the owner. Settled in milestone 5.
+- **Enrollment.** How the Mac and the Host learn each other's key (section 3).
+  Designed first in milestone 3.
+
+## Known gaps in v1
+
+- No disk encryption for the VM data partition.
+- Secure Boot is off until milestone 10.
+- Outgoing traffic is open and only logged.
+- No offsite backup copy.
+- A compromised VM keeps its secrets until you revoke them by hand.
