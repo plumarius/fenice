@@ -34,7 +34,9 @@ So the fallback is not needed.
 - Build machine: `orb create debian:trixie fenice-build` (Debian 13, arm64,
   9 CPUs, 15 GB memory).
 - Host packages: `build-essential file wget cpio unzip rsync bc git python3
-  perl libncurses-dev gnupg xz-utils` (gcc 14.2 on the host).
+  perl libncurses-dev gnupg xz-utils` (gcc 14.2 on the host). Since #10,
+  `make build-machine` creates the machine; `scripts/build-machine` holds the
+  current package list.
 - Buildroot 2026.11. The release file matched the SHA-256 in
   `buildroot-2026.11.tar.xz.sign`, and that file carries a good signature
   from Peter Korsgaard (key `AB07 D806 D2CE 741F B886 EE50 B025 BA8B 59C3 6319`).

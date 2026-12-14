@@ -1,0 +1,15 @@
+#!/bin/sh
+# Creates the OrbStack Linux machine that builds the host OS on a Mac, and
+# installs the packages Buildroot and the boot test need.
+# Usage: build-machine NAME (the Makefile passes BUILD_MACHINE: make build-machine)
+set -eu
+
+name=$1
+
+if ! orb list | awk '{print $1}' | grep -qx "$name"; then
+	orb create debian:trixie "$name"
+fi
+orb -m "$name" sudo apt-get update -qq
+orb -m "$name" sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+	build-essential file wget curl cpio unzip rsync bc git python3 perl \
+	libncurses-dev xz-utils qemu-system-x86 ovmf

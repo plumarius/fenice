@@ -12,7 +12,21 @@ BUF     := go tool -modfile=tools/buf/go.mod buf
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check generate
+.PHONY: cli agent check generate os build-machine
+
+# Host OS image. BOARD names a defconfig in os/configs (qemu-test ->
+# qemu_test_defconfig). On a Mac the build runs in an OrbStack Linux machine
+# (decision 28, docs/research/buildroot-arm64-host.md). Buildroot needs a
+# case-sensitive filesystem, so its source, downloads and output live in the
+# build machine's home, not here.
+BOARD             ?= qemu-test
+BUILD_MACHINE     ?= fenice-build
+BUILDROOT_VERSION := 2026.11
+BUILDROOT_SHA256  := 55ca95e9c864403ebd87e346110a68d8c079644e9922cd886872674e4797d616
+BR_CACHE          ?= $(HOME)/.cache/fenice
+BR_SRC            := $(BR_CACHE)/buildroot-$(BUILDROOT_VERSION)
+BR_OUT            := $(BR_CACHE)/output/$(BOARD)
+BR_MAKE           := BR2_DL_DIR=$(BR_CACHE)/dl $(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/os
 
 cli:
 	GOOS=darwin GOARCH=arm64 $(GOBUILD) -o bin/fenice-darwin-arm64 ./cmd/fenice
@@ -35,3 +49,21 @@ check:
 	GOOS=linux GOARCH=amd64 go vet ./...
 	go vet ./...
 	go test ./...
+
+build-machine:
+	scripts/build-machine $(BUILD_MACHINE)
+
+ifeq ($(shell uname -s),Darwin)
+# On the Mac, run the same target in the Linux build machine (scripts/build-machine).
+os:
+	orb -m $(BUILD_MACHINE) make -C $(CURDIR) os BOARD=$(BOARD)
+else
+os: $(BR_SRC)/Makefile
+	$(BR_MAKE) $(subst -,_,$(BOARD))_defconfig
+	$(BR_MAKE)
+	mkdir -p bin
+	cp $(BR_OUT)/images/fenice.efi bin/fenice-$(BOARD).efi
+endif
+
+$(BR_SRC)/Makefile:
+	scripts/fetch-buildroot $(BUILDROOT_VERSION) $(BUILDROOT_SHA256) $(BR_CACHE)
