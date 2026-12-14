@@ -28,8 +28,10 @@ tokens that had Contents and Pull requests write:
 
 - The Go module path is `github.com/plumarius/fenice`.
 - Organization settings: fine-grained tokens allowed with administrator
-  approval, classic tokens restricted, base permission "No permission". The
-  machine account reaches only the repositories it is added to.
+  approval, classic tokens restricted, base permission "No permission", and
+  a maximum lifetime of 90 days for fine-grained tokens (decision 14; the
+  default is 366 days). The machine account reaches only the repositories it
+  is added to.
 - Every project whose VM should not be able to merge or tag must live in the
   `plumarius` organization, with `fenice-dev` added to it. For a repository
   under a personal account the VM token comes from that account and carries

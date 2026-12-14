@@ -21,6 +21,9 @@ a static `feniced` drops into the Buildroot image as one file.
 - A library that needs cgo cannot be used. `make check` and CI build with
   `CGO_ENABLED=0`, so such a library fails the build.
 - `modernc.org/sqlite` is slower than the C library, which is fine for one
-  Host's state.
+  Host's state. Use v1.58.0 or later, which has the fix for an SQLite
+  data-corruption bug in journal rollback. Our `go.mod` must pin the same
+  `modernc.org/libc` version that `modernc.org/sqlite` pins, so a Dependabot
+  update of `libc` alone must not be merged.
 - The CLI and the agent share one module, so a test checks the package
   layers (`tests/layers`), to keep host-only code out of the CLI.

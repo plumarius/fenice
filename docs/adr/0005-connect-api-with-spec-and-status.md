@@ -9,8 +9,9 @@ undo logic.
 
 Every resource has a `host` field, so a second Host can be added later
 without changing the API. Every request that changes something carries a
-required `request_id`, so a retry after a network error does not do the
-change twice ([AIP-155](https://google.aip.dev/155)).
+`request_id`, so a retry after a network error does not do the change twice
+([AIP-155](https://google.aip.dev/155)). AIP-155 makes the id optional; we
+require it, because our own CLI is the only client.
 
 ## Considered options
 
