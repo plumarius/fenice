@@ -1,0 +1,22 @@
+# Rules for the final kernel .config of every board, checked by
+# scripts/check-kernel-config together with each board's fragments.
+#
+#   CONFIG_X=value            the config must have exactly this line
+#   # CONFIG_X is not set     the config must not set CONFIG_X
+#
+# A fragment says what we ask for; a rule says what must be true at the end,
+# also for options that come from the arch default config or from Buildroot.
+# Every rule has a reason.
+
+# The host image is one EFI file that the firmware starts, with the
+# initramfs built in (PLAN.md, decision 2).
+CONFIG_EFI=y
+CONFIG_EFI_STUB=y
+CONFIG_BLK_DEV_INITRD=y
+
+# Stack protection. Buildroot turns it off by itself when its compiler
+# lacks support (linux/linux.mk), with no fragment change on our side.
+CONFIG_STACKPROTECTOR_STRONG=y
+
+# Milestone 1 adds the built-in command line (decision 24), the microcode
+# (decision 27) and the hardening fragment; their options go here then (#29).

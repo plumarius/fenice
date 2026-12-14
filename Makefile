@@ -12,10 +12,10 @@ BUF     := go tool -modfile=tools/buf/go.mod buf
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check generate os build-machine
+.PHONY: cli agent check generate os kernel-config build-machine
 
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
-SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh) tests/commits/run.sh
+SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh)
 
 # Host OS image. BOARD names a defconfig in os/configs (qemu-test ->
 # qemu_test_defconfig). On a Mac the build runs in an OrbStack Linux machine
@@ -30,6 +30,8 @@ BR_CACHE          ?= $(HOME)/.cache/fenice
 BR_SRC            := $(BR_CACHE)/buildroot-$(BUILDROOT_VERSION)
 BR_OUT            := $(BR_CACHE)/output/$(BOARD)
 BR_MAKE           := BR2_DL_DIR=$(BR_CACHE)/dl $(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/os
+DEFCONFIG         := os/configs/$(subst -,_,$(BOARD))_defconfig
+KERNEL_VERSION    := $(shell sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\(.*\)"/\1/p' $(DEFCONFIG))
 
 cli:
 	GOOS=darwin GOARCH=arm64 $(GOBUILD) -o bin/fenice-darwin-arm64 ./cmd/fenice
@@ -44,6 +46,7 @@ generate:
 check:
 	shellcheck $(SHELL_SCRIPTS)
 	tests/commits/run.sh
+	tests/kernel-config/run.sh
 	$(BUF) lint
 	$(BUF) format -d --exit-code
 	$(MAKE) generate
@@ -60,14 +63,21 @@ build-machine:
 
 ifeq ($(shell uname -s),Darwin)
 # On the Mac, run the same target in the Linux build machine (scripts/build-machine).
-os:
-	orb -m $(BUILD_MACHINE) make -C $(CURDIR) os BOARD=$(BOARD)
+os kernel-config:
+	orb -m $(BUILD_MACHINE) make -C $(CURDIR) $@ BOARD=$(BOARD)
 else
+# The real build checks its own kernel config before the image is copied out.
 os: $(BR_SRC)/Makefile
 	$(BR_MAKE) $(subst -,_,$(BOARD))_defconfig
 	$(BR_MAKE)
+	scripts/check-kernel-config $(DEFCONFIG) $(BR_OUT)/build/linux-$(KERNEL_VERSION)/.config
 	mkdir -p bin
 	cp $(BR_OUT)/images/fenice.efi bin/fenice-$(BOARD).efi
+
+# The kernel config of BOARD without a build (about a minute; CI runs it).
+kernel-config:
+	scripts/resolve-kernel-config $(DEFCONFIG) $(BR_CACHE) $(BR_CACHE)/kernel-config/$(BOARD).config
+	scripts/check-kernel-config $(DEFCONFIG) $(BR_CACHE)/kernel-config/$(BOARD).config
 endif
 
 $(BR_SRC)/Makefile:
