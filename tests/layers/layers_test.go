@@ -5,22 +5,8 @@ import (
 	"testing"
 )
 
-func TestUpwardImportIsReported(t *testing.T) {
-	g := Graph{
-		"internal/core":    nil,
-		"internal/network": {"internal/core"},
-	}
-
-	got := Check(g)
-
-	want := []Violation{{From: "internal/network", To: "internal/core", Rule: ruleLine}}
-	if !slices.Equal(got, want) {
-		t.Fatalf("Check() = %v, want %v", got, want)
-	}
-}
-
-// good follows every rule. Bad fixtures below change one import of it.
-func good() Graph {
+// validGraph follows every rule. Each case of TestCheck changes it a little.
+func validGraph() Graph {
 	return Graph{
 		"cmd/feniced":                 {"internal/api/server", "internal/version"},
 		"internal/api/server":         {"internal/api/gen/fenice/v1", "internal/core", "internal/model", "internal/keys"},
@@ -40,107 +26,86 @@ func good() Graph {
 	}
 }
 
-func TestGoodGraphHasNoViolations(t *testing.T) {
-	if got := Check(good()); len(got) != 0 {
-		t.Fatalf("Check() = %v, want none", got)
+func TestCheck(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(Graph)
+		want   []Violation
+	}{
+		{
+			name:   "valid graph",
+			change: func(Graph) {},
+		},
+		{
+			name:   "upward import",
+			change: func(g Graph) { g["internal/network"] = []string{"internal/core"} },
+			want:   []Violation{{"internal/network", "internal/core", ruleLine}},
+		},
+		{
+			name:   "import in the same layer",
+			change: func(g Graph) { g["internal/store"] = []string{"internal/network"} },
+			want:   []Violation{{"internal/store", "internal/network", ruleLine}},
+		},
+		{
+			name:   "leaf imports the module",
+			change: func(g Graph) { g["internal/model"] = []string{"internal/version"} },
+			want:   []Violation{{"internal/model", "internal/version", ruleLeaf}},
+		},
+		{
+			name:   "generated code imports the module",
+			change: func(g Graph) { g["internal/api/gen/fenice/v1"] = []string{"internal/model"} },
+			want:   []Violation{{"internal/api/gen/fenice/v1", "internal/model", ruleLeaf}},
+		},
+		{
+			name:   "generated code imported outside the API",
+			change: func(g Graph) { g["internal/core"] = []string{"internal/api/gen/fenice/v1"} },
+			want:   []Violation{{"internal/core", "internal/api/gen/fenice/v1", ruleGen}},
+		},
+		{
+			name:   "package in no layer",
+			change: func(g Graph) { g["internal/util"] = nil },
+			want:   []Violation{{"internal/util", "", ruleNoLayer}},
+		},
+		{
+			name:   "test harness imports anything",
+			change: func(g Graph) { g["tests/isolation"] = []string{"internal/core", "internal/cli"} },
+		},
+		{
+			name: "package imports a test harness",
+			change: func(g Graph) {
+				g["internal/core"] = []string{"tests/isolation"}
+				g["tests/isolation"] = nil
+			},
+			want: []Violation{{"internal/core", "tests/isolation", ruleHarness}},
+		},
+		{
+			name:   "CLI reaches host code",
+			change: func(g Graph) { g["internal/cli"] = []string{"internal/core"} },
+			want: []Violation{
+				{"cmd/fenice", "internal/core", ruleCLI},
+				{"cmd/fenice", "internal/driver", ruleCLI},
+				{"cmd/fenice", "internal/network", ruleCLI},
+				{"cmd/fenice", "internal/store", ruleCLI},
+				{"internal/cli", "internal/core", ruleLine},
+			},
+		},
+		{
+			name:   "host agent reaches CLI code",
+			change: func(g Graph) { g["internal/core"] = []string{"internal/api/client"} },
+			want: []Violation{
+				{"cmd/feniced", "internal/api/client", ruleAgent},
+				{"internal/core", "internal/api/client", ruleLine},
+			},
+		},
 	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := validGraph()
+			tt.change(g)
 
-func TestSameLayerImportIsReported(t *testing.T) {
-	g := good()
-	g["internal/store"] = append(g["internal/store"], "internal/network")
-
-	want := []Violation{{From: "internal/store", To: "internal/network", Rule: ruleLine}}
-	if got := Check(g); !slices.Equal(got, want) {
-		t.Fatalf("Check() = %v, want %v", got, want)
-	}
-}
-
-func TestLeafImportIsReported(t *testing.T) {
-	g := good()
-	g["internal/model"] = []string{"internal/version"}
-
-	want := []Violation{{From: "internal/model", To: "internal/version", Rule: ruleLeaf}}
-	if got := Check(g); !slices.Equal(got, want) {
-		t.Fatalf("Check() = %v, want %v", got, want)
-	}
-}
-
-func TestGenImportOutsideTheAPIIsReported(t *testing.T) {
-	g := good()
-	g["internal/core"] = append(g["internal/core"], "internal/api/gen/fenice/v1")
-
-	want := []Violation{{From: "internal/core", To: "internal/api/gen/fenice/v1", Rule: ruleGen}}
-	if got := Check(g); !slices.Equal(got, want) {
-		t.Fatalf("Check() = %v, want %v", got, want)
-	}
-}
-
-func TestGenImportingTheModuleIsReported(t *testing.T) {
-	g := good()
-	g["internal/api/gen/fenice/v1"] = []string{"internal/model"}
-
-	want := []Violation{{From: "internal/api/gen/fenice/v1", To: "internal/model", Rule: ruleLeaf}}
-	if got := Check(g); !slices.Equal(got, want) {
-		t.Fatalf("Check() = %v, want %v", got, want)
-	}
-}
-
-func TestUnnamedPackageIsReported(t *testing.T) {
-	g := good()
-	g["internal/util"] = nil
-
-	want := []Violation{{From: "internal/util", Rule: "is in no layer; add it to the rules in PLAN.md section 6 and in this package"}}
-	if got := Check(g); !slices.Equal(got, want) {
-		t.Fatalf("Check() = %v, want %v", got, want)
-	}
-}
-
-func TestTestHarnessMayImportAnything(t *testing.T) {
-	g := good()
-	g["tests/isolation"] = []string{"internal/core", "internal/cli"}
-
-	if got := Check(g); len(got) != 0 {
-		t.Fatalf("Check() = %v, want none", got)
-	}
-}
-
-func TestImportOfTestHarnessIsReported(t *testing.T) {
-	g := good()
-	g["internal/core"] = append(g["internal/core"], "tests/isolation")
-	g["tests/isolation"] = nil
-
-	want := []Violation{{From: "internal/core", To: "tests/isolation", Rule: ruleHarness}}
-	if got := Check(g); !slices.Equal(got, want) {
-		t.Fatalf("Check() = %v, want %v", got, want)
-	}
-}
-
-func TestCLIReachingHostCodeIsReported(t *testing.T) {
-	g := good()
-	g["internal/cli"] = append(g["internal/cli"], "internal/core")
-
-	want := []Violation{
-		{From: "cmd/fenice", To: "internal/core", Rule: "the CLI must not contain this package"},
-		{From: "cmd/fenice", To: "internal/driver", Rule: "the CLI must not contain this package"},
-		{From: "cmd/fenice", To: "internal/network", Rule: "the CLI must not contain this package"},
-		{From: "cmd/fenice", To: "internal/store", Rule: "the CLI must not contain this package"},
-		{From: "internal/cli", To: "internal/core", Rule: ruleLine},
-	}
-	if got := Check(g); !slices.Equal(got, want) {
-		t.Fatalf("Check() =\n%v\nwant\n%v", got, want)
-	}
-}
-
-func TestAgentReachingCLICodeIsReported(t *testing.T) {
-	g := good()
-	g["internal/core"] = append(g["internal/core"], "internal/api/client")
-
-	want := []Violation{
-		{From: "cmd/feniced", To: "internal/api/client", Rule: "the host agent must not contain this package"},
-		{From: "internal/core", To: "internal/api/client", Rule: ruleLine},
-	}
-	if got := Check(g); !slices.Equal(got, want) {
-		t.Fatalf("Check() =\n%v\nwant\n%v", got, want)
+			if got := Check(g); !slices.Equal(got, tt.want) {
+				t.Errorf("Check() =\n%v\nwant\n%v", got, tt.want)
+			}
+		})
 	}
 }

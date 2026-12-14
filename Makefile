@@ -3,7 +3,10 @@ COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null)
 
 PKG     := github.com/plumarius/fenice
 LDFLAGS := -X $(PKG)/internal/version.Version=$(VERSION) -X $(PKG)/internal/version.Commit=$(COMMIT)
-GOBUILD := CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)'
+GOBUILD := go build -trimpath -ldflags '$(LDFLAGS)'
+
+# Decision 5 in PLAN.md: no cgo, for the builds and for every check.
+export CGO_ENABLED := 0
 
 .PHONY: cli agent check
 
@@ -15,8 +18,8 @@ agent:
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/feniced-linux-amd64 ./cmd/feniced
 
 check:
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...
-	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/fenice
+	GOOS=linux GOARCH=amd64 go build ./...
+	GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/fenice
 	GOOS=linux GOARCH=amd64 go vet ./...
 	go vet ./...
 	go test ./...

@@ -11,8 +11,6 @@ import (
 	"testing"
 )
 
-const module = "github.com/plumarius/fenice"
-
 // TestModuleFollowsLayers checks the real packages of the module, as built
 // for each operating system that one of the programs runs on.
 func TestModuleFollowsLayers(t *testing.T) {
@@ -33,15 +31,8 @@ func TestModuleFollowsLayers(t *testing.T) {
 // are left out: the rules are about the programs.
 func load(t *testing.T, goos, goarch string) Graph {
 	t.Helper()
-	cmd := exec.Command("go", "list", "-e", "-json", "./...")
-	cmd.Dir = "../.."
-	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("go list: %v\n%s", err, stderr.String())
-	}
+	module := strings.TrimSpace(string(goList(t, nil, "-m")))
+	out := goList(t, []string{"GOOS=" + goos, "GOARCH=" + goarch, "CGO_ENABLED=0"}, "-e", "-json", "./...")
 
 	g := Graph{}
 	dec := json.NewDecoder(bytes.NewReader(out))
@@ -64,17 +55,37 @@ func load(t *testing.T, goos, goarch string) Graph {
 		}
 		var imports []string
 		for _, imp := range p.Imports {
-			if rel, ok := relative(imp); ok {
+			if rel, ok := relative(module, imp); ok {
 				imports = append(imports, rel)
 			}
 		}
-		rel, _ := relative(p.ImportPath)
+		rel, ok := relative(module, p.ImportPath)
+		if !ok {
+			t.Fatalf("go list returned %s, which is outside the module %s", p.ImportPath, module)
+		}
 		g[rel] = imports
 	}
 	return g
 }
 
-func relative(path string) (string, bool) {
+// goList runs "go list" at the module root with env added to the environment.
+func goList(t *testing.T, env []string, args ...string) []byte {
+	t.Helper()
+	cmd := exec.Command("go", append([]string{"list"}, args...)...)
+	cmd.Dir = "../.."
+	cmd.Env = append(os.Environ(), env...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list %v: %v\n%s", args, err, stderr.String())
+	}
+	return out
+}
+
+// relative returns path relative to the module root, and false for a path
+// outside the module.
+func relative(module, path string) (string, bool) {
 	if path == module {
 		return ".", true
 	}
