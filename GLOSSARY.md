@@ -13,7 +13,7 @@ _Avoid_: server, node, hypervisor, box
 **Host image**:
 The single EFI file that holds the whole host OS, built for one **Board** and
 run from RAM.
-_Avoid_: firmware, ISO, OS image, kernel (alone)
+_Avoid_: firmware, ISO, kernel (alone), OS image (a **Base image** is one too)
 
 **Board**:
 One kind of machine that a **Host image** is built for, such as `qemu-test` or
