@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in fenice does not work the way it should.
+labels: ["needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. For a security problem, do not use this form.
+        Report it privately instead, as [SECURITY.md](https://github.com/plumarius/fenice/blob/main/SECURITY.md) explains.
+        Do not paste addresses, MAC addresses or hostnames of your own network.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+      placeholder: |
+        I ran fenice create scratch. I expected the VM to start,
+        but fenice printed "no free core" although two cores were free.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The shortest list of steps that shows the bug. Include the commands you typed.
+      placeholder: |
+        1. fenice create scratch --cores 2
+        2. fenice list
+        3. ...
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: fenice version
+      description: The output of `fenice --version`, and the Host image version if you know it.
+      placeholder: fenice 0.1.0 (abc1234)
+    validations:
+      required: true
+
+  - type: input
+    id: board
+    attributes:
+      label: Board
+      description: The machine the Host runs on.
+      placeholder: qemu-test, or dell-precision-5540
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Error messages, the Host's serial console output, or anything else that helps. Remove every secret before you paste it.
+    validations:
+      required: false
