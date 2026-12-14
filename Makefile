@@ -14,6 +14,9 @@ export CGO_ENABLED := 0
 
 .PHONY: cli agent check generate os build-machine
 
+# Every shell script, for shellcheck. scripts/ also holds the git hooks.
+SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh) tests/commits/run.sh
+
 # Host OS image. BOARD names a defconfig in os/configs (qemu-test ->
 # qemu_test_defconfig). On a Mac the build runs in an OrbStack Linux machine
 # (decision 28, docs/research/buildroot-arm64-host.md). Buildroot needs a
@@ -39,7 +42,8 @@ generate:
 	$(BUF) generate
 
 check:
-	shellcheck scripts/* os/board/*/*.sh
+	shellcheck $(SHELL_SCRIPTS)
+	tests/commits/run.sh
 	$(BUF) lint
 	$(BUF) format -d --exit-code
 	$(MAKE) generate
