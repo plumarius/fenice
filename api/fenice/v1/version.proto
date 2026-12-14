@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package fenice.v1;
+
+// VersionService reports the version of the host agent.
+service VersionService {
+  // GetVersion returns the version and commit of the running feniced.
+  rpc GetVersion(GetVersionRequest) returns (GetVersionResponse);
+}
+
+// GetVersionRequest has no fields.
+message GetVersionRequest {}
+
+// GetVersionResponse describes the running feniced.
+message GetVersionResponse {
+  // The release version, such as "0.4.0".
+  string version = 1;
+  // The short git commit the agent was built from.
+  string commit = 2;
+}

@@ -254,7 +254,7 @@ fenice/
   AGENTS.md  CLAUDE.md (@AGENTS.md)
   README.md  LICENSE (MIT)  SECURITY.md  THREAT_MODEL.md  GLOSSARY.md
   CHANGELOG.md  CONTRIBUTING.md  CODE_OF_CONDUCT.md
-  Makefile               # entry point: make cli, agent, check, os BOARD=..., rescue, guest-image, test, release
+  Makefile               # entry point: make cli, agent, check, generate, os BOARD=..., rescue, guest-image, test, release
   go.mod  go.sum         # one Go module: github.com/plumarius/fenice
   release-please-config.json  .release-please-manifest.json
   cmd/
