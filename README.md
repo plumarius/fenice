@@ -57,6 +57,7 @@ make cli agent              # the programs, into bin/
 make build-machine          # once: the Linux machine that builds the host OS
 make os BOARD=qemu-test     # the host image, bin/fenice-qemu-test.efi
 make kernel-config          # check the kernel config without a build
+make test BOARD=qemu-test   # boot the host image in QEMU and wait for BOOT_EXPECT
 ```
 
 ## License
