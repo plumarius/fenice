@@ -42,7 +42,7 @@ done
 
 work=$(mktemp -d)
 pid=
-# shellcheck disable=SC2329 # called by the trap below
+# shellcheck disable=SC2317,SC2329 # called by the trap below (older shellcheck says SC2317)
 cleanup() {
 	if [ -n "$pid" ]; then
 		kill "$pid" 2>/dev/null || true
