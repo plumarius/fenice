@@ -254,7 +254,7 @@ fenice/
   AGENTS.md  CLAUDE.md (@AGENTS.md)
   README.md  LICENSE (MIT)  SECURITY.md  THREAT_MODEL.md  GLOSSARY.md
   CHANGELOG.md  CONTRIBUTING.md  CODE_OF_CONDUCT.md
-  Makefile               # entry point: make cli, agent, os BOARD=..., rescue, guest-image, test, release
+  Makefile               # entry point: make cli, agent, check, os BOARD=..., rescue, guest-image, test, release
   go.mod  go.sum         # one Go module: github.com/plumarius/fenice
   release-please-config.json  .release-please-manifest.json
   cmd/
@@ -319,6 +319,14 @@ fenice/
   - The two programs stay apart: `cmd/fenice` never reaches `api/server`,
     `core` or anything below `core`, and `cmd/feniced` never reaches `cli` or
     `api/client`.
+  - A package belongs to the layer of its nearest named parent:
+    `internal/driver/firecracker` is in the layer of `internal/driver`.
+  - `api/gen` imports no other package of the module either.
+  - Test harnesses under `tests/` are in no layer and may import anything;
+    no other package may import them. Imports made only by `_test.go` files
+    are not checked.
+  - The test lives in `tests/layers/`. A new package must be added both to
+    the lines above and to `tests/layers/layers.go`.
   - Linux-only packages carry `//go:build linux`. The checks build with
     `GOOS=linux go build ./...` and `GOOS=darwin go build ./cmd/fenice`.
 - **GLOSSARY.md** names the domain words: Host, VM, Base image, Board, Spec,
