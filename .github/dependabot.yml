@@ -1,0 +1,28 @@
+# Weekly updates with a 7-day cooldown (PLAN.md section 6, CI). A new release
+# waits a week before Dependabot offers it, so a bad release is often pulled
+# before it reaches us.
+#
+# The tool modfiles (tools/buf/go.mod, tools/protoc/go.mod) are not listed:
+# Dependabot does not support the go.mod "tool" directive yet, so they are
+# updated by hand.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+      include: scope
