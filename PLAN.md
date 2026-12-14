@@ -261,11 +261,18 @@ fenice/
     feniced/             # host agent (linux/amd64)
     fenice/              # CLI (darwin/arm64, linux/amd64)
   internal/
-    api/                 # generated Connect code, server, client
-    core/                # reconcile loop, VM model
+    api/gen/             # generated protobuf and Connect code (buf); never edited by hand
+    api/server/          # Connect server; converts between api/gen and model (feniced only)
+    api/client/          # Connect client (fenice only)
+    cli/                 # CLI commands and the steps that run on the Mac: SSH config,
+                         #   GitHub tokens, signing keys, site config, the route
+    core/                # reconcile loop; combines the packages below it
     driver/              # VMM driver interface; firecracker/ now
-    network/  store/  backup/  image/  keys/  ...
+    network/  store/  backup/  image/
+    model/               # Spec, Status, VM: plain Go types with no dependencies
+    keys/  version/      # pinned Ed25519 keys; the build version
   api/fenice/v1/*.proto  # buf.yaml, buf.gen.yaml
+  tools/go.mod           # pinned Go tools (buf, protoc plugins), run with `go tool -modfile=tools/go.mod`
   os/                    # Buildroot BR2_EXTERNAL tree, name FENICE
     external.desc  Config.in  external.mk
     configs/             # qemu_test_defconfig, dell_precision_5540_defconfig, rescue_defconfig
@@ -296,8 +303,24 @@ fenice/
 - **One git worktree per change**, made from the latest `origin/main`.
 - **release-please** owns the version, tags and CHANGELOG.md. The same version
   goes into the Go binaries and the host image's `/etc/os-release`.
-- **Layers, checked by a test:**
-  `cmd -> api -> core -> driver, network, store, backup, image -> shared`.
+- **Layers, checked by a test.** An arrow means "may import". A package may
+  import only packages to its right on its own line:
+
+  ```
+  cmd/feniced -> api/server -> core -> driver, network, store, backup, image -> model, keys, version
+  cmd/fenice  -> cli -> api/client -> model, keys, version
+  ```
+
+  - Packages in the same layer do not import each other (`backup` does not
+    import `store`); `core` combines them.
+  - `model`, `keys` and `version` import no other package of the module.
+  - `api/gen` is imported only by `api/server`, `api/client` and `cli`, so
+    protobuf types never reach `core` or the packages below it.
+  - The two programs stay apart: `cmd/fenice` never reaches `api/server`,
+    `core` or anything below `core`, and `cmd/feniced` never reaches `cli` or
+    `api/client`.
+  - Linux-only packages carry `//go:build linux`. The checks build with
+    `GOOS=linux go build ./...` and `GOOS=darwin go build ./cmd/fenice`.
 - **GLOSSARY.md** names the domain words: Host, VM, Base image, Board, Spec,
   Status, Reconcile, Network policy, Slot, Site config, Rescue image.
 - **Public repository hygiene:** no addresses, MACs, hostnames or keys of one
