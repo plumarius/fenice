@@ -1,0 +1,437 @@
+# Plan: fenice
+
+Last updated: 2026-12-14
+
+fenice is a small host OS that runs isolated Firecracker microVMs. Its first
+use is one VM per coding project. The name is Italian for phoenix: the host
+comes back from one file on every boot, a bad update rolls back by itself,
+and a lost VM comes back from its backup.
+
+This plan is public. Facts about one home network (addresses, router, NAS,
+MAC addresses) live in `SITE.local.md`, which is git-ignored.
+
+## 1. Goal
+
+Isolated Linux VMs, quick to create, on a host nobody has to look after. A
+problem inside one VM cannot reach the other VMs, the Mac, the NAS, the host,
+or the rest of the home network.
+
+The first use, and the one v1 is built and tested for, is one VM per coding
+project. Such a VM holds one project's code, its tools, its Claude Code login
+and its GitHub access. A bad dependency, a leaked token or an agent that does
+something wrong stays inside that one project.
+
+The design does not limit fenice to coding. The host, the API, the network,
+storage and backups know nothing about GitHub, Claude or code; a VM is just a
+VM. The coding features are optional steps in the CLI. Other uses (services,
+heavy compute such as fuzzing, throwaway sandboxes) must fit later by adding
+options, not by redesigning.
+
+The VMs run on one machine, today a laptop that runs Proxmox. Proxmox is
+replaced by the fenice host OS: one EFI file with the whole OS inside,
+running from RAM, that nobody logs in to.
+
+## 2. The finished product (version 1)
+
+From the Mac:
+
+```
+$ fenice create fowl --repo <you>/fowl
+Create a fine-grained GitHub token (opens the browser).
+  Repository access: only <you>/fowl
+  Permissions: Contents, Pull requests, Issues (read and write)
+Paste the token: ****
+Token reaches <you>/fowl, expires 2027-03-14. OK.
+fowl running, 10.200.3.2 (2.4 s).
+Installing dev tools (guest/setup/dev.sh)... done (1 min 10 s).
+Try: ssh fowl
+
+$ ssh fowl
+fowl$ claude            # /login with the subscription; logins expire
+fowl$ git commit -m ... # signed with the VM's own key, shows "Verified"
+
+$ fenice list
+! backup of fowl failed last night (NAS unreachable)
+NAME   CPUS  MEM  DISK  STATE    ADDRESS     BACKUP            CLAUDE LOGIN  GH TOKEN
+fowl   2     4G   12G   running  10.200.3.2  2026-12-13 03:00  ok            expires in 61 d
+
+$ fenice create scratch                 # just an isolated VM, no credentials
+$ fenice create fuzz --cores 4 --mem 12G --no-backup
+$ fenice backup fowl
+$ fenice restore fowl --from 2026-12-10
+$ fenice token fowl            # replace an expiring GitHub token
+$ fenice host update fenice-0.4.0.efi
+$ fenice host confirm          # after an update: keep the new image
+$ fenice host logs
+```
+
+Every command starts by printing warnings: failed backups, tokens or logins
+about to expire, low disk space, an update waiting for confirmation.
+
+### Must have
+
+1. **Host OS:** one EFI-stub kernel with the initramfs built in, running from
+   RAM. No shell and no SSH. A separate rescue image on a USB stick has a
+   console shell.
+2. **Host updates:** A/B slots with rollback. A new image becomes permanent
+   only after the Mac confirms it can reach it.
+3. **VM lifecycle from the Mac:** create, start, stop, delete, list, console,
+   backup, restore. Linux guests on Firecracker. Size is chosen per VM: whole
+   CPU cores, memory and disk.
+4. **One minimal base image in v1:** Debian 13 with openssh-server,
+   ca-certificates, curl, tmux (so work keeps running when the Mac
+   disconnects) and unattended-upgrades. Nothing else. More base images can
+   be pushed later with the same commands; there are no templates in v1.
+5. **Routed network:** each VM has its own `/30` subnet behind the host. The
+   host does NAT to the internet. VMs cannot reach the LAN, any private or
+   link-local range, the host (except DNS on their gateway), or each other.
+   No IPv6 for VMs.
+6. **Logged outgoing traffic:** VMs may reach the whole internet. The host
+   logs every new connection per VM (nftables) and every DNS lookup
+   (dnsmasq). A guest can avoid the DNS log, but not the connection log.
+7. **Coding features, optional per VM (`--repo`):** the dev setup script
+   (`guest/setup/dev.sh`: git, gh, build-essential, Docker, Claude Code and
+   mise; language toolchains are then installed per VM with mise), a GitHub
+   fine-grained token for the project's repositories, a signing key made
+   inside the VM, and a separate Claude Code login. All of them reach the VM
+   over SSH from the Mac. The host never sees a GitHub token. Without `--repo`, a VM gets no
+   credentials at all.
+8. **Editing happens inside the VM.** You connect with plain `ssh` and use a
+   terminal editor and Claude Code inside the VM, or a browser editor
+   (code-server) served by the VM. Remote editors whose client trusts the
+   remote side (VS Code Remote-SSH and similar) are not supported, because a
+   compromised VM could run code on the Mac through them.
+9. **Sandboxing on the host:** jailer with cgroup v2, one uid and one network
+   namespace per VM, default seccomp filters. Each VM is pinned to one or
+   more whole CPU cores, and two VMs never share a core.
+10. **Storage:** VM disks on an XFS data partition, cloned from a base image
+    with reflinks, block cache mode `Writeback`, `discard` on. Autostart at
+    boot is a per-VM setting, on by default. Create and backup refuse to run
+    below a free-space floor.
+11. **Backups:** a per-VM setting, on by default. Nightly, crash-consistent (pause, reflink copy, resume),
+    encrypted and deduplicated with restic, to an append-only server on the
+    NAS. Each backup includes the VM's spec. A restore onto a wiped host has
+    been tested.
+
+### Not in version 1
+
+- Windows VMs (needs Cloud Hypervisor). The old Proxmox disk is kept, so the
+  Windows VM stays reachable by swapping disks.
+- A guest agent inside the VMs.
+- Templates, ephemeral VMs, exposing VM ports to the LAN, and per-VM
+  exceptions to the "no LAN access" rule. The spec's network policy field
+  (decision 30) is where these go later.
+- An offsite backup copy.
+- Access from outside the home network.
+- Disk encryption for the VM data partition.
+- A web UI, more than one host, live migration, GPU passthrough.
+- A strict allowlist for outgoing traffic (decided later, from the logs).
+
+### Done means these tests pass
+
+- `fenice create` gives a VM you can SSH into in under 5 seconds. With
+  `--repo`, the dev setup script finishes in under 10 minutes, and running
+  it a second time changes nothing.
+- **Isolation test**, from inside a VM as root:
+  - the internet works, and DNS through the gateway works;
+  - the Mac, the NAS, the router's admin page, any other private address, the
+    host on any port but 53, and every other VM do not answer, over IPv4 and
+    IPv6 link-local;
+  - packets with a faked source address are dropped;
+  - a DNS flood and endless serial console output do not grow host memory.
+- Killing `feniced` leaves the VMs running, and the restarted `feniced`
+  adopts them.
+- After pulling the power and plugging it back in, the laptop powers on by
+  itself, and marked VMs come back with no lost writes that the guest had
+  flushed.
+- **Restore after host loss:** wipe the test host's data disk, enroll the
+  host again, `fenice restore fowl`, boot it, push a signed commit.
+- **Update tests:** an image that does not boot, an image that hangs, an
+  image with no network, and a power cut during an update all end on the old
+  image with no help.
+- The uplink adapter is unplugged for a minute and plugged back in; VMs reach
+  the internet again with no help.
+- `fenice delete` removes the VM's signing key from GitHub.
+- The host runs for 30 days with no rescue boot, no reinstall and no failed
+  nightly backup.
+
+## 3. How the parts fit
+
+```
+Mac                                  Host (laptop)                        NAS
+---                                  -------------                        ---
+fenice CLI -- TLS, pinned keys -->   feniced (runs as root)
+ssh fowl   -- SSH, pinned host key   |- SQLite state, reconcile loop
+(route 10.200.0.0/16 via host)       |- nftables, TAP devices, netns
+                                     |- dnsmasq for the VMs (not root)
+                                     |- jailer -> firecracker, one per VM
+                                     |     guest: Debian 13, sshd
+                                     '- restic ---- HTTPS ---->         rest-server
+                                                                        (append-only)
+```
+
+- The `fenice` CLI is the only client of `feniced`. `feniced` listens on all
+  addresses; nftables lets only the Mac reach its port.
+- The VMs never see the LAN. They reach the internet through the host's NAT.
+- All setup inside a VM after its first boot happens over SSH from the Mac.
+  Before the first boot, the host writes the SSH authorized key, the VM's SSH
+  host key and the hostname into the fresh clone of the base image.
+
+## 4. Decisions
+
+ADRs are written when a decision is settled and first shapes code. The ADR
+column names the milestone that writes it.
+
+| # | Decision | Why | ADR |
+|---|---|---|---|
+| 1 | Firecracker as the VMM; Cloud Hypervisor later for Windows, behind a driver interface | Smallest attack surface, fast boot; Linux guests are enough for v1 | M0 |
+| 2 | Host OS built with Buildroot as an EFI-stub kernel with the initramfs built in, running from RAM | One file to boot, sign and update; nothing on the host drifts | M0 |
+| 3 | Two-stage init: copy the initramfs to tmpfs, then `switch_root` | The jailer's `pivot_root` fails when root is the initramfs | |
+| 4 | One Buildroot board folder per machine; hardware found at boot (uplink by name pattern and carrier, partitions by label) | A new machine needs one new folder, not code changes | |
+| 5 | Go for `feniced` and `fenice`, with `CGO_ENABLED=0` | Pure-Go netlink, nftables and SQLite; static binaries; easy cross-builds from the Mac | M0 |
+| 6 | Our own small Firecracker API client, no SDK | `firecracker-go-sdk` was archived on 2026-11-10; we need about 10 calls | |
+| 7 | API: Connect + protobuf, package `fenice.v1`, declarative spec and status with a reconcile loop, a `host` field on every resource, a request id on every change | Typed clients, curl still works, self-repair after crashes | M0 |
+| 8 | State in SQLite (`modernc.org/sqlite`); `feniced` adopts running VMs after a restart; a copy of the database before every schema migration | No cgo; a rollback must find a database it can read | |
+| 9 | Routed network: one `/30` per VM in its own netns, NAT out; `inet` tables with default drop; drop all private, link-local, CGNAT and multicast destinations; one source-address rule per TAP; IPv6 off on every VM-facing interface | A shared bridge needs many defenses on the LAN; these close the remaining leaks | M2 |
+| 10 | The Mac reaches the VMs through a route on the Mac (`networksetup -setadditionalroutes`) | The home router cannot set static routes; only the Mac gets access | |
+| 11 | VM address on the guest kernel command line (`ip=`); dnsmasq on the host, not root, serves DNS on each gateway and logs lookups; nftables logs new connections | No DHCP server; logs a guest cannot avoid | |
+| 12 | Outgoing traffic open in v1, logged; allowlist decided later | An allowlist breaks every new tool; decide with data | |
+| 13 | Code lives only inside the VM; no shared folders; plain `ssh` or code-server, never a remote editor that trusts the VM | A shared folder or a trusting editor client lets a VM reach the Mac | |
+| 14 | GitHub: one fine-grained token per VM (selected repositories; Contents, Pull requests, Issues; 90 days). For repositories in the `plumarius` organization the token belongs to a separate machine account (decision 22); for repositories under a personal account it belongs to that account. The token is delivered by the CLI over SSH (`gh auth login --with-token`); the CLI probes the named repository with the token and reads its expiry from the `GitHub-Authentication-Token-Expiration` header | The host never holds a GitHub token. GitHub has no API that lists a fine-grained token's repositories or permissions, and the token page cannot pre-select repositories, so extra access cannot be detected | |
+| 15 | Commit signing: a key made inside each VM over SSH, registered on GitHub as a signing key by the CLI with the Mac's `gh` login (`gh ssh-key add --type signing`), removed on delete with `gh api -X DELETE /user/ssh_signing_keys/{id}` (`gh ssh-key delete` only handles authentication keys), registered again on restore. The Mac's `gh` login needs the `admin:ssh_signing_key` scope (`gh auth refresh -s admin:ssh_signing_key`); the CLI checks for it, because a new `gh auth login` drops it | "Verified" commits that name the VM; nothing forwarded from the Mac | |
+| 16 | Claude Code: a separate `/login` with the subscription in each VM (it works over SSH: a URL to open on the Mac and a code to paste back); the CLI reads `claude auth status --text` over SSH, shows when each login ends, and warns before it does. Logins end after a fixed time (reportedly about 30 days) and use does not extend them | No shared long-lived token; `claude setup-token` would put a one-year secret that cannot be renewed in every VM; API keys cost too much | |
+| 17 | No guest agent in v1 | Crash-consistent backups and pre-boot setup cover v1; one program fewer to secure | |
+| 18 | Backups: pause, XFS reflink copy, resume, then restic to `rest-server --append-only --private-repos --tls` in a container on the NAS; the VM spec goes into the backup; the restic password is made on the Mac and kept in the password manager; prune runs only on the NAS, with `--keep-within` rules only | The host can add backups but not delete them; a lost host does not lose the backups | |
+| 19 | `feniced` and the CLI authenticate with pinned Ed25519 keys over TLS, like SSH; no CA, no expiring certificates | Nothing expires and locks you out; a CA key beside the client key added nothing | M0 |
+| 20 | Host updates: one EFI partition per slot; the new slot boots once with `BootNext`; it becomes the default only after `fenice host confirm` from the Mac within 10 minutes, otherwise the host reboots into the old slot; `panic=10` on the built-in command line; hardware watchdog where it works | A local health check cannot see "the Mac cannot reach me"; one partition per slot survives a power cut during an update | M1b |
+| 21 | Update images are accepted only with a valid GitHub attestation and a signature made with the Mac's key; the host checks the signature, the CLI checks both | A VM that can push to this repository cannot get an image onto the host | |
+| 22 | The repository lives in the `plumarius` organization. VM tokens for it belong to a separate machine account: an organization member with the write role and no ruleset bypass. The owner is an organization admin and keeps the bypass. Rulesets protect `main` and `v*` tags; immutable releases are on | fenice is developed inside a fenice VM, whose token has Contents write. A fine-grained token can only reach repositories of its own account or of an organization the account belongs to, and an owner's token carries the owner's bypass (question 8) | M0 |
+| 23 | Secure Boot off until milestone 10, then own keys enrolled together with Microsoft's (`sbctl --microsoft`) | Dell firmware may need Microsoft-signed option ROMs | |
+| 24 | Kernel command line built in (`CONFIG_CMDLINE_OVERRIDE`) | Otherwise it can be changed at boot | |
+| 25 | Host clock never set earlier than the image's build time; ntpd at boot | TLS and logs break with a clock in the past | |
+| 26 | SMT stays on; each VM is pinned to whole cores (both threads of each), `--cores 1` by default; core 0 is for the host | VMs never share a core, no thread is wasted, and a heavy VM can take several cores | |
+| 27 | Intel microcode built into the kernel (`CONFIG_EXTRA_FIRMWARE`); `kvm_intel.nested=0` | Side-channel fixes depend on microcode; VMs do not need nesting | |
+| 28 | Build on an OrbStack Linux machine on the Mac (arm64), Buildroot internal toolchain. Unproven: Buildroot does not document arm64 build hosts and its autobuilders are mostly x86_64. The first task of milestone 0 is a full build; the fallback is an x86_64 build host | Prebuilt toolchains need an x86_64 build host; a full build on the Mac costs no laptop memory | |
+| 29 | Public repository in the `plumarius` organization, MIT license, conventions in section 6 | On GitHub Free, rulesets (decision 22) and artifact attestations (decision 21) work only in public repositories | |
+| 30 | A general core: the host and the API know nothing about coding; GitHub, signing and Claude setup are optional CLI steps. The VM spec has a network policy field (`egress: internet`, `ingress: none`, the only values in v1), and per-VM `backup` and `autostart` settings | Other uses fit later by adding values and options, not by changing the API | M0 |
+| 31 | The base image is minimal Debian 13 (sshd, ca-certificates, curl, tmux, unattended-upgrades); coding tools come from `guest/setup/dev.sh`, run over SSH only with `--repo` | A VM that is not for coding carries no extra software; long-lived VMs get security updates with few surprises. A prebuilt dev image can come later if setup time matters | |
+
+## 5. Security model (summary)
+
+`THREAT_MODEL.md` is written in milestone 0 and kept up to date. Its core:
+
+- **Main boundary:** a guest VM (assume fully hostile: root inside,
+  malicious code, a misbehaving agent) versus the host, the other VMs, the Mac
+  and the LAN. Enforced by KVM, Firecracker, the jailer, seccomp, cgroups,
+  netns, CPU pinning and the host firewall.
+- **The Mac's clients are part of the boundary.** Only clients that do not
+  trust the VM are allowed: plain `ssh` with `ForwardAgent no` and
+  `ForwardX11 no` and a pinned host key, and a browser for code-server.
+  The terminal that runs `ssh` (Rex on the author's Mac) shows output a
+  hostile VM controls, so it should not let that output write the clipboard
+  (OSC 52) or run actions on the Mac. No Rex server runs inside VMs.
+- **Network versus `feniced`:** only the Mac's address, only with the pinned
+  key.
+- **Release chain:** the repository ruleset, pinned CI actions, attestations,
+  and a signature from the Mac on every image the host accepts.
+- **What a compromised VM exposes:** its own GitHub token (one project's
+  repositories), its signing key (valid for the whole GitHub account until
+  removed), and its Claude login (it may be impossible to sign out one login
+  alone). `fenice` lists exactly what to revoke for a VM.
+- **What a stolen laptop exposes:** every VM disk in plain text, the restic
+  password, and the host's TLS key. Disk encryption is not in v1; this is a
+  known gap.
+- **Resource abuse:** a guest cannot grow host memory (capped, rate-limited
+  logs on the data partition, bounded serial output) or fill the disk past
+  the free-space floor.
+
+## 6. Repository and project conventions
+
+### Layout
+
+```
+fenice/
+  AGENTS.md  CLAUDE.md (@AGENTS.md)
+  README.md  LICENSE (MIT)  SECURITY.md  THREAT_MODEL.md  GLOSSARY.md
+  CHANGELOG.md  CONTRIBUTING.md  CODE_OF_CONDUCT.md
+  Makefile               # entry point: make cli, agent, os BOARD=..., rescue, guest-image, test, release
+  go.mod  go.sum         # one Go module: github.com/plumarius/fenice
+  release-please-config.json  .release-please-manifest.json
+  cmd/
+    feniced/             # host agent (linux/amd64)
+    fenice/              # CLI (darwin/arm64, linux/amd64)
+  internal/
+    api/                 # generated Connect code, server, client
+    core/                # reconcile loop, VM model
+    driver/              # VMM driver interface; firecracker/ now
+    network/  store/  backup/  image/  keys/  ...
+  api/fenice/v1/*.proto  # buf.yaml, buf.gen.yaml
+  os/                    # Buildroot BR2_EXTERNAL tree, name FENICE
+    external.desc  Config.in  external.mk
+    configs/             # qemu_test_defconfig, dell_precision_5540_defconfig, rescue_defconfig
+    board/               # common/, qemu-test/, dell-precision-5540/, rescue/
+    kernel/              # fragments by feature: kvm, hardening, efi, net, microcode, ...
+    package/             # feniced, firecracker (pinned version and hash)
+    patches/
+  buildroot/             # not in git; the Makefile downloads the pinned release and checks its hash
+  guest/
+    kernel/              # Firecracker's CI config for the same LTS + Docker options
+    rootfs/debian/       # mmdebstrap script and overlay for the minimal base image
+    setup/dev.sh         # dev setup, run over SSH by `fenice create --repo`
+  tests/                 # QEMU boot test, isolation test, update tests, API integration tests
+  scripts/               # hooks/pre-push, check-commits, check-kernel-config, ...
+  docs/
+    adr/  research/  agents/
+  .github/
+    workflows/  dependabot.yml  pull_request_template.md  ISSUE_TEMPLATE/
+  .claude/skills/
+```
+
+### How we work
+
+- **Conventional Commits**, checked in CI and in `scripts/hooks/pre-push`.
+- **One pull request per user-visible change**, squash merged after your
+  approval (the ruleset requires it). `docs`, `chore` and `ci` changes also go
+  through a pull request, because the ruleset protects `main`.
+- **One git worktree per change**, made from the latest `origin/main`.
+- **release-please** owns the version, tags and CHANGELOG.md. The same version
+  goes into the Go binaries and the host image's `/etc/os-release`.
+- **Layers, checked by a test:**
+  `cmd -> api -> core -> driver, network, store, backup, image -> shared`.
+- **GLOSSARY.md** names the domain words: Host, VM, Base image, Board, Spec,
+  Status, Reconcile, Network policy, Slot, Site config, Rescue image.
+- **Public repository hygiene:** no addresses, MACs, hostnames or keys of one
+  home network in the repository. Each installation keeps its site config on
+  the Mac in `~/.config/fenice/site.toml`.
+
+### CI (GitHub Actions)
+
+- Every pull request and push: `go vet`, golangci-lint, unit tests, `buf lint`
+  and `buf breaking`, generated code up to date, commit subjects, shellcheck,
+  the kernel config check script.
+- Firecracker integration tests on the runner (standard Linux runners have
+  `/dev/kvm`).
+- The full OS build and the QEMU boot test: on a release tag, by hand, and
+  weekly. Locally with `make test`.
+- Every job: minimal `permissions`, actions pinned to a commit SHA with a
+  version comment, `persist-credentials: false`, a timeout.
+- Dependabot weekly for gomod and github-actions, 7-day cooldown.
+
+### Releases
+
+- Immutable GitHub Releases with the host image (`.efi`), the rescue image,
+  the CLI binaries, SHA-256 sums, a CycloneDX SBOM, `legal-info`, and GitHub
+  artifact attestations.
+- Weekly CVE report (`cve-check` against the SBOM); kernel stable point
+  releases taken on a schedule.
+
+## 7. Versions
+
+| Part | Version | Policy |
+|---|---|---|
+| Buildroot | 2026.11 | Move to 2027.02 LTS when it is released |
+| Host kernel | 6.18 LTS | Supported until December 2028; take stable point releases |
+| Guest kernel | 6.18 LTS, Firecracker's CI config plus Docker options | Ships with the host image |
+| Firecracker and jailer | 1.18 | Same version for both; pinned with a hash |
+| Go | latest stable (1.27) | `go` line in go.mod one release behind |
+| Guest OS | Debian 13 | `unattended-upgrades` on; `fstrim` timer on |
+
+## 8. Hardware: Dell Precision 5540
+
+Checked 2026-12-14.
+
+- Intel i7-9850H, 6 cores / 12 threads, VT-x. 31 GB RAM. 1 TB NVMe.
+- Network: a USB Ethernet adapter, Realtek RTL8153 (`r8152`, firmware
+  `rtl_nic/rtl8153a-3.fw`), in the Thunderbolt 3 port, so the Thunderbolt
+  driver is needed. It disconnected once in about 13 days. When it returns it
+  is a new interface, so rules match by name, never by interface index.
+- No Wi-Fi card. No battery detected: a power cut stops everything, which is
+  why `Writeback` and "power on after AC loss" matter.
+- UEFI with Secure Boot on (turned off for testing).
+- Hardware watchdog: the Intel chipset watchdog (`iTCO_wdt`), not yet proven
+  to work on this laptop.
+- Capacity: core 0 for the host, 5 cores for VMs. A VM takes whole cores
+  (1 by default, 2 vCPUs), so the running VMs together use at most 5 cores.
+  4 GB per VM by default.
+
+## 9. Milestones
+
+Each milestone is a GitHub milestone in `plumarius/fenice`, named with two
+digits (`M00 Foundation`, `M01b Laptop hardware check`). The issues hold the
+details; this table keeps one row per milestone. Each milestone has one
+"milestone check" issue that holds its "done when" and is blocked by all the
+other issues of the milestone.
+
+Every issue says where its test runs: on the Mac (QEMU, no KVM, so no
+Firecracker), on the CI runner, in the test VM on Proxmox, or on the laptop.
+
+Milestones 0 to 7 never touch the Proxmox install, apart from the test VM and
+the hardware check day in milestone 1b. The install in milestone 8 goes onto a
+**new NVMe disk**; the old disk with Proxmox is kept, so nothing is final.
+
+| # | Milestone | Done when (where) |
+|---|---|---|
+| 0 | **Foundation.** First task: a full Buildroot build on the OrbStack machine (decision 28). Machine account, organization settings and rulesets (decision 22). Git, immutable releases, LICENSE, AGENTS.md, GLOSSARY.md, SECURITY.md, THREAT_MODEL.md v0, the M0 ADRs, CI, commit checks, hooks, dependabot. Go module, buf, Makefile, layer test. Buildroot download with hash check. Kernel config check script | CI is green on `main`; `make os BOARD=qemu-test` gives an EFI file (Mac) |
+| 1 | **Host boots in QEMU and in the test VM.** Two-stage init, cgroup2, uplink detection by name, ntpd and the clock floor, kernel fragments (built-in command line, microcode), health line on the serial console, a debug shell in debug builds only (a test checks that the normal build has none). QEMU+OVMF boot test. Test VM on Proxmox (OVMF, Secure Boot off, `--cpu host`, 3 GB; nested KVM on in Proxmox) and a script that loads an image onto it and reads its serial console. DHCP reservations for the Mac and the host | `make test` sees "HEALTHY" (Mac); the same file boots in the test VM |
+| 1b | **Laptop hardware check** (human work). With a stock Debian live USB: the adapter on Thunderbolt and its reconnect, a watchdog reset, `BootNext` on the Dell firmware, power-on after AC loss. With the fenice debug build and a minimal Dell config: the microcode revision. The ADR for decision 20 from the results | Every item has a written result in `docs/research/` (laptop). Blocks only milestone 7 |
+| 2 | **One Firecracker VM by hand.** Question 3 settled and the ADR for decision 9. Firecracker and jailer packages (pinned, hashed). Jailer with cgroup v2, netns, `/30` routing, NAT, the full nftables ruleset as a file that `feniced` loads later, dnsmasq not root, connection logging, CPU pinning (`--cgroup cpuset.cpus=...` together with `cpuset.mems=0`, plus `memory.max`). Guest kernel with Docker options and `CONFIG_IP_PNP=y` (without it the `ip=` argument is silently ignored). First Debian 13 base image. The script that starts the VMs is throwaway | The network part of the isolation test passes with two VMs (test VM) |
+| 3 | **feniced and fenice, version 0.** Connect API, spec and status, SQLite on the data partition (found by label), reconcile loop, driver interface, own Firecracker client with tests on the CI runner, jailer start and the core allocator, the milestone 2 network setup in Go, pinned-key TLS and enrollment (designed first), adopting VMs after a restart, `console` with bounded serial output, warnings in every command. From here on, all tests run against a build with no shell | `create`, `list`, `start`, `stop`, `delete` work from the Mac; killing feniced loses nothing; the network isolation test passes on VMs made by `feniced` (test VM) |
+| 4 | **Images, storage and Mac access.** Base image build and upload (`fenice image push`, `fenice image list`), XFS reflink clones with a per-VM disk size, pre-boot setup (authorized key, host key, hostname) written into the fresh clone without mounting it (`debugfs` or `e2tools`), so the host never mounts a guest filesystem, `Writeback`, the `Sync` IO engine and `"discard": true`, free-space floor, capped logs, autostart. `~/.ssh/config.d/fenice` with pinned host keys and no forwarding, question 7 and the route on the Mac, `fenice host logs`. The `Async` (io_uring) engine is not used: in 1.18 it is a developer preview, it does not support discard, and its workers run outside the jailer's cgroup | A VM survives a host reboot; `fenice create` then `ssh` works; the flood part of the isolation test passes (test VM). The 5-second target is measured on the laptop in milestone 8 |
+| 5 | **Coding features (`--repo`).** The dev setup script (CI runs it twice), the token flow over SSH and `fenice token`, signing keys per VM, Claude `/login` and its expiry in `list`, questions 4, 5 and 9, a command that lists what to revoke for a VM, code-server as an option (designed first) | The dev setup script finishes in under 10 minutes and a second run changes nothing; a commit from the VM shows "Verified"; `fenice delete` removes the signing key; the isolation test still passes (test VM) |
+| 6 | **Backups.** rest-server container on the NAS (append-only, private repos, TLS), question 6, restic password from the Mac, nightly pause, reflink, resume and restic, the spec in each backup, weekly `restic check --read-data-subset`, `backup` and `restore`, `--keep-within` prune on the NAS, prune tested on a real-size repository | The restore-after-host-loss test passes (test VM) |
+| 7 | **Host updates.** Release workflow (release-please, host image, CLI binaries, SHA-256 sums, SBOM, `legal-info`, attestations). Disk layout and a provisioning tool (two EFI partitions, the data partition, slot A written). `BootNext`, `fenice host update` and `confirm`, 10-minute confirmation window, `panic=10`, watchdog, database copy before migrations, image signature and attestation checks | The four update tests pass, automated (Mac, QEMU+OVMF) |
+| 8 | **Laptop and install.** Dell board folder complete, rescue image with a console shell on a USB stick, vzdump backups of the old VMs on the NAS, the new NVMe disk installed with the provisioning tool, the old disk kept aside. Then every test of section 2 on the laptop, including the power pull and the uplink unplug | The rescue image boots and can read the data partition; every test in section 2 except the 30-day run passes (laptop) |
+| 9 | **Switch over.** Check that the decision 22 rules are in place before any VM gets a token for the fenice repository. Push the work in the old VMs to GitHub, then create the project VMs on the new host | Project VMs run on the new host |
+| 10 | **Hardening.** Secure Boot with own keys; logs to the NAS (designed first); weekly CVE report; scheduled kernel point-release rebuilds; reproducible builds (two builds, same output); ADRs for an outgoing allowlist and for disk encryption | The 30-day test passes, counted from a start date written in its issue (laptop) |
+| later | Windows on Cloud Hypervisor; a guest agent (application-consistent backups); offsite backups; remote access (Tailscale subnet router); RAUC; UKI and TPM; more than one host | |
+
+## 10. Open questions
+
+1. **Watchdog and power-on.** Does `iTCO_wdt` really reset this laptop, and
+   does "power on after AC loss" work with no battery? Settled in milestone 1b.
+2. **Early microcode with a built-in initramfs.** The plan builds microcode
+   into the kernel with `CONFIG_EXTRA_FIRMWARE`; check in milestone 1b that the
+   loader applies it (the revision in `/proc/cpuinfo`).
+3. **Network namespace layout.** With each TAP in its own netns, where do the
+   `/30` gateway, the NAT and dnsmasq live (veth pair to the root namespace,
+   or the gateway inside the VM's namespace)? Settled in milestone 2.
+4. **Claude login revocation.** Can one VM's login be signed out alone? If
+   not, a compromised VM means signing out everywhere.
+5. **Verified commits after key removal.** Do old commits stay "Verified"
+   after `fenice delete` removes the signing key?
+6. **NAS filesystem.** If the NAS volume is Btrfs, read-only snapshots of the
+   backup folder would add a second protection against deletion.
+7. **The Mac route on other networks.** The route belongs to the Wi-Fi
+   service, so it stays active away from home. SSH to a VM address on another
+   network would reach whatever answers there; the pinned host keys stop a
+   login, but the connection attempt still leaks. Decide whether the CLI adds
+   and removes the route by itself.
+8. **Protecting repositories from their own VMs (decision 22).** Settled
+   2026-12-14. Tested on a throwaway public repository with a fine-grained
+   token of the admin: a direct push to `main` was blocked, but a REST merge
+   of an unapproved pull request and a `v0.0.1` tag both succeeded through
+   the admin's bypass. Without the bypass the tag was blocked (HTTP 422), but
+   then the owner cannot merge their own pull requests. A fine-grained token
+   only reaches repositories of its own account or of an organization the
+   account belongs to. So the repository moved to the `plumarius`
+   organization, and VM tokens come from a separate machine account with the
+   write role and no bypass. Still to do in milestone 0: create the machine
+   account (GitHub allows one free machine account per person), let the
+   organization accept fine-grained tokens, and set the rulesets.
+9. **Which account holds the VM signing keys?** Decision 15 registers them
+   on the owner's account with the Mac's `gh` login, so a stolen key can sign
+   as the owner in every repository. Registered on the machine account, a
+   stolen key signs only as the machine account, but commits then show the
+   machine account, not the owner. Settled in milestone 5.
+
+## 11. Risks
+
+- **Kernel security updates never stop.** Point releases must be taken on a
+  schedule, with automated rebuilds.
+- **Downtime while testing on the laptop** (milestones 1b and 8): the Proxmox
+  VMs are off while the laptop boots from USB.
+- **Capacity:** the running VMs share 5 cores, because of CPU pinning; one
+  large VM leaves less for the others.
+- **USB network adapter.** Less reliable than built-in Ethernet. Keep a spare.
+- **No offsite backup and no disk encryption in v1.**
+- **A compromised VM keeps its secrets** until you revoke them by hand.
