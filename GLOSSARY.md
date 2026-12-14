@@ -1,0 +1,68 @@
+# fenice
+
+fenice is a small host OS that runs isolated Firecracker microVMs, one per
+coding project first. These are the words the code, the issues and the docs
+use for its parts.
+
+## The host
+
+**Host**:
+The one machine that runs the **Host image** and every **VM**, today a laptop.
+_Avoid_: server, node, hypervisor, box
+
+**Host image**:
+The single EFI file that holds the whole host OS, built for one **Board** and
+run from RAM.
+_Avoid_: firmware, ISO, kernel (alone), OS image (a **Base image** is one too)
+
+**Board**:
+One kind of machine that a **Host image** is built for, such as `qemu-test` or
+the Dell laptop.
+_Avoid_: platform, target, machine type
+
+**Slot**:
+One of the two places on the **Host** that each hold a **Host image**; an
+update goes into the slot that is not running.
+_Avoid_: bank, side, A/B partition
+
+**Rescue image**:
+A separate image on a USB stick, with a console shell, for repairing a
+**Host** that does not boot. It is never a **Host image**.
+_Avoid_: recovery image, live USB, debug build
+
+**Site config**:
+The facts of one installation, such as its addresses and its NAS, kept on the
+Mac and never in the repository.
+_Avoid_: local config, environment, settings
+
+## The VMs
+
+**VM**:
+One Firecracker microVM on the **Host**, with its own disk, network and
+**Spec**. The operating system inside it is the guest.
+_Avoid_: instance, guest (for the whole VM), sandbox, container
+
+**Base image**:
+A disk image that a new **VM**'s disk is cloned from, such as the minimal
+Debian 13 image.
+_Avoid_: template, golden image, rootfs
+
+**Spec**:
+What the user wants one **VM** to be: its size, its **Base image**, its
+**Network policy**, and whether it is backed up and started at boot.
+_Avoid_: config, VM config, definition, manifest
+
+**Status**:
+What the **Host** last saw of one **VM**, such as whether it runs, its address
+and its last backup.
+_Avoid_: state (for the whole record), info
+
+**Reconcile**:
+The step that compares a **VM**'s **Status** with its **Spec** and changes the
+**VM** until they match; the host agent repeats it in a loop.
+_Avoid_: sync, converge, apply
+
+**Network policy**:
+The part of a **Spec** that says which traffic a **VM** may start and accept;
+in v1 the only values are `egress: internet` and `ingress: none`.
+_Avoid_: firewall rules, ACL
