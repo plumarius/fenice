@@ -197,12 +197,12 @@ column names the milestone that writes it.
 | 11 | VM address on the guest kernel command line (`ip=`); dnsmasq on the host, not root, serves DNS on each gateway and logs lookups; nftables logs new connections | No DHCP server; logs a guest cannot avoid | |
 | 12 | Outgoing traffic open in v1, logged; allowlist decided later | An allowlist breaks every new tool; decide with data | |
 | 13 | Code lives only inside the VM; no shared folders; plain `ssh` or code-server, never a remote editor that trusts the VM | A shared folder or a trusting editor client lets a VM reach the Mac | |
-| 14 | GitHub: one fine-grained token per VM (selected repositories; Contents, Pull requests, Issues; 90 days). For repositories in the `plumarius` organization the token belongs to a separate machine account (decision 22); for repositories under a personal account it belongs to that account. The token is delivered by the CLI over SSH (`gh auth login --with-token`); the CLI probes the named repository with the token, with a write probe that cannot succeed (a ref creation to a missing commit: HTTP 422 means write access, 403 means none), because a read works on a public repository even for a token that is still waiting for org approval, and reads its expiry from the `GitHub-Authentication-Token-Expiration` header | The host never holds a GitHub token. GitHub has no API that lists a fine-grained token's repositories or permissions, and the token page cannot pre-select repositories, so extra access cannot be detected | |
+| 14 | GitHub: one fine-grained token per VM (selected repositories; Contents, Pull requests, Issues; 90 days). For repositories in the `plumarius` organization the token belongs to a separate machine account (decision 22); for repositories under a personal account it belongs to that account. The token is delivered by the CLI over SSH (`gh auth login --with-token`); the CLI probes the named repository with the token, with a write probe that cannot succeed (a ref creation to a missing commit: HTTP 422 means write access, 403 means none), because a read works on a public repository even for a token that is still waiting for org approval, and reads its expiry from the `GitHub-Authentication-Token-Expiration` header | The host never holds a GitHub token. For a repository under a personal account, no API shows a fine-grained token's repositories or permissions, and the token page cannot pre-select repositories, so extra access cannot be detected. For `plumarius`, the owner sees the requested access when approving the token, and the organization caps token lifetime at 90 days; the API that lists an approved token's repositories (`GET /orgs/{org}/personal-access-tokens/{pat_id}/repositories`) works only for GitHub Apps | |
 | 15 | Commit signing: a key made inside each VM over SSH, registered on GitHub as a signing key by the CLI with the Mac's `gh` login (`gh ssh-key add --type signing`), removed on delete with `gh api -X DELETE /user/ssh_signing_keys/{id}` (`gh ssh-key delete` only handles authentication keys), registered again on restore. The Mac's `gh` login needs the `admin:ssh_signing_key` scope (`gh auth refresh -s admin:ssh_signing_key`); the CLI checks for it, because a new `gh auth login` drops it | "Verified" commits that name the VM; nothing forwarded from the Mac | |
-| 16 | Claude Code: a separate `/login` with the subscription in each VM (it works over SSH: a URL to open on the Mac and a code to paste back); the CLI reads `claude auth status --text` over SSH, shows when each login ends, and warns before it does. Logins end after a fixed time (reportedly about 30 days) and use does not extend them | No shared long-lived token; `claude setup-token` would put a one-year secret that cannot be renewed in every VM; API keys cost too much | |
+| 16 | Claude Code: a separate `/login` with the subscription in each VM (it works over SSH: a URL to open on the Mac and a code to paste back); the CLI reads `claude auth status` (JSON, field `loginExpiresAt`, Claude Code v2.1.318 or later) over SSH, shows when each login ends, and warns before it does. Logins end after a fixed time that the docs do not state, and use does not extend them. One VM's login can be signed out alone on claude.ai (question 4) | No shared long-lived token; `claude setup-token` would put a one-year secret that cannot be renewed in every VM; API keys cost too much | |
 | 17 | No guest agent in v1 | Crash-consistent backups and pre-boot setup cover v1; one program fewer to secure | |
 | 18 | Backups: pause, XFS reflink copy, resume, then restic to `rest-server --append-only --private-repos --tls` in a container on the NAS; the VM spec goes into the backup; the restic password is made on the Mac and kept in the password manager; prune runs only on the NAS, with `--keep-within` rules only | The host can add backups but not delete them; a lost host does not lose the backups | |
-| 19 | `feniced` and the CLI authenticate with pinned Ed25519 keys over TLS 1.3, like SSH; no CA, no expiring certificates. The pin is checked in `tls.Config.VerifyConnection`, which also runs on resumed sessions, never in `VerifyPeerCertificate` (`docs/research/connect-buf-api.md`) | Nothing expires and locks you out; a CA key beside the client key added nothing | M0 |
+| 19 | `feniced` and the CLI authenticate with pinned keys over TLS 1.3, like SSH; no CA, no expiring certificates. The pin is checked in `tls.Config.VerifyConnection`, which also runs on resumed sessions, never in `VerifyPeerCertificate` (`docs/research/connect-buf-api.md`). The key type is chosen in milestone 3: ML-DSA-65 if the Go line is 1.27 by then, otherwise Ed25519 with a switch before 2030 (NIST IR 8547 deprecates EdDSA after 2030). The hybrid post-quantum key exchange (Go's default) stays on | Nothing expires and locks you out; a CA key beside the client key added nothing | M0 |
 | 20 | Host updates: one EFI partition per slot; the new slot boots once with `BootNext`; it becomes the default only after `fenice host confirm` from the Mac within 10 minutes, otherwise the host reboots into the old slot; `panic=10` on the built-in command line; hardware watchdog where it works | A local health check cannot see "the Mac cannot reach me"; one partition per slot survives a power cut during an update | M1b |
 | 21 | Update images are accepted only with a valid GitHub attestation and a signature made with the Mac's key; the host checks the signature, the CLI checks both | A VM that can push to this repository cannot get an image onto the host | |
 | 22 | The repository lives in the `plumarius` organization. VM tokens for it belong to a separate machine account, `fenice-dev`: an organization member with the write role and no ruleset bypass. The owner is an organization admin and keeps the bypass. Rulesets protect `main` and `v*` tags; immutable releases are on | fenice is developed inside a fenice VM, whose token has Contents write. A fine-grained token can only reach repositories of its own account or of an organization the account belongs to, and an owner's token carries the owner's bypass (question 8) | M0 |
@@ -236,8 +236,9 @@ column names the milestone that writes it.
   and a signature from the Mac on every image the host accepts.
 - **What a compromised VM exposes:** its own GitHub token (one project's
   repositories), its signing key (valid for the whole GitHub account until
-  removed), and its Claude login (it may be impossible to sign out one login
-  alone). `fenice` lists exactly what to revoke for a VM.
+  removed; commits it already signed stay "Verified"), and its Claude login
+  (it can be signed out alone on claude.ai). `fenice` lists exactly what to
+  revoke for a VM.
 - **What a stolen laptop exposes:** every VM disk in plain text, the restic
   password, and the host's TLS key. Disk encryption is not in v1; this is a
   known gap.
@@ -270,7 +271,7 @@ fenice/
     driver/              # VMM driver interface; firecracker/ now
     network/  store/  backup/  image/
     model/               # Spec, Status, VM: plain Go types with no dependencies
-    keys/  version/      # pinned Ed25519 keys; the build version
+    keys/  version/      # pinned keys; the build version
   buf.yaml  buf.gen.yaml # at the root; the buf module is api/
   api/fenice/v1/*.proto
   tools/buf/go.mod       # buf alone, run with `go tool -modfile=tools/buf/go.mod buf`
@@ -432,10 +433,16 @@ the hardware check day in milestone 1b. The install in milestone 8 goes onto a
 3. **Network namespace layout.** With each TAP in its own netns, where do the
    `/30` gateway, the NAT and dnsmasq live (veth pair to the root namespace,
    or the gateway inside the VM's namespace)? Settled in milestone 2.
-4. **Claude login revocation.** Can one VM's login be signed out alone? If
-   not, a compromised VM means signing out everywhere.
-5. **Verified commits after key removal.** Do old commits stay "Verified"
-   after `fenice delete` removes the signing key?
+4. **Claude login revocation.** Settled 2026-12-14: yes. claude.ai
+   Settings, Account, "Where you're logged in" lists each Claude Code login
+   with its own "Log out" (Claude help center, "How do I log out of all
+   active sessions"). Still to check in milestone 5: whether the list shows
+   which machine, so the CLI can tell the user which entry is the VM.
+5. **Verified commits after key removal.** Settled 2026-12-14: yes. Since
+   2024-12-10 GitHub keeps a commit "Verified" in its repository network
+   after its key is removed or rotated (persistent commit signature
+   verification). The other side: commits that a thief pushed with a stolen
+   key stay verified too (question 9).
 6. **NAS filesystem.** If the NAS volume is Btrfs, read-only snapshots of the
    backup folder would add a second protection against deletion.
 7. **The Mac route on other networks.** The route belongs to the Wi-Fi
@@ -459,7 +466,8 @@ the hardware check day in milestone 1b. The install in milestone 8 goes onto a
    on the owner's account with the Mac's `gh` login, so a stolen key can sign
    as the owner in every repository. Registered on the machine account, a
    stolen key signs only as the machine account, but commits then show the
-   machine account, not the owner. Settled in milestone 5.
+   machine account, not the owner. Removing a stolen key does not un-verify
+   commits it already pushed (question 5). Settled in milestone 5.
 
 ## 11. Risks
 
