@@ -12,11 +12,13 @@ BUF     := go tool -modfile=tools/buf/go.mod buf
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check generate os
+.PHONY: cli agent check generate os build-machine
 
 # Host OS image. BOARD names a defconfig in os/configs (qemu-test ->
-# qemu_test_defconfig). Buildroot needs a case-sensitive filesystem, so its
-# source, downloads and output live in the build machine's home, not here.
+# qemu_test_defconfig). On a Mac the build runs in an OrbStack Linux machine
+# (decision 28, docs/research/buildroot-arm64-host.md). Buildroot needs a
+# case-sensitive filesystem, so its source, downloads and output live in the
+# build machine's home, not here.
 BOARD             ?= qemu-test
 BUILD_MACHINE     ?= fenice-build
 BUILDROOT_VERSION := 2026.11
@@ -47,6 +49,9 @@ check:
 	GOOS=linux GOARCH=amd64 go vet ./...
 	go vet ./...
 	go test ./...
+
+build-machine:
+	scripts/build-machine $(BUILD_MACHINE)
 
 ifeq ($(shell uname -s),Darwin)
 # On the Mac, run the same target in the Linux build machine (scripts/build-machine).

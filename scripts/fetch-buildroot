@@ -23,4 +23,5 @@ fi
 rm -rf "$cache/buildroot-$version.tmp"
 mkdir "$cache/buildroot-$version.tmp"
 tar -xJf "$tarball" -C "$cache/buildroot-$version.tmp" --strip-components=1
+rm -rf "$cache/buildroot-$version"
 mv "$cache/buildroot-$version.tmp" "$cache/buildroot-$version"

@@ -5,6 +5,9 @@ BR2_KERNEL_HEADERS_AS_KERNEL=y
 BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_18=y
 BR2_TARGET_GENERIC_HOSTNAME="fenice"
 BR2_TARGET_GENERIC_ISSUE="fenice"
+# Test access only: a getty on ttyS0 with root and no password, so boot tests
+# can see the login prompt. Host boards never have a shell (PLAN.md, must
+# have 1); milestone 1 moves this behind a debug build.
 BR2_TARGET_GENERIC_GETTY_PORT="ttyS0"
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_FENICE_PATH)/board/common/post-image.sh"
 BR2_LINUX_KERNEL=y
