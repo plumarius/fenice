@@ -52,6 +52,9 @@ CONFIG_CGROUP_PIDS=y
 # CONFIG_CPUSETS_V1 is not set
 # The x86 default config turns this on; it is a debugging interface.
 # CONFIG_CGROUP_DEBUG is not set
+# Nothing on the host uses BPF: the jailer does not, and we use no cgroup v2
+# device control. With BPF_SYSCALL off, CGROUP_BPF stays off too.
+# CONFIG_BPF_SYSCALL is not set
 
 # Milestone 1 adds the microcode (decision 27) and the hardening fragment;
 # their options go here then (#29).

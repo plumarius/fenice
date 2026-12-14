@@ -17,6 +17,12 @@ were checked in the v1.18.0 tag (commit `eaf83bb7`).
 
 ## Summary of recommendations
 
+Note: #36 took these recommendations with two changes. It puts `noinitrd`
+on the command line now, not in milestone 10, because it costs nothing. It
+also adds the rule `# CONFIG_CGROUP_DEBUG is not set`, which the rules block
+below leaves out. `os/kernel/rules.txt` and the fragments are the current
+state; this note is the research as it was written.
+
 | Option | Set to | Where | Why |
 |---|---|---|---|
 | `CONFIG_CMDLINE_BOOL`, `CONFIG_CMDLINE_OVERRIDE` | `y` | #36 (Board fragment, rule) | As planned. The firmware's load options are ignored, with one small gap (Q1) |
