@@ -8,8 +8,10 @@ service VersionService {
   rpc GetVersion(GetVersionRequest) returns (GetVersionResponse);
 }
 
+// GetVersionRequest has no fields.
 message GetVersionRequest {}
 
+// GetVersionResponse describes the running feniced.
 message GetVersionResponse {
   // The release version, such as "0.4.0".
   string version = 1;

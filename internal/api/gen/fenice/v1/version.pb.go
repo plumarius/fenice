@@ -21,6 +21,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// GetVersionRequest has no fields.
 type GetVersionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -57,6 +58,7 @@ func (*GetVersionRequest) Descriptor() ([]byte, []int) {
 	return file_fenice_v1_version_proto_rawDescGZIP(), []int{0}
 }
 
+// GetVersionResponse describes the running feniced.
 type GetVersionResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The release version, such as "0.4.0".

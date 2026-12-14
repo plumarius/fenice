@@ -5,13 +5,14 @@ PKG     := github.com/plumarius/fenice
 LDFLAGS := -X $(PKG)/internal/version.Version=$(VERSION) -X $(PKG)/internal/version.Commit=$(COMMIT)
 GOBUILD := go build -trimpath -ldflags '$(LDFLAGS)'
 
+# buf, pinned in tools/buf/go.mod. Run it from the repository root: the
+# -modfile paths here and in buf.gen.yaml are relative to it.
+BUF     := go tool -modfile=tools/buf/go.mod buf
+
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
 .PHONY: cli agent check generate
-
-# Pinned Go tools, run from the repository root (PLAN.md section 6).
-BUF := go tool -modfile=tools/buf/go.mod buf
 
 cli:
 	GOOS=darwin GOARCH=arm64 $(GOBUILD) -o bin/fenice-darwin-arm64 ./cmd/fenice
@@ -26,7 +27,7 @@ generate:
 check:
 	$(BUF) lint
 	$(BUF) format -d --exit-code
-	$(BUF) generate
+	$(MAKE) generate
 	@test -z "$$(git status --porcelain -- internal/api/gen | tee /dev/stderr)" || \
 		{ echo "generated code is out of date: run make generate and commit the result" >&2; exit 1; }
 	GOOS=linux GOARCH=amd64 go build ./...
