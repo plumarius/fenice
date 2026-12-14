@@ -18,5 +18,43 @@ CONFIG_BLK_DEV_INITRD=y
 # lacks support (linux/linux.mk), with no fragment change on our side.
 CONFIG_STACKPROTECTOR_STRONG=y
 
-# Milestone 1 adds the built-in command line (decision 24), the microcode
-# (decision 27) and the hardening fragment; their options go here then (#29).
+# Spectre-class mitigations stay compiled in. VMSCAPE protects the
+# Firecracker process from its own guest; it exists only when KVM is on.
+CONFIG_CPU_MITIGATIONS=y
+CONFIG_MITIGATION_VMSCAPE=y
+
+# The command line is built in and replaces the one from the firmware
+# (decision 24). The line itself differs per board, so each board's fragment
+# sets CONFIG_CMDLINE, and the check holds it to that fragment.
+CONFIG_CMDLINE_BOOL=y
+CONFIG_CMDLINE_OVERRIDE=y
+# Bootconfig would be a second way to add parameters at boot.
+# CONFIG_BOOT_CONFIG is not set
+
+# KVM is built in: the image loads no modules, and Firecracker needs
+# /dev/kvm with the in-kernel interrupt controller and PIT (KVM_IOAPIC).
+CONFIG_KVM=y
+CONFIG_KVM_INTEL=y
+CONFIG_KVM_IOAPIC=y
+# Guest-reachable code that Firecracker does not use. A guest can send itself
+# an SMI through its APIC, so SMM emulation is not idle code.
+# CONFIG_KVM_AMD is not set
+# CONFIG_KVM_SMM is not set
+# CONFIG_KVM_HYPERV is not set
+# CONFIG_KVM_XEN is not set
+
+# cgroup v2 with the controllers the jailer writes (decision 26 pins VMs to
+# cores, and every VM has memory and process limits). cgroup v1 stays out.
+CONFIG_MEMCG=y
+CONFIG_CPUSETS=y
+CONFIG_CGROUP_PIDS=y
+# CONFIG_MEMCG_V1 is not set
+# CONFIG_CPUSETS_V1 is not set
+# The x86 default config turns this on; it is a debugging interface.
+# CONFIG_CGROUP_DEBUG is not set
+# Nothing on the host uses BPF: the jailer does not, and we use no cgroup v2
+# device control. With BPF_SYSCALL off, CGROUP_BPF stays off too.
+# CONFIG_BPF_SYSCALL is not set
+
+# Milestone 1 adds the microcode (decision 27) and the hardening fragment;
+# their options go here then (#29).
