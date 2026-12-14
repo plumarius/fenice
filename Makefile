@@ -8,7 +8,10 @@ GOBUILD := go build -trimpath -ldflags '$(LDFLAGS)'
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check
+.PHONY: cli agent check generate
+
+# Pinned Go tools, run from the repository root (PLAN.md section 6).
+BUF := go tool -modfile=tools/buf/go.mod buf
 
 cli:
 	GOOS=darwin GOARCH=arm64 $(GOBUILD) -o bin/fenice-darwin-arm64 ./cmd/fenice
@@ -17,7 +20,15 @@ cli:
 agent:
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/feniced-linux-amd64 ./cmd/feniced
 
+generate:
+	$(BUF) generate
+
 check:
+	$(BUF) lint
+	$(BUF) format -d --exit-code
+	$(BUF) generate
+	@test -z "$$(git status --porcelain -- internal/api/gen | tee /dev/stderr)" || \
+		{ echo "generated code is out of date: run make generate and commit the result" >&2; exit 1; }
 	GOOS=linux GOARCH=amd64 go build ./...
 	GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/fenice
 	GOOS=linux GOARCH=amd64 go vet ./...
