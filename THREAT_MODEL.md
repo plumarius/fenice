@@ -125,8 +125,8 @@ away. Only VMs created with `--repo` hold them.
 | Secret | Reach | Until |
 |---|---|---|
 | Its GitHub token | The repositories selected for this VM, with Contents, Pull requests and Issues. For repositories in `plumarius` it cannot merge or tag (section 4); for a repository under a personal account it carries that account's bypass | You revoke it, or 90 days |
-| Its signing key | Registered on the owner's account (decision 15), so it signs as the owner in every repository | `fenice delete` removes it, or you remove it by hand |
-| Its Claude login | The owner's Claude subscription | It ends (about 30 days), or you sign out (question 4) |
+| Its signing key | Registered on the owner's account (decision 15), so it signs as the owner in every repository. Commits it signed before the key is removed stay "Verified" (question 5) | `fenice delete` removes it, or you remove it by hand |
+| Its Claude login | The owner's Claude subscription | It ends (the CLI shows when), or you sign out this one login on claude.ai (question 4) |
 | Its own code and data | Everything inside the VM | |
 
 The VM can also use the home internet connection, so its traffic comes from
@@ -164,17 +164,19 @@ What is left:
 
 ## Unknowns
 
-- **Question 4: Claude login revocation.** Can one VM's login be signed out
-  alone? If not, a compromised VM means signing out everywhere.
-- **Question 5: Verified commits after key removal.** Do old commits stay
-  "Verified" after `fenice delete` removes the VM's signing key? If not,
-  removing a key also changes how old work looks.
+- **Which Claude login is which VM** (rest of question 4). One login can be
+  signed out alone on claude.ai, but it is not yet known whether the list
+  shows which machine each login is. Checked in milestone 5.
 - **Question 9: Which account holds the signing keys?** On the owner's
   account a stolen key signs as the owner in every repository; on the machine
   account it signs only as the machine account, but commits then do not show
-  the owner. Settled in milestone 5.
+  the owner. Either way, commits a thief already pushed stay "Verified" after
+  the key is removed (question 5). Settled in milestone 5.
 - **Enrollment.** How the Mac and the Host learn each other's key (section 3).
   Designed first in milestone 3.
+
+Settled on 2026-12-14: question 4 (one Claude login can be signed out
+alone) and question 5 (commits stay "Verified" after their key is removed).
 
 ## Known gaps in v1
 
