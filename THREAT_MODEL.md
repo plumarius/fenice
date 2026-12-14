@@ -45,6 +45,7 @@ A VM must not reach the Host, another VM, the Mac or the home network.
 | Escape from the VM into the Host | KVM and Firecracker (a small device model); the jailer runs each Firecracker process as its own uid, in a chroot, with default seccomp filters, its own network namespace and its own cgroup. An escape from the guest lands in that process, not in root | M2 |
 | Side channels between VMs on one CPU core | Each VM is pinned to whole cores (both threads), and two VMs never share a core; core 0 is for the Host (decision 26). Microcode built into the kernel (decision 27) | M2, M1 |
 | Attacks through nested virtualization | `kvm_intel.nested=0` (decision 27) | M1 |
+| Bugs in KVM code that a guest can reach but Firecracker never uses | SMM, Hyper-V and Xen emulation and AMD support are not built into the Host kernel; rules in `os/kernel/rules.txt` keep them out | M1 |
 | Reaching the home network or another VM | One `/30` per VM in its own network namespace; `inet` tables that drop by default; every private, link-local, CGNAT and multicast destination dropped; the Host answers only DNS on the gateway (decision 9) | M2 |
 | Faked source addresses | One source-address rule per TAP device (decision 9) | M2 |
 | IPv6 paths around the rules | IPv6 off on every VM-facing interface (decision 9) | M2 |
