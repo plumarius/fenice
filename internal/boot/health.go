@@ -39,7 +39,7 @@ func NewHealth(print func(string), names ...string) *Health {
 // failed. Once every check has a result, it prints the health line, and
 // again each time the line changes:
 //
-//	fenice: HEALTHY root=tmpfs cgroup2=ok uplink=eth0 clock=ok kvm=no ucode=none
+//	fenice: HEALTHY root=tmpfs cgroup2=ok sysctl=ok uplink=eth0 ipv6=off clock=ok kvm=no ucode=none
 //	fenice: FAILED uplink: no address after 30s
 func (h *Health) Set(name, value string, err error) {
 	h.mu.Lock()

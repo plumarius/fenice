@@ -6,11 +6,11 @@
 //
 // It runs in two stages. Stage 1, started by the kernel on rootfs, raises
 // the clock to the floor, moves the system to a tmpfs, and runs /init again
-// with the argument "stage2". Stage 2 mounts the kernel file systems, brings
-// up the uplink with DHCP, starts SNTP once the uplink has an address, and
-// keeps running. When every check has a result, it prints the health line,
-// such as "fenice: HEALTHY root=tmpfs ...", or "fenice: FAILED ..." with the
-// checks that failed.
+// with the argument "stage2". Stage 2 mounts the kernel file systems, writes
+// the hardening sysctls, brings up the uplink with DHCP, starts SNTP once
+// the uplink has an address, and keeps running. When every check has a
+// result, it prints the health line, such as "fenice: HEALTHY root=tmpfs
+// ...", or "fenice: FAILED ..." with the checks that failed.
 package main
 
 import (
@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -48,7 +49,7 @@ func main() {
 	signals := boot.CatchSignals()
 	// The checks of the health line, in its order.
 	health := boot.NewHealth(func(line string) { _, _ = fmt.Fprintln(os.Stdout, line) },
-		"root", "cgroup2", "uplink", "clock", "kvm", "ucode")
+		"root", "cgroup2", "sysctl", "uplink", "ipv6", "clock", "kvm", "ucode")
 	if len(os.Args) > 1 && os.Args[1] == stage2Arg {
 		stage2(signals, health)
 	}
@@ -104,6 +105,9 @@ func stage2(signals *boot.Signals, health *boot.Health) {
 	go health.Supervise("uplink", func() {
 		boot.KeepUplink(say, func(ifname string) {
 			health.Set("uplink", ifname, nil)
+			// The kernel adds IPv6 addresses only to an interface that is
+			// up, so this is the first moment the check means something.
+			checkIPv6(health)
 			clockOnce.Do(func() {
 				// "sntp" is not a check: clock=ok means the floor holds,
 				// and a restarted loop does not change that.
@@ -113,16 +117,22 @@ func stage2(signals *boot.Signals, health *boot.Health) {
 	})
 	time.AfterFunc(uplinkDeadline, func() {
 		health.FailIfPending("uplink", fmt.Errorf("no address after %v", uplinkDeadline))
+		// Without an uplink the check above never ran. The line needs a
+		// result to print the failure.
+		checkIPv6(health)
 	})
-	signals.ReapForever(reaper)
+	signals.ReapForever(reaper, say)
 }
 
-// checkMounts mounts the kernel file systems, and checks that the root is
-// the tmpfs and that cgroup2 is mounted.
+// checkMounts mounts the kernel file systems, writes the sysctls, and
+// checks that the root is the tmpfs and that cgroup2 is mounted.
 func checkMounts(health *boot.Health) {
 	if err := boot.MountAll(boot.BaseMounts); err != nil {
 		say("error: " + err.Error())
 	}
+	// Right after /proc is mounted: before the getty, the uplink and any
+	// other program.
+	writeSysctls(health)
 	if err := boot.ReopenConsole(); err != nil {
 		say("error: console: " + err.Error())
 	}
@@ -142,6 +152,40 @@ func checkMounts(health *boot.Health) {
 	}
 	health.Set("root", root, rootErr)
 	health.Set("cgroup2", "ok", cgroupErr)
+}
+
+// writeSysctls writes the table of hardening sysctls. Each failure gets its
+// own line, and the health line names every failed sysctl.
+func writeSysctls(health *boot.Health) {
+	errs := boot.WriteSysctls("/proc/sys", boot.Sysctls)
+	if len(errs) == 0 {
+		say(fmt.Sprintf("sysctl: %d set", len(boot.Sysctls)))
+		health.Set("sysctl", "ok", nil)
+		return
+	}
+	msgs := make([]string, len(errs))
+	for i, err := range errs {
+		say("error: sysctl: " + err.Error())
+		msgs[i] = err.Error()
+	}
+	health.Set("sysctl", "", errors.New(strings.Join(msgs, ", ")))
+}
+
+// checkIPv6 reports ipv6=off when no interface has an IPv6 address. The
+// built-in command line has ipv6.disable_ipv6=1, and the sysctl table adds
+// a second layer.
+func checkIPv6(health *boot.Health) {
+	// One line per address.
+	b, err := os.ReadFile("/proc/net/if_inet6")
+	n := strings.Count(string(b), "\n")
+	switch {
+	case err != nil:
+		health.Set("ipv6", "", err)
+	case n > 0:
+		health.Set("ipv6", "", fmt.Errorf("%d addresses in /proc/net/if_inet6", n))
+	default:
+		health.Set("ipv6", "off", nil)
+	}
 }
 
 // raiseClock sets the clock to the floor when it is earlier, and says what

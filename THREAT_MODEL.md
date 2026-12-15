@@ -52,7 +52,7 @@ A VM must not reach the Host, another VM, the Mac or the home network.
 | A process that escaped a VM (its own uid) writes into the Host's root | The root is a tmpfs mounted `mode=0755`, not the tmpfs default `1777`, and `nosuid`. It is not `nodev`, because the jailer creates `/dev/kvm` with `mknod` inside its jail on the root; it can be once the jail folder gets its own mount | M1 |
 | Reaching the home network or another VM | One `/30` per VM in its own network namespace; `inet` tables that drop by default; every private, link-local, CGNAT and multicast destination dropped; the Host answers only DNS on the gateway (decision 9) | M2 |
 | Faked source addresses | One source-address rule per TAP device (decision 9) | M2 |
-| IPv6 paths around the rules | IPv6 off on every VM-facing interface (decision 9) | M2 |
+| IPv6 paths around the rules | IPv6 off on the Host as a whole: `ipv6.disable_ipv6=1` on the built-in command line gives no interface in any network namespace an IPv6 address, and fenice-init sets the `all` and `default` `disable_ipv6` sysctls as a second layer; the health line reports `ipv6=off` (#54). Every VM-facing interface is in that set (decision 9) | M1, M2 |
 | Unseen misuse of the network | nftables logs every new connection per VM; dnsmasq (not root) logs every DNS lookup (decision 11) | M2 |
 | Known kernel or Firecracker bugs | Pinned versions with hashes; kernel point releases on a schedule, with automated rebuilds | M2, M10 |
 
