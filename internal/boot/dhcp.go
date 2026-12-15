@@ -39,15 +39,18 @@ const (
 
 var magicCookie = []byte{99, 130, 83, 99}
 
+// minLease is the shortest lease the client accepts.
+const minLease = time.Minute
+
 var errDHCPNak = errors.New("the DHCP server refused the address (NAK)")
 
 // A Lease is what the DHCP server gave the Host.
 type Lease struct {
-	Addr   netip.Prefix // the address and the subnet, such as 10.0.2.15/24
-	Router netip.Addr   // the default gateway; not valid when there is none
-	DNS    []netip.Addr
-	Server netip.Addr // the DHCP server that gave the lease
-	Time   time.Duration
+	Addr     netip.Prefix // the address and the subnet, such as 10.0.2.15/24
+	Router   netip.Addr   // the default gateway; not valid when there is none
+	DNS      []netip.Addr
+	Server   netip.Addr // the DHCP server that gave the lease
+	Duration time.Duration
 }
 
 // dhcpConn sends DHCP messages on one interface and receives the replies.
@@ -79,8 +82,10 @@ func (c *dhcpClient) Acquire(wait time.Duration) (Lease, error) {
 	return c.request(req, xid, wait)
 }
 
-// Renew asks the server to extend lease (RFC 2131 section 4.3.2, the
-// RENEWING state). The message is broadcast, which every server answers.
+// Renew asks the server to extend lease (RFC 2131 section 4.3.2). It
+// broadcasts the request, as the REBINDING state does, and never sends it
+// to the server alone as RENEWING does: so one socket, bound to the device,
+// is enough. The server that gave the lease answers either way.
 func (c *dhcpClient) Renew(lease Lease, wait time.Duration) (Lease, error) {
 	xid := c.xid()
 	return c.request(c.message(dhcpRequest, xid, lease.Addr.Addr(), netip.Addr{}, netip.Addr{}), xid, wait)
@@ -192,10 +197,15 @@ func parseDHCPReply(b []byte, xid uint32, mac net.HardwareAddr) (dhcpReply, erro
 	if len(opts[optLeaseTime]) != 4 {
 		return dhcpReply{}, errors.New("no lease time")
 	}
+	// A shorter lease would make the client renew all the time.
+	duration := time.Duration(binary.BigEndian.Uint32(opts[optLeaseTime])) * time.Second
+	if duration < minLease {
+		return dhcpReply{}, fmt.Errorf("lease of %v, shorter than %v", duration, minLease)
+	}
 	r.lease = Lease{
-		Addr:   netip.PrefixFrom(yiaddr, ones),
-		Server: server,
-		Time:   time.Duration(binary.BigEndian.Uint32(opts[optLeaseTime])) * time.Second,
+		Addr:     netip.PrefixFrom(yiaddr, ones),
+		Server:   server,
+		Duration: duration,
 	}
 	if routers := addrList(opts[optRouter]); len(routers) > 0 {
 		r.lease.Router = routers[0]
@@ -204,10 +214,10 @@ func parseDHCPReply(b []byte, xid uint32, mac net.HardwareAddr) (dhcpReply, erro
 	return r, nil
 }
 
-// dhcpOptions reads the options of a message: code -> value. When a code
-// comes twice, the first one counts.
+// dhcpOptions reads the options of a message of at least 240 bytes: code ->
+// value. When a code comes twice, the first one counts.
 func dhcpOptions(b []byte) (map[byte][]byte, error) {
-	if len(b) < 240 || !bytes.Equal(b[236:240], magicCookie) {
+	if !bytes.Equal(b[236:240], magicCookie) {
 		return nil, errors.New("no DHCP magic cookie")
 	}
 	opts := map[byte][]byte{}

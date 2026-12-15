@@ -15,9 +15,8 @@
 # from make, through the build machine, to here.
 #
 # QEMU uses TCG, not KVM. Its one network card is virtio-net on QEMU's user
-# network, which gives the address, a router and DNS with DHCP (with
-# restrict=on it leaves out the router and DNS). The cable is switched with
-# QMP set_link, over two named pipes.
+# network, which gives the address, a router and DNS with DHCP. The cable is
+# switched with QMP set_link, over two named pipes.
 #
 # Exit status: 0 when BOOT_EXPECT appeared, 1 when it did not (on timeout, or
 # when QEMU stopped first, as after a kernel panic), 2 on bad input.
@@ -70,7 +69,8 @@ mkdir -p "$(dirname "$log")"
 : >"$log"
 
 # QMP on two named pipes: QEMU reads commands from qmp.in and writes answers
-# to qmp.out. QEMU opens both for reading and writing, so no open blocks.
+# to qmp.out. Both sides open them for reading and writing: opening a named
+# pipe that way never blocks, also when QEMU stops at once.
 mkfifo "$work/qmp.in" "$work/qmp.out"
 qemu-system-x86_64 -machine q35 -accel tcg -m 1024 \
 	-nodefaults -display none -monitor none -no-reboot \
@@ -83,7 +83,7 @@ qemu-system-x86_64 -machine q35 -accel tcg -m 1024 \
 pid=$!
 cat "$work/qmp.out" >"$work/qmp.log" &
 qmp_reader=$!
-exec 3>"$work/qmp.in"
+exec 3<>"$work/qmp.in"
 
 # qmp COMMAND [ARGUMENTS]: QEMU runs the commands in order.
 qmp() {
@@ -121,12 +121,16 @@ while ! all_found; do
 	waited=$((waited + 1))
 done
 
-# QEMU can print the lines and stop between the two checks above.
-if all_found; then
+# QEMU can print the lines and stop between the two checks above. The cable
+# must have been plugged in: else it was never unplugged, and the test
+# proved nothing about waiting for carrier.
+if [ -n "$plug_after" ]; then
+	reason="\"$plug_after\" never appeared, so the cable was never plugged in"
+elif all_found; then
 	echo "boot-test: found every line of BOOT_EXPECT after about ${waited}s"
 	exit 0
 fi
-echo "boot-test: $reason, not every line of BOOT_EXPECT appeared:" >&2
+echo "boot-test: $reason. BOOT_EXPECT:" >&2
 printf '%s\n' "$expect" | sed 's/^/  /' >&2
 echo "The end of $log:" >&2
 # Only printable ASCII: the firmware writes terminal escape codes.

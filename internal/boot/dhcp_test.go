@@ -28,8 +28,8 @@ func serverMsg(kind byte, xid uint32, mac net.HardwareAddr, yiaddr netip.Addr, o
 	binary.BigEndian.PutUint32(b[4:], xid)
 	copy(b[16:20], yiaddr.AsSlice())
 	copy(b[28:], mac)
-	copy(b[236:], []byte{99, 130, 83, 99})
-	b = append(b, 53, 1, kind)
+	copy(b[236:], magicCookie)
+	b = append(b, optType, 1, kind)
 	for _, o := range opts {
 		b = append(b, o[0], byte(len(o)-1))
 		b = append(b, o[1:]...)
@@ -41,20 +41,20 @@ func serverMsg(kind byte, xid uint32, mac net.HardwareAddr, yiaddr netip.Addr, o
 // lease time of one day.
 func leaseOpts() [][]byte {
 	return [][]byte{
-		{1, 255, 255, 255, 0},
-		{3, 10, 0, 2, 2},
-		{6, 10, 0, 2, 3, 1, 1, 1, 1},
-		{54, 10, 0, 2, 2},
-		{51, 0, 1, 0x51, 0x80}, // 86400 s
+		{optMask, 255, 255, 255, 0},
+		{optRouter, 10, 0, 2, 2},
+		{optDNS, 10, 0, 2, 3, 1, 1, 1, 1},
+		{optServer, 10, 0, 2, 2},
+		{optLeaseTime, 0, 1, 0x51, 0x80}, // 86400 s
 	}
 }
 
 var wantLease = Lease{
-	Addr:   netip.MustParsePrefix("10.0.2.15/24"),
-	Router: netip.MustParseAddr("10.0.2.2"),
-	DNS:    []netip.Addr{netip.MustParseAddr("10.0.2.3"), netip.MustParseAddr("1.1.1.1")},
-	Server: testServer,
-	Time:   24 * time.Hour,
+	Addr:     netip.MustParsePrefix("10.0.2.15/24"),
+	Router:   netip.MustParseAddr("10.0.2.2"),
+	DNS:      []netip.Addr{netip.MustParseAddr("10.0.2.3"), netip.MustParseAddr("1.1.1.1")},
+	Server:   testServer,
+	Duration: 24 * time.Hour,
 }
 
 // fakeConn plays a DHCP server: answer gets every message the client sends
@@ -91,13 +91,13 @@ func server(t *testing.T, ack func(xid uint32) []byte) func([]byte) [][]byte {
 		if err != nil {
 			t.Fatalf("client sent a bad message: %v", err)
 		}
-		switch opts[53][0] {
+		switch opts[optType][0] {
 		case dhcpDiscover:
 			return [][]byte{serverMsg(dhcpOffer, xid, testMAC, testAddr, leaseOpts()...)}
 		case dhcpRequest:
 			return [][]byte{ack(xid)}
 		}
-		t.Fatalf("client sent message type %d", opts[53][0])
+		t.Fatalf("client sent message type %d", opts[optType][0])
 		return nil
 	}
 }
@@ -137,15 +137,12 @@ func TestDHCPAcquireGetsALease(t *testing.T) {
 	if !bytes.Equal(discover[28:34], testMAC) {
 		t.Errorf("chaddr = % x, want the MAC", discover[28:34])
 	}
-	if !bytes.Equal(discover[236:240], []byte{99, 130, 83, 99}) {
-		t.Errorf("magic cookie = % x", discover[236:240])
-	}
 	opts, err := dhcpOptions(conn.sent[1])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(opts[50], testAddr.AsSlice()) || !bytes.Equal(opts[54], testServer.AsSlice()) {
-		t.Errorf("request: requested address % x, server % x", opts[50], opts[54])
+	if !bytes.Equal(opts[optRequested], testAddr.AsSlice()) || !bytes.Equal(opts[optServer], testServer.AsSlice()) {
+		t.Errorf("request: requested address % x, server % x", opts[optRequested], opts[optServer])
 	}
 }
 
@@ -156,7 +153,7 @@ func TestDHCPAcquireIgnoresRepliesForOthers(t *testing.T) {
 		xid := binary.BigEndian.Uint32(msg[4:])
 		opts, _ := dhcpOptions(msg)
 		kind := byte(dhcpOffer)
-		if opts[53][0] == dhcpRequest {
+		if opts[optType][0] == dhcpRequest {
 			kind = dhcpAck
 		}
 		return [][]byte{
@@ -178,7 +175,7 @@ func TestDHCPAcquireIgnoresRepliesForOthers(t *testing.T) {
 func TestDHCPAcquireFailsOnNak(t *testing.T) {
 	conn := &fakeConn{}
 	conn.answer = server(t, func(xid uint32) []byte {
-		return serverMsg(dhcpNak, xid, testMAC, netip.IPv4Unspecified(), []byte{54, 10, 0, 2, 2})
+		return serverMsg(dhcpNak, xid, testMAC, netip.IPv4Unspecified(), []byte{optServer, 10, 0, 2, 2})
 	})
 	if _, err := newTestClient(conn).Acquire(time.Second); !errors.Is(err, errDHCPNak) {
 		t.Errorf("err = %v, want errDHCPNak", err)
@@ -212,7 +209,7 @@ func TestDHCPRenew(t *testing.T) {
 		t.Errorf("ciaddr = % x, want the leased address", req[12:16])
 	}
 	opts, _ := dhcpOptions(req)
-	if opts[50] != nil || opts[54] != nil {
+	if opts[optRequested] != nil || opts[optServer] != nil {
 		t.Errorf("a renewal has option 50 or 54: %v", opts)
 	}
 }
@@ -228,11 +225,12 @@ func TestParseDHCPReplyRejectsBadReplies(t *testing.T) {
 		"too short":            good[:100],
 		"a request, not reply": append([]byte{1}, good[1:]...),
 		"no magic cookie":      append(append(append([]byte{}, good[:236]...), 0, 0, 0, 0), good[240:]...),
-		"option past the end":  append(append([]byte{}, good[:len(good)-1]...), 6, 40, 1, 2),
+		"option past the end":  append(append([]byte{}, good[:len(good)-1]...), optDNS, 40, 1, 2),
 		"no message type":      serverMsg(0, 7, testMAC, testAddr, leaseOpts()...)[:240],
-		"mask with holes":      serverMsg(dhcpAck, 7, testMAC, testAddr, []byte{1, 255, 0, 255, 0}, []byte{54, 10, 0, 2, 2}, []byte{51, 0, 0, 1, 0}),
-		"no lease time":        serverMsg(dhcpAck, 7, testMAC, testAddr, []byte{1, 255, 255, 255, 0}, []byte{54, 10, 0, 2, 2}),
-		"no server id":         serverMsg(dhcpAck, 7, testMAC, testAddr, []byte{1, 255, 255, 255, 0}, []byte{51, 0, 0, 1, 0}),
+		"mask with holes":      serverMsg(dhcpAck, 7, testMAC, testAddr, []byte{optMask, 255, 0, 255, 0}, []byte{optServer, 10, 0, 2, 2}, []byte{optLeaseTime, 0, 0, 1, 0}),
+		"no lease time":        serverMsg(dhcpAck, 7, testMAC, testAddr, []byte{optMask, 255, 255, 255, 0}, []byte{optServer, 10, 0, 2, 2}),
+		"lease of 10 s":        serverMsg(dhcpAck, 7, testMAC, testAddr, []byte{optMask, 255, 255, 255, 0}, []byte{optServer, 10, 0, 2, 2}, []byte{optLeaseTime, 0, 0, 0, 10}),
+		"no server id":         serverMsg(dhcpAck, 7, testMAC, testAddr, []byte{optMask, 255, 255, 255, 0}, []byte{optLeaseTime, 0, 0, 1, 0}),
 		"no address":           serverMsg(dhcpAck, 7, testMAC, netip.IPv4Unspecified(), leaseOpts()...),
 		"broadcast address":    serverMsg(dhcpAck, 7, testMAC, netip.MustParseAddr("255.255.255.255"), leaseOpts()...),
 	}

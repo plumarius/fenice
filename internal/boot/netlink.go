@@ -28,27 +28,27 @@ func openRtnl() (*rtnl, error) {
 	return &rtnl{fd: fd}, nil
 }
 
-func (r *rtnl) close() { _ = syscall.Close(r.fd) }
+func (n *rtnl) close() { _ = syscall.Close(n.fd) }
 
 // linkUp sets the interface up, as "ip link set up" does.
-func (r *rtnl) linkUp(index int) error {
+func (n *rtnl) linkUp(index int) error {
 	// struct ifinfomsg: family, pad, type, index, flags, change.
 	b := make([]byte, syscall.SizeofIfInfomsg)
 	b[0] = syscall.AF_UNSPEC
 	binary.NativeEndian.PutUint32(b[4:], uint32(index))
 	binary.NativeEndian.PutUint32(b[8:], syscall.IFF_UP)
 	binary.NativeEndian.PutUint32(b[12:], syscall.IFF_UP)
-	return r.do(syscall.RTM_NEWLINK, 0, b)
+	return n.do(syscall.RTM_NEWLINK, 0, b)
 }
 
 // addAddr adds the address, or keeps it when it is already there.
-func (r *rtnl) addAddr(index int, p netip.Prefix) error {
-	return r.do(syscall.RTM_NEWADDR, syscall.NLM_F_CREATE|syscall.NLM_F_REPLACE, addrMsg(index, p))
+func (n *rtnl) addAddr(index int, p netip.Prefix) error {
+	return n.do(syscall.RTM_NEWADDR, syscall.NLM_F_CREATE|syscall.NLM_F_REPLACE, addrMsg(index, p))
 }
 
 // delAddr removes the address, and with it the routes through it.
-func (r *rtnl) delAddr(index int, p netip.Prefix) error {
-	return r.do(syscall.RTM_DELADDR, 0, addrMsg(index, p))
+func (n *rtnl) delAddr(index int, p netip.Prefix) error {
+	return n.do(syscall.RTM_DELADDR, 0, addrMsg(index, p))
 }
 
 func addrMsg(index int, p netip.Prefix) []byte {
@@ -69,7 +69,7 @@ func addrMsg(index int, p netip.Prefix) []byte {
 }
 
 // addDefaultRoute sets the default route through gw, replacing any other.
-func (r *rtnl) addDefaultRoute(index int, gw netip.Addr) error {
+func (n *rtnl) addDefaultRoute(index int, gw netip.Addr) error {
 	// struct rtmsg: family, dst_len, src_len, tos, table, protocol, scope,
 	// type, flags.
 	b := make([]byte, syscall.SizeofRtMsg)
@@ -83,7 +83,7 @@ func (r *rtnl) addDefaultRoute(index int, gw netip.Addr) error {
 	var oif [4]byte
 	binary.NativeEndian.PutUint32(oif[:], uint32(index))
 	b = rtattr(b, syscall.RTA_OIF, oif[:])
-	return r.do(syscall.RTM_NEWROUTE, syscall.NLM_F_CREATE|syscall.NLM_F_REPLACE, b)
+	return n.do(syscall.RTM_NEWROUTE, syscall.NLM_F_CREATE|syscall.NLM_F_REPLACE, b)
 }
 
 // rtattr appends one attribute, padded to 4 bytes.
@@ -95,29 +95,29 @@ func rtattr(b []byte, typ uint16, data []byte) []byte {
 }
 
 // do sends one request and returns the kernel's answer to it.
-func (r *rtnl) do(typ, flags uint16, body []byte) error {
-	r.seq++
+func (n *rtnl) do(typ, flags uint16, body []byte) error {
+	n.seq++
 	msg := binary.NativeEndian.AppendUint32(nil, uint32(syscall.NLMSG_HDRLEN+len(body)))
 	msg = binary.NativeEndian.AppendUint16(msg, typ)
 	msg = binary.NativeEndian.AppendUint16(msg, flags|syscall.NLM_F_REQUEST|syscall.NLM_F_ACK)
-	msg = binary.NativeEndian.AppendUint32(msg, r.seq)
+	msg = binary.NativeEndian.AppendUint32(msg, n.seq)
 	msg = binary.NativeEndian.AppendUint32(msg, 0) // port id: the kernel fills it in
 	msg = append(msg, body...)
-	if err := syscall.Sendto(r.fd, msg, 0, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}); err != nil {
+	if err := syscall.Sendto(n.fd, msg, 0, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}); err != nil {
 		return err
 	}
 	buf := make([]byte, 8192)
 	for {
-		n, _, err := syscall.Recvfrom(r.fd, buf, 0)
+		size, _, err := syscall.Recvfrom(n.fd, buf, 0)
 		if err != nil {
 			return err
 		}
-		msgs, err := syscall.ParseNetlinkMessage(buf[:n])
+		msgs, err := syscall.ParseNetlinkMessage(buf[:size])
 		if err != nil {
 			return err
 		}
 		for _, m := range msgs {
-			if m.Header.Seq != r.seq || m.Header.Type != syscall.NLMSG_ERROR {
+			if m.Header.Seq != n.seq || m.Header.Type != syscall.NLMSG_ERROR {
 				continue
 			}
 			if len(m.Data) < 4 {

@@ -28,10 +28,12 @@ const UplinkPatternFile = "/etc/fenice/uplink"
 const resolvConf = "/run/resolv.conf"
 
 // KeepUplink finds the uplink, gets an address with DHCP, and keeps the
-// lease. It never returns, unless the pattern file cannot be read.
+// lease. It never returns, unless a setup step fails: reading the pattern
+// file, or opening the netlink or the DHCP socket.
 //
 // The uplink is the first interface, by name, that matches the pattern and
-// has carrier. Finding it again after an unplug is milestone 8.
+// has carrier. Finding it again after an unplug while the Host runs is
+// milestone 8.
 func KeepUplink(say func(string)) {
 	pattern, err := readUplinkPattern(UplinkPatternFile)
 	if err != nil {
@@ -49,10 +51,10 @@ func KeepUplink(say func(string)) {
 		say("error: uplink: " + err.Error())
 		return
 	}
-	client := &dhcpClient{conn: conn, mac: ifi.HardwareAddr, xid: randomXID}
+	u := &uplink{rt: rt, ifi: ifi, client: &dhcpClient{conn: conn, mac: ifi.HardwareAddr, xid: randomXID}, say: say}
 	for {
-		lease := acquire(client, say)
-		if err := applyLease(rt, ifi.Index, lease); err != nil {
+		lease, start := u.acquire()
+		if err := u.apply(lease); err != nil {
 			say("error: uplink: " + err.Error())
 			time.Sleep(10 * time.Second)
 			continue
@@ -62,9 +64,18 @@ func KeepUplink(say func(string)) {
 		if lease.Router.IsValid() {
 			router = lease.Router.String()
 		}
-		say(fmt.Sprintf("uplink: %s %v router=%s dns=%v lease=%v", ifi.Name, lease.Addr, router, lease.DNS, lease.Time))
-		keepLease(client, rt, ifi.Index, lease, say)
+		say(fmt.Sprintf("uplink: %s %v router=%s dns=%v lease=%v", ifi.Name, lease.Addr, router, lease.DNS, lease.Duration))
+		u.keep(lease, start)
 	}
+}
+
+// uplink is the interface that carries the Host's traffic, with what keeps
+// its lease.
+type uplink struct {
+	rt     *rtnl
+	ifi    net.Interface
+	client *dhcpClient
+	say    func(string)
 }
 
 // readUplinkPattern reads the first line that is not empty and not a
@@ -123,61 +134,67 @@ func waitForUplink(rt *rtnl, pattern string, say func(string)) net.Interface {
 	}
 }
 
-// acquire gets a lease, and tries again until it does. The wait doubles
-// from 4 s to 64 s, as RFC 2131 section 4.1 suggests.
-func acquire(client *dhcpClient, say func(string)) Lease {
+// acquire gets a lease, and tries again until it does. It also returns
+// when the attempt that worked began: the lease counts from then (RFC 2131
+// section 4.4.1). The wait doubles from 4 s to 64 s (section 4.1).
+func (u *uplink) acquire() (Lease, time.Time) {
 	wait := 4 * time.Second
-	for failed := false; ; failed = true {
-		lease, err := client.Acquire(wait)
+	logged := false
+	for {
+		start := time.Now()
+		lease, err := u.client.Acquire(wait)
 		if err == nil {
-			return lease
+			return lease, start
 		}
-		if !failed {
-			say("uplink: dhcp: " + err.Error() + "; trying again")
+		if !logged {
+			u.say("uplink: dhcp: " + err.Error() + "; trying again")
+			logged = true
 		}
 		wait = min(2*wait, 64*time.Second)
 	}
 }
 
-// keepLease renews the lease from half its time on. It returns after a NAK or
-// when the lease ends, with the address removed.
-func keepLease(client *dhcpClient, rt *rtnl, index int, lease Lease, say func(string)) {
-	start := time.Now()
+// keep renews the lease from half its time on. After a failure it tries
+// again when half of the time left has passed, but at least a minute later
+// (RFC 2131 section 4.4.5). It returns after a NAK or when the lease ends,
+// with the address removed.
+func (u *uplink) keep(lease Lease, start time.Time) {
 	for {
-		end := start.Add(lease.Time)
-		time.Sleep(time.Until(start.Add(lease.Time / 2)))
+		end := start.Add(lease.Duration)
+		time.Sleep(time.Until(start.Add(lease.Duration / 2)))
 		for {
-			renewed, err := client.Renew(lease, 10*time.Second)
+			sent := time.Now()
+			renewed, err := u.client.Renew(lease, 10*time.Second)
 			if err == nil {
 				if renewed.Addr != lease.Addr {
-					_ = rt.delAddr(index, lease.Addr) // a new address replaces it below
+					_ = u.rt.delAddr(u.ifi.Index, lease.Addr) // apply adds the new one
 				}
-				if err := applyLease(rt, index, renewed); err != nil {
-					say("error: uplink: " + err.Error())
+				if err := u.apply(renewed); err != nil {
+					u.say("error: uplink: " + err.Error())
 				}
-				lease, start = renewed, time.Now()
+				lease, start = renewed, sent
 				break
 			}
 			left := time.Until(end)
 			if errors.Is(err, errDHCPNak) || left <= 0 {
-				if err := rt.delAddr(index, lease.Addr); err != nil {
-					say("error: uplink: remove address: " + err.Error())
+				if err := u.rt.delAddr(u.ifi.Index, lease.Addr); err != nil {
+					u.say("error: uplink: remove address: " + err.Error())
 				}
-				say("uplink: lease ended: " + err.Error())
+				u.say("uplink: lease ended: " + err.Error())
 				return
 			}
-			time.Sleep(max(left/2, 10*time.Second))
+			time.Sleep(min(max(left/2, time.Minute), left))
 		}
 	}
 }
 
-// applyLease sets the address, the default route and the DNS servers.
-func applyLease(rt *rtnl, index int, lease Lease) error {
-	if err := rt.addAddr(index, lease.Addr); err != nil {
+// apply sets the address, the default route and the DNS servers.
+func (u *uplink) apply(lease Lease) error {
+	if err := u.rt.addAddr(u.ifi.Index, lease.Addr); err != nil {
 		return fmt.Errorf("add address %v: %w", lease.Addr, err)
 	}
 	if lease.Router.IsValid() {
-		if err := rt.addDefaultRoute(index, lease.Router); err != nil {
+		if err := u.rt.addDefaultRoute(u.ifi.Index, lease.Router); err != nil {
 			return fmt.Errorf("add route via %v: %w", lease.Router, err)
 		}
 	}
