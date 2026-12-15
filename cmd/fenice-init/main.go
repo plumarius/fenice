@@ -24,6 +24,8 @@ func main() {
 	signals.ReapForever()
 }
 
+// say prints one line on the console. A failed write is dropped: PID 1
+// has no other place to report it.
 func say(line string) {
-	fmt.Fprintln(os.Stdout, "fenice-init: "+line)
+	_, _ = fmt.Fprintln(os.Stdout, "fenice-init: "+line)
 }
