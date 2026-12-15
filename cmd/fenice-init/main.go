@@ -8,13 +8,18 @@
 // the clock to the floor, moves the system to a tmpfs, and runs /init again
 // with the argument "stage2". Stage 2 mounts the kernel file systems, brings
 // up the uplink with DHCP, starts SNTP once the uplink has an address, and
-// keeps running.
+// keeps running. When every check has a result, it prints the health line,
+// such as "fenice: HEALTHY root=tmpfs ...", or "fenice: FAILED ..." with the
+// checks that failed.
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime/debug"
+	"sync"
 	"syscall"
 	"time"
 
@@ -29,49 +34,114 @@ const stage2Arg = "stage2"
 // port. A normal build has no getty (PLAN.md, must have 1).
 var gettyPort string
 
+// uplinkDeadline is how long the uplink has to get an address before the
+// health line fails it. fenice-init keeps trying after it.
+const uplinkDeadline = 30 * time.Second
+
 func main() {
+	// A crash prints every goroutine on the console, not only the one that
+	// failed.
+	debug.SetTraceback("all")
 	// Files that PID 1 and its children make are not readable by other
 	// users unless a program asks for it.
 	syscall.Umask(0o027)
 	signals := boot.CatchSignals()
+	// The checks of the health line, in its order.
+	health := boot.NewHealth(func(line string) { _, _ = fmt.Fprintln(os.Stdout, line) },
+		"root", "cgroup2", "uplink", "clock", "kvm", "ucode")
 	if len(os.Args) > 1 && os.Args[1] == stage2Arg {
-		stage2(signals)
+		stage2(signals, health)
 	}
 	say("starting " + version.String("fenice-init"))
-	// First, so that the files SwitchRoot copies and every later step see
-	// a clock that is not in the past.
-	raiseClock()
-	if err := boot.SwitchRoot(say); err != nil {
-		say("error: switch root: " + err.Error())
-	} else {
+	// After a panic here, stage 2 runs in this process, and the health line
+	// fails the root, which is still rootfs. The stack shows the panic.
+	health.Guard("stage 1", func() {
+		// First, so that the files SwitchRoot copies and every later step
+		// see a clock that is not in the past.
+		raiseClock()
+		if err := boot.SwitchRoot(say); err != nil {
+			say("error: switch root: " + err.Error())
+			return
+		}
 		// execve keeps PID 1 and frees the old /init. No child exists yet,
 		// so nothing is lost.
 		err := syscall.Exec("/init", []string{"/init", stage2Arg}, os.Environ())
 		say("error: exec /init: " + err.Error())
-	}
-	stage2(signals) // after a failure, in this process; the boot line shows it
+	})
+	stage2(signals, health) // after a failure, in this process; the health line shows it
 }
 
-// stage2 never returns.
-func stage2(signals *boot.Signals) {
+// stage2 runs the checks of the health line, starts the long-running steps,
+// and never returns. The long-running steps run under a guard of the health
+// line, since a panic in PID 1 would panic the kernel; a guard covers only
+// the goroutine it runs in.
+func stage2(signals *boot.Signals, health *boot.Health) {
 	reaper := boot.NewReaper()
+	checkMounts(health)
+	if floor := version.Floor(); time.Now().Before(floor) {
+		health.Set("clock", "", fmt.Errorf("before the floor %s", floor.UTC().Format(time.RFC3339)))
+	} else {
+		health.Set("clock", "ok", nil)
+	}
+	// kvm=no is not a failure: QEMU on the Mac has no KVM.
+	kvm := "yes"
+	if err := boot.CheckKVM(); err != nil {
+		say("kvm: " + err.Error())
+		kvm = "no"
+	}
+	health.Set("kvm", kvm, nil)
+	// ucode=none is not a failure yet; milestone 7 compares it with the
+	// revision the image carries. A failed read also gives none.
+	cpuinfo, _ := os.ReadFile("/proc/cpuinfo")
+	health.Set("ucode", boot.UcodeRevision(string(cpuinfo)), nil)
+
+	if gettyPort != "" {
+		go health.Supervise("getty", func() { keepGetty(reaper, gettyPort) })
+	}
+	// A restarted KeepUplink calls back again, so the Once keeps it to
+	// one SNTP loop.
+	var clockOnce sync.Once
+	go health.Supervise("uplink", func() {
+		boot.KeepUplink(say, func(ifname string) {
+			health.Set("uplink", ifname, nil)
+			clockOnce.Do(func() {
+				// "sntp" is not a check: clock=ok means the floor holds,
+				// and a restarted loop does not change that.
+				go health.Supervise("sntp", func() { boot.KeepClock(version.Floor(), say) })
+			})
+		})
+	})
+	time.AfterFunc(uplinkDeadline, func() {
+		health.FailIfPending("uplink", fmt.Errorf("no address after %v", uplinkDeadline))
+	})
+	signals.ReapForever(reaper)
+}
+
+// checkMounts mounts the kernel file systems, and checks that the root is
+// the tmpfs and that cgroup2 is mounted.
+func checkMounts(health *boot.Health) {
 	if err := boot.MountAll(boot.BaseMounts); err != nil {
 		say("error: " + err.Error())
 	}
 	if err := boot.ReopenConsole(); err != nil {
 		say("error: console: " + err.Error())
 	}
-	state, rootLine, err := boot.MountState()
+	root, cgroup2, rootLine, err := boot.MountState()
 	if err != nil {
-		state = "error: mount table: " + err.Error()
+		health.Set("root", "", fmt.Errorf("mount table: %w", err))
+		health.Set("cgroup2", "", fmt.Errorf("mount table: %w", err))
+		return
 	}
 	say("root mount: " + rootLine)
-	say(state)
-	if gettyPort != "" {
-		go keepGetty(reaper, gettyPort)
+	var rootErr, cgroupErr error
+	if root != "tmpfs" {
+		rootErr = fmt.Errorf("the root is %s, not tmpfs", root)
 	}
-	go boot.KeepUplink(say, func() { go boot.KeepClock(version.Floor(), say) })
-	signals.ReapForever(reaper)
+	if !cgroup2 {
+		cgroupErr = errors.New("not mounted")
+	}
+	health.Set("root", root, rootErr)
+	health.Set("cgroup2", "ok", cgroupErr)
 }
 
 // raiseClock sets the clock to the floor when it is earlier, and says what

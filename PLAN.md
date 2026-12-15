@@ -344,7 +344,7 @@ fenice/
     `GOOS=linux go build ./...` and `GOOS=darwin go build ./cmd/fenice`.
 - **GLOSSARY.md** names the domain words: Host, VM, Base image, Board, Spec,
   Status, Reconcile, Network policy, Slot, Site config, Debug build, Rescue
-  image, Hardware report, Role, Clock floor.
+  image, Hardware report, Role, Clock floor, Health line.
 - **Public repository hygiene:** no addresses, MACs, hostnames or keys of one
   home network in the repository. Each installation keeps its site config on
   the Mac in `~/.config/fenice/site.toml`.

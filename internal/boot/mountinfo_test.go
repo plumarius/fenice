@@ -39,23 +39,16 @@ func TestParseMountInfoRefusesBrokenLines(t *testing.T) {
 	}
 }
 
-func TestMountReport(t *testing.T) {
+func TestRootAndCgroup2(t *testing.T) {
 	cases := []struct {
-		name, mountinfo, want string
+		name, mountinfo, root string
+		cgroup2               bool
 	}{
-		{"good boot", afterSwitch, "root=tmpfs cgroup2=ok"},
-		{
-			"still on rootfs, cgroup2 not mounted",
-			"1 1 0:2 / / rw - rootfs rootfs rw\n",
-			"root=rootfs cgroup2=missing",
-		},
-		{
-			// A later mount on "/" covers the earlier one; the last line counts.
-			"the last root line wins",
-			"1 1 0:2 / / rw - rootfs rootfs rw\n" + afterSwitch,
-			"root=tmpfs cgroup2=ok",
-		},
-		{"no root line", "", "root=unknown cgroup2=missing"},
+		{"good boot", afterSwitch, "tmpfs", true},
+		{"still on rootfs, cgroup2 not mounted", "1 1 0:2 / / rw - rootfs rootfs rw\n", "rootfs", false},
+		// A later mount on "/" covers the earlier one; the last line counts.
+		{"the last root line wins", "1 1 0:2 / / rw - rootfs rootfs rw\n" + afterSwitch, "tmpfs", true},
+		{"no root line", "", "unknown", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -63,8 +56,8 @@ func TestMountReport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := MountReport(entries); got != c.want {
-				t.Errorf("MountReport = %q, want %q", got, c.want)
+			if root, cgroup2 := RootAndCgroup2(entries); root != c.root || cgroup2 != c.cgroup2 {
+				t.Errorf("RootAndCgroup2 = %q, %v; want %q, %v", root, cgroup2, c.root, c.cgroup2)
 			}
 		})
 	}

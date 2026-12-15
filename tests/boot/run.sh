@@ -3,7 +3,8 @@
 # machine starts it: the firmware finds EFI/BOOT/BOOTX64.EFI on a FAT disk,
 # with no UEFI shell step. Then it waits for lines on the serial console.
 #
-# Usage: BOOT_EXPECT=TEXT [BOOT_TIMEOUT=SECONDS] [BOOT_PLUG_AFTER=TEXT] run.sh EFI LOG
+# Usage: BOOT_EXPECT=TEXT [BOOT_TIMEOUT=SECONDS] [BOOT_PLUG_AFTER=TEXT]
+#        [BOOT_NIC=none] [BOOT_REJECT=TEXT] run.sh EFI LOG
 #   EFI              the host image (bin/fenice-BOARD.efi)
 #   LOG              where the serial console is written; kept after the test
 #   BOOT_EXPECT      fixed strings, one per line; the test passes when each
@@ -11,6 +12,9 @@
 #   BOOT_TIMEOUT     how many seconds to wait, 120 by default
 #   BOOT_PLUG_AFTER  when set, the network cable is unplugged at the start and
 #                    plugged in once a line of LOG has this fixed string
+#   BOOT_NIC         "none" boots with no network card at all
+#   BOOT_REJECT      a fixed string that must not be in LOG when BOOT_EXPECT
+#                    is found
 # The settings come from the environment, so any characters survive the way
 # from make, through the build machine, to here.
 #
@@ -33,11 +37,18 @@ log=$2
 expect=${BOOT_EXPECT:-}
 timeout=${BOOT_TIMEOUT:-120}
 plug_after=${BOOT_PLUG_AFTER:-}
+nic=${BOOT_NIC:-}
+reject=${BOOT_REJECT:-}
 ovmf_code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
 ovmf_vars=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
 
 # An empty string would match the first line of any log.
 [ -n "$expect" ] || bad_input "BOOT_EXPECT is empty"
+case $nic in
+'') set -- -netdev user,id=net0 -device virtio-net-pci,netdev=net0,id=nic0 ;;
+none) set -- -nic none ;;
+*) bad_input "BOOT_NIC must be empty or none" ;;
+esac
 case $timeout in
 '' | *[!0-9]*) bad_input "BOOT_TIMEOUT must be a whole number of seconds, not \"$timeout\"" ;;
 esac
@@ -80,7 +91,7 @@ qemu-system-x86_64 -machine q35 -accel tcg -m 1024 \
 	-drive if=pflash,format=raw,readonly=on,file="$ovmf_code" \
 	-drive if=pflash,format=raw,file="$work/vars.fd" \
 	-drive if=virtio,format=raw,readonly=on,file=fat:"$work/esp" \
-	-netdev user,id=net0 -device virtio-net-pci,netdev=net0,id=nic0 \
+	"$@" \
 	-qmp pipe:"$work/qmp" -S \
 	-serial file:"$log" &
 pid=$!
@@ -129,6 +140,8 @@ done
 # proved nothing about waiting for carrier.
 if [ -n "$plug_after" ]; then
 	reason="\"$plug_after\" never appeared, so the cable was never plugged in"
+elif [ -n "$reject" ] && grep -qF -- "$reject" "$log"; then
+	reason="\"$reject\" appeared"
 elif all_found; then
 	echo "boot-test: found every line of BOOT_EXPECT after about ${waited}s"
 	exit 0

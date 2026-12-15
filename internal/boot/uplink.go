@@ -28,13 +28,14 @@ const resolvConf = "/run/resolv.conf"
 
 // KeepUplink finds the uplink, gets an address with DHCP, and keeps the
 // lease. It never returns, unless a setup step fails: reading the pattern
-// file, or opening the netlink or a DHCP socket. It calls addressed once,
-// after the first lease.
+// file, or opening the netlink or a DHCP socket. It calls addressed with
+// the uplink's name once, after the first lease. After a panic it can run
+// again: it closes what it opened.
 //
 // The uplink is the first interface, by name, that matches the pattern and
 // has carrier. Finding it again after an unplug while the Host runs is
 // milestone 8.
-func KeepUplink(say func(string), addressed func()) {
+func KeepUplink(say func(string), addressed func(ifname string)) {
 	pattern, err := readUplinkPattern(UplinkPatternFile)
 	if err != nil {
 		say("error: uplink: " + err.Error())
@@ -45,17 +46,20 @@ func KeepUplink(say func(string), addressed func()) {
 		say("error: uplink: netlink: " + err.Error())
 		return
 	}
+	defer rt.close()
 	ifi := waitForUplink(rt, pattern, say)
 	bound, err := listenDHCP(ifi.Name)
 	if err != nil {
 		say("error: uplink: " + err.Error())
 		return
 	}
+	defer func() { _ = bound.c.Close() }()
 	unbound, err := listenPacketDHCP(ifi.Index)
 	if err != nil {
 		say("error: uplink: " + err.Error())
 		return
 	}
+	defer func() { _ = unbound.f.Close() }()
 	client := &dhcpClient{unbound: unbound, bound: bound, mac: ifi.HardwareAddr, xid: randomXID, jitter: randomJitter}
 	u := &uplink{rt: rt, ifi: ifi, client: client, say: say}
 	for {
@@ -65,9 +69,8 @@ func KeepUplink(say func(string), addressed func()) {
 			time.Sleep(10 * time.Second)
 			continue
 		}
-		say("uplink=" + ifi.Name + " address=ok")
 		if addressed != nil {
-			addressed()
+			addressed(ifi.Name)
 			addressed = nil
 		}
 		router := "none"
