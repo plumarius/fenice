@@ -29,7 +29,8 @@ BUILDROOT_SHA256  := 55ca95e9c864403ebd87e346110a68d8c079644e9922cd886872674e479
 BR_CACHE          ?= $(HOME)/.cache/fenice
 BR_SRC            := $(BR_CACHE)/buildroot-$(BUILDROOT_VERSION)
 BR_OUT            := $(BR_CACHE)/output/$(BOARD)
-BR_MAKE           := BR2_DL_DIR=$(BR_CACHE)/dl $(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/os
+BR_MAKE           := BR2_DL_DIR=$(BR_CACHE)/dl $(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/os \
+                     FENICE_VERSION=$(VERSION) FENICE_COMMIT=$(COMMIT)
 DEFCONFIG         := os/configs/$(subst -,_,$(BOARD))_defconfig
 KERNEL_VERSION    := $(shell sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\(.*\)"/\1/p' $(DEFCONFIG))
 
@@ -77,7 +78,7 @@ else
 # The real build checks its own kernel config before the image is copied out.
 os: $(BR_SRC)/Makefile
 	$(BR_MAKE) $(subst -,_,$(BOARD))_defconfig
-	$(BR_MAKE) fenice-init-rebuild
+	$(BR_MAKE) fenice-init-dirclean
 	$(BR_MAKE)
 	scripts/check-kernel-config $(DEFCONFIG) $(BR_OUT)/build/linux-$(KERNEL_VERSION)/.config
 	mkdir -p bin

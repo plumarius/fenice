@@ -72,8 +72,8 @@ about to expire, low disk space, an update waiting for confirmation.
 
 1. **Host OS:** one EFI-stub kernel with the initramfs built in, running from
    RAM. No shell and no SSH: the normal image has no `/bin/sh` or other
-   shell, no getty and no login, and `/init` is a Go program (ADR 0008). A
-   separate rescue image on a USB stick has a console shell.
+   shell, no getty and no login (#41 checks it), and `/init` is a Go program
+   (ADR 0008). A separate rescue image on a USB stick has a console shell.
 2. **Host updates:** A/B slots with rollback. A new image becomes permanent
    only after the Mac confirms it can reach it.
 3. **VM lifecycle from the Mac:** create, start, stop, delete, list, console,

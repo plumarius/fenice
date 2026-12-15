@@ -14,14 +14,14 @@ import (
 )
 
 func main() {
-	boot.IgnoreStopSignals()
+	signals := boot.CatchSignals()
 	say("starting " + version.String("fenice-init"))
 	if err := boot.MountAll(boot.BaseMounts); err != nil {
 		say("error: " + err.Error())
 	} else {
 		say("started")
 	}
-	boot.ReapForever()
+	signals.ReapForever()
 }
 
 func say(line string) {

@@ -26,7 +26,10 @@ runs the boot steps, and stays PID 1.
   folder, so `cmd/fenice-init` and `internal/boot` import only the standard
   library and the module's leaf packages. The layer test keeps them away from
   host and CLI code.
-- If PID 1 exits, the kernel panics. `fenice-init` never returns, ignores
-  the signals that would stop a Go program, and collects orphaned processes.
+- If PID 1 exits, the kernel panics. `fenice-init` never returns, catches
+  every signal (catching, not ignoring, so the programs it starts get the
+  default actions back), and collects orphaned processes. It collects every
+  child, so a boot step that needs its child's exit status waits for it
+  before that.
 - Debug builds (#41) need their own way to start a shell, because BusyBox
   init no longer runs.

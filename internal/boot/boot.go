@@ -44,23 +44,46 @@ func MountAll(mounts []Mount) error {
 	return nil
 }
 
-// IgnoreStopSignals keeps PID 1 alive when it gets a signal that would stop
-// a Go program. If PID 1 exits, the kernel panics.
-func IgnoreStopSignals() {
-	signal.Ignore(syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM)
+// Signals receives every signal that reaches PID 1. Make it first, so that no
+// signal can stop the boot: a Go program stops on SIGTERM, SIGINT, SIGQUIT,
+// SIGABRT and others, and when PID 1 exits, the kernel panics. The signals are
+// caught, not ignored, because an ignored signal stays ignored in every
+// program that PID 1 starts later.
+type Signals struct {
+	c chan os.Signal
+}
+
+// CatchSignals starts catching every signal.
+func CatchSignals() *Signals {
+	s := &Signals{c: make(chan os.Signal, 16)}
+	signal.Notify(s.c)
+	return s
 }
 
 // ReapForever never returns. As PID 1 it inherits every orphaned process,
-// and it collects each one that exits, so no zombie stays behind.
-func ReapForever() {
-	children := make(chan os.Signal, 1)
-	signal.Notify(children, syscall.SIGCHLD)
-	for range children {
-		for {
-			pid, err := syscall.Wait4(-1, nil, syscall.WNOHANG, nil)
-			if pid <= 0 || err != nil {
+// and it collects each one that exits, so no zombie stays behind. It drops
+// every other signal.
+//
+// It collects every child, also one that a boot step started. So a step that
+// needs the exit status of its own child must wait for it before
+// ReapForever runs.
+func (s *Signals) ReapForever() {
+	for {
+		reapExited()
+		// Wait for the next SIGCHLD; one signal can stand for many exits.
+		for sig := range s.c {
+			if sig == syscall.SIGCHLD {
 				break
 			}
+		}
+	}
+}
+
+func reapExited() {
+	for {
+		pid, err := syscall.Wait4(-1, nil, syscall.WNOHANG, nil)
+		if pid <= 0 || err != nil {
+			return
 		}
 	}
 }
