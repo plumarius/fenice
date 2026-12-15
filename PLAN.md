@@ -77,8 +77,8 @@ about to expire, low disk space, an update waiting for confirmation.
 2. **Host updates:** A/B slots with rollback. A new image becomes permanent
    only after the Mac confirms it can reach it.
 3. **VM lifecycle from the Mac:** create, start, stop, delete, list, console,
-   backup, restore. Linux guests on Firecracker. Size is chosen per VM: whole
-   CPU cores, memory and disk.
+   backup, restore. Linux guests on Firecracker. Size is chosen per VM: vCPUs
+   in the Shared pool or Dedicated cores, memory and disk (ADR 0010).
 4. **One minimal base image in v1:** Debian 13 with openssh-server,
    ca-certificates, curl, tmux (so work keeps running when the Mac
    disconnects) and unattended-upgrades. Nothing else. More base images can
@@ -103,8 +103,9 @@ about to expire, low disk space, an update waiting for confirmation.
    remote side (VS Code Remote-SSH and similar) are not supported, because a
    compromised VM could run code on the Mac through them.
 9. **Sandboxing on the host:** jailer with cgroup v2, one uid and one network
-   namespace per VM, default seccomp filters. Each VM is pinned to one or
-   more whole CPU cores, and two VMs never share a core.
+   namespace per VM, default seccomp filters. VMs run in a Shared pool of
+   cores or on Dedicated cores, and core scheduling makes sure that two
+   VMs never run on the same core at the same time (ADR 0010).
 10. **Storage:** VM disks on an XFS data partition, cloned from a base image
     with reflinks, block cache mode `Writeback`, `discard` on. Autostart at
     boot is a per-VM setting, on by default. Create and backup refuse to run
@@ -210,7 +211,7 @@ column names the milestone that writes it.
 | 23 | Secure Boot off until milestone 10, then own keys enrolled together with Microsoft's (`sbctl --microsoft`) | Dell firmware may need Microsoft-signed option ROMs | |
 | 24 | Kernel command line built in (`CONFIG_CMDLINE_OVERRIDE`), with `noinitrd`; no bootconfig | Otherwise it can be changed at boot. One gap stays: the early microcode loader reads the firmware's line before the built-in line replaces it, so `dis_ucode_ldr` in a boot entry would skip the microcode without showing in `/proc/cmdline`. So boot entries carry no options (#49), and the health line will show the microcode revision (#44) | |
 | 25 | Host clock never set earlier than the commit the image was built from (the clock floor); then SNTP from Go once the uplink has an address, and chrony with NTS later | TLS and logs break with a clock in the past. Plain SNTP is not authenticated, so it never marks the clock as synchronized | |
-| 26 | SMT stays on; each VM is pinned to whole cores (both threads of each), `--cores 1` by default; core 0 is for the host | VMs never share a core, no thread is wasted, and a heavy VM can take several cores | |
+| 26 | SMT stays on; core 0 is for the host; the other cores form a Shared pool, where a VM gets 2 vCPUs by default; `--cores N` gives a VM N Dedicated cores instead; every VM has its own core scheduling cookie, so two VMs never run on the same core at the same time | Idle VMs no longer hold whole cores, so more VMs can run; the laptop's CPU (906ED) has no MDS or L1TF, so SMT off would cost half the threads for little gain | 0010 |
 | 27 | Intel microcode built into the kernel (`CONFIG_EXTRA_FIRMWARE`); `kvm_intel.nested=0` | Side-channel fixes depend on microcode; VMs do not need nesting | |
 | 28 | Build on an OrbStack Linux machine on the Mac (arm64), Buildroot internal toolchain. Proven 2026-12-14: a stock x86_64 image built in 20 minutes and boots (`docs/research/buildroot-arm64-host.md`) | Prebuilt toolchains need an x86_64 build host; a full build on the Mac costs no laptop memory | |
 | 29 | Public repository in the `plumarius` organization, MIT license, conventions in section 6 | On GitHub Free, rulesets (decision 22) and artifact attestations (decision 21) work only in public repositories | |
@@ -397,8 +398,11 @@ Checked 2026-12-14.
 - UEFI with Secure Boot on (turned off for testing).
 - Hardware watchdog: the Intel chipset watchdog (`iTCO_wdt`), not yet proven
   to work on this laptop.
-- Capacity: core 0 for the host, 5 cores for VMs. A VM takes whole cores
-  (1 by default, 2 vCPUs), so the running VMs together use at most 5 cores.
+- CPU stepping 13 (906ED), microcode 0x104 (checked 2026-12-15 under
+  Proxmox): no MDS, no L1TF, TSX off. CPU n and CPU n+6 are sibling threads.
+- Capacity: core 0 for the host, 5 cores for VMs. By default a VM runs in
+  the Shared pool with 2 vCPUs; `--cores N` takes N of the 5 cores as
+  Dedicated cores, and the Shared pool keeps at least 1 (ADR 0010).
   4 GB per VM by default.
 
 ## 9. Milestones
@@ -486,8 +490,13 @@ milestone 7b. The install in milestone 8 goes onto a
   schedule, with automated rebuilds.
 - **Downtime while testing on the laptop** (milestones 1b and 8): the Proxmox
   VMs are off while the laptop boots from USB.
-- **Capacity:** the running VMs share 5 cores, because of CPU pinning; one
-  large VM leaves less for the others.
+- **Capacity:** the running VMs share 5 cores. Many idle VMs fit in the
+  Shared pool, but busy VMs there slow each other down, and each VM with
+  Dedicated cores makes the pool smaller (ADR 0010).
+- **Side channels on an old CPU:** Intel's Baseline Servicing for the
+  i7-9850H ended on 2026-06-30, so a new side channel may get no microcode
+  fix. GDS (Downfall) shows as "Vulnerable" under Proxmox, for a reason not
+  yet known. The fallback is SMT off (ADR 0010).
 - **USB network adapter.** Less reliable than built-in Ethernet. Keep a spare.
 - **No offsite backup and no disk encryption in v1.**
 - **A compromised VM keeps its secrets** until you revoke them by hand.

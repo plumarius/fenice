@@ -43,7 +43,7 @@ A VM must not reach the Host, another VM, the Mac or the home network.
 | Threat | Control | When |
 |---|---|---|
 | Escape from the VM into the Host | KVM and Firecracker (a small device model); the jailer runs each Firecracker process as its own uid, in a chroot, with default seccomp filters, its own network namespace and its own cgroup. An escape from the guest lands in that process, not in root | M2 |
-| Side channels between VMs on one CPU core | Each VM is pinned to whole cores (both threads), and two VMs never share a core; core 0 is for the Host (decision 26). Microcode built into the kernel (decision 27) | M2, M1 |
+| Side channels between VMs on sibling threads of one CPU core | Every VM has its own core scheduling cookie, so two VMs never run on the same core at the same time, in the Shared pool or on Dedicated cores; core 0 is for the Host (decision 26, ADR 0010). The CPU (906ED) has no MDS or L1TF; TSX is off. Microcode built into the kernel (decision 27) | M2, M1 |
 | Attacks through nested virtualization | `kvm_intel.nested=0` (decision 27) | M1 |
 | Bugs in KVM code that a guest can reach but Firecracker never uses | SMM, Hyper-V and Xen emulation and AMD support are not built into the Host kernel; rules in `os/kernel/rules.txt` keep them out | M1 |
 | A process that escaped a VM (its own uid) writes into the Host's root | The root is a tmpfs mounted `mode=0755`, not the tmpfs default `1777`, and `nosuid`. It is not `nodev`, because the jailer creates `/dev/kvm` with `mknod` inside its jail on the root; it can be once the jail folder gets its own mount | M1 |
@@ -58,6 +58,7 @@ What is left:
 - An escape bug in KVM or Firecracker together with a second bug that gets out of the jailer gives root on the Host, and with it every VM and every secret on the Host.
 - Outgoing traffic is open in v1 (decision 12), so a VM can send its own data anywhere. The connection log shows where; it does not stop it.
 - A guest can avoid the DNS log (by using another resolver); it cannot avoid the connection log.
+- Core scheduling does not stop a guest from attacking the Host through kernel code that runs on its sibling thread, and it does not help against side channels that work on one thread. GDS (Downfall) shows as "Vulnerable" under Proxmox and must be checked under the fenice kernel. Intel's Baseline Servicing for this CPU ended on 2026-06-30, so a new side channel may get no microcode fix; then the answer is SMT off.
 
 ## 2. The Mac's clients
 
@@ -159,7 +160,7 @@ A VM must not take the Host down or starve the other VMs.
 | Threat | Control | When |
 |---|---|---|
 | A VM takes all memory | `memory.max` per VM in its cgroup | M2 |
-| A VM takes all CPU | Pinned whole cores; core 0 is for the Host | M2 |
+| A VM takes all CPU | A VM in the Shared pool gets `cpu.weight` and a cap of its vCPU count; Dedicated cores are an exclusive cpuset partition; core 0 is for the Host (ADR 0010) | M2 |
 | Files on the Host's root fill its memory | The root tmpfs has a `size=` (the image plus 64 MiB, at most a quarter of RAM) and an inode limit. Without them a tmpfs may take half of RAM, and the OOM killer cannot free that memory | M1 |
 | A VM fills the disk | Create and backup refuse to run below a free-space floor | M4 |
 | A VM fills the Host's memory or disk with logs | Capped, rate-limited logs on the data partition; a DNS flood test | M2, M4 |

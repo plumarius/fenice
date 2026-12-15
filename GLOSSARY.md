@@ -70,6 +70,17 @@ A disk image that a new **VM**'s disk is cloned from, such as the minimal
 Debian 13 image.
 _Avoid_: template, golden image, rootfs
 
+**Shared pool**:
+The CPU cores of the **Host** that are not core 0 and not **Dedicated cores**.
+By default a **VM**'s vCPUs run anywhere in it, and core scheduling keeps two
+VMs off the two threads of one core at the same moment.
+_Avoid_: CPU pool, shared cores, overcommit
+
+**Dedicated cores**:
+Whole CPU cores, both threads of each, that one **VM** gets for itself with
+`--cores N`, outside the **Shared pool**.
+_Avoid_: pinned cores, exclusive cores, reserved CPUs
+
 **Spec**:
 What the user wants one **VM** to be: its size, its **Base image**, its
 **Network policy**, and whether it is backed up and started at boot.
