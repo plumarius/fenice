@@ -53,7 +53,7 @@ fowl$ git commit -m ... # signed with the VM's own key, shows "Verified"
 $ fenice list
 ! backup of fowl failed last night (NAS unreachable)
 NAME   CPUS  MEM  DISK  STATE    ADDRESS     BACKUP            CLAUDE LOGIN  GH TOKEN
-fowl   2     4G   12G   running  10.200.3.2  2026-12-13 03:00  ok            expires in 61 d
+fowl   4     4G   12G   running  10.200.3.2  2026-12-13 03:00  ok            expires in 61 d
 
 $ fenice create scratch                 # just an isolated VM, no credentials
 $ fenice create fuzz --cores 4 --mem 12G --no-backup
@@ -211,7 +211,7 @@ column names the milestone that writes it.
 | 23 | Secure Boot off until milestone 10, then own keys enrolled together with Microsoft's (`sbctl --microsoft`) | Dell firmware may need Microsoft-signed option ROMs | |
 | 24 | Kernel command line built in (`CONFIG_CMDLINE_OVERRIDE`), with `noinitrd`; no bootconfig | Otherwise it can be changed at boot. One gap stays: the early microcode loader reads the firmware's line before the built-in line replaces it, so `dis_ucode_ldr` in a boot entry would skip the microcode without showing in `/proc/cmdline`. So boot entries carry no options (#49), and the health line will show the microcode revision (#44) | |
 | 25 | Host clock never set earlier than the commit the image was built from (the clock floor); then SNTP from Go once the uplink has an address, and chrony with NTS later | TLS and logs break with a clock in the past. Plain SNTP is not authenticated, so it never marks the clock as synchronized | |
-| 26 | SMT stays on; core 0 is for the host; the other cores form a Shared pool, where a VM gets 2 vCPUs by default; `--cores N` gives a VM N Dedicated cores instead; every VM has its own core scheduling cookie, so two VMs never run on the same core at the same time | Idle VMs no longer hold whole cores, so more VMs can run; the laptop's CPU (906ED) has no MDS or L1TF, so SMT off would cost half the threads for little gain | 0010 |
+| 26 | SMT stays on; core 0 is for the host; the other cores form a Shared pool, where a VM gets 4 vCPUs and 4 GB by default; `--cores N` gives a VM N Dedicated cores instead; every VM has its own core scheduling cookie, so two VMs never run on the same core at the same time | Idle VMs no longer hold whole cores, so more VMs can run; the laptop's CPU (906ED) has no MDS or L1TF, so SMT off would cost half the threads for little gain | 0010 |
 | 27 | Intel microcode built into the kernel (`CONFIG_EXTRA_FIRMWARE`); `kvm_intel.nested=0` | Side-channel fixes depend on microcode; VMs do not need nesting | |
 | 28 | Build on an OrbStack Linux machine on the Mac (arm64), Buildroot internal toolchain. Proven 2026-12-14: a stock x86_64 image built in 20 minutes and boots (`docs/research/buildroot-arm64-host.md`) | Prebuilt toolchains need an x86_64 build host; a full build on the Mac costs no laptop memory | |
 | 29 | Public repository in the `plumarius` organization, MIT license, conventions in section 6 | On GitHub Free, rulesets (decision 22) and artifact attestations (decision 21) work only in public repositories | |
@@ -401,7 +401,7 @@ Checked 2026-12-14.
 - CPU stepping 13 (906ED), microcode 0x104 (checked 2026-12-15 under
   Proxmox): no MDS, no L1TF, TSX off. CPU n and CPU n+6 are sibling threads.
 - Capacity: core 0 for the host, 5 cores for VMs. By default a VM runs in
-  the Shared pool with 2 vCPUs; `--cores N` takes N of the 5 cores as
+  the Shared pool with 4 vCPUs; `--cores N` takes N of the 5 cores as
   Dedicated cores, and the Shared pool keeps at least 1 (ADR 0010).
   4 GB per VM by default.
 

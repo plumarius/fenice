@@ -16,7 +16,7 @@ this is in `docs/research/vm-density-and-overcommit.md`.
 core 0       threads 0,6         Host: feniced, dnsmasq, interrupts
 cores 1-5    threads 1-5,7-11    Shared pool, minus any Dedicated cores
 
-$ fenice create fowl                     # Shared pool, 2 vCPUs
+$ fenice create fowl                     # Shared pool, 4 vCPUs, 4G
 $ fenice create fuzz --cores 2 --mem 12G # cores 4-5 (threads 4,5,10,11) are Dedicated
                                          # the Shared pool is now cores 1-3
 ```

@@ -24,7 +24,7 @@ fowl running, 10.200.3.2 (2.4 s).
 $ ssh fowl
 $ fenice list
 NAME   CPUS  MEM  DISK  STATE    ADDRESS     BACKUP            CLAUDE LOGIN  GH TOKEN
-fowl   2     4G   12G   running  10.200.3.2  2026-12-13 03:00  ok            expires in 61 d
+fowl   4     4G   12G   running  10.200.3.2  2026-12-13 03:00  ok            expires in 61 d
 ```
 
 ## How it works
