@@ -18,7 +18,11 @@ export CGO_ENABLED := 0
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh)
 
 # Host OS image. BOARD names a defconfig in os/configs (qemu-test ->
-# qemu_test_defconfig). On a Mac the build runs in an OrbStack Linux machine
+# qemu_test_defconfig). DEBUG=1 makes a debug build instead: the board's
+# defconfig plus os/configs/debug.fragment, with a shell and a login prompt.
+# A debug build has its own output folder and EFI file. Buildroot never
+# removes files from output/target. So a shared folder would leave the shell
+# in the next normal build. On a Mac the build runs in an OrbStack Linux machine
 # (decision 28, docs/research/buildroot-arm64-host.md). Buildroot needs a
 # case-sensitive filesystem, so its source, downloads and output live in the
 # build machine's home, not here.
@@ -28,7 +32,15 @@ BUILDROOT_VERSION := 2026.11
 BUILDROOT_SHA256  := 55ca95e9c864403ebd87e346110a68d8c079644e9922cd886872674e4797d616
 BR_CACHE          ?= $(HOME)/.cache/fenice
 BR_SRC            := $(BR_CACHE)/buildroot-$(BUILDROOT_VERSION)
-BR_OUT            := $(BR_CACHE)/output/$(BOARD)
+DEBUG             ?=
+ifeq ($(DEBUG),1)
+IMAGE             := $(BOARD)-debug
+CONFIGS            = $(DEFCONFIG) os/configs/debug.fragment
+else
+IMAGE             := $(BOARD)
+CONFIGS            = $(DEFCONFIG)
+endif
+BR_OUT            := $(BR_CACHE)/output/$(IMAGE)
 BR_MAKE           := BR2_DL_DIR=$(BR_CACHE)/dl $(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/os \
                      FENICE_VERSION=$(VERSION) FENICE_COMMIT=$(COMMIT)
 DEFCONFIG         := os/configs/$(subst -,_,$(BOARD))_defconfig
@@ -36,8 +48,12 @@ KERNEL_VERSION    := $(shell sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\
 
 # The boot test (tests/boot/run.sh) waits for BOOT_EXPECT on the serial
 # console, for BOOT_TIMEOUT seconds (120 when not set). Until the health line
-# exists (#44), the line is fenice-init's report on the root and cgroup2. Both
-# go through the environment, so quotes and spaces in them are safe.
+# exists (#44), the line is fenice-init's report on the root and cgroup2; in
+# a debug build it is the login prompt, which comes later. Both go through
+# the environment, so quotes and spaces in them are safe.
+ifeq ($(DEBUG),1)
+BOOT_EXPECT ?= login:
+endif
 BOOT_EXPECT ?= fenice-init: root=tmpfs cgroup2=ok
 export BOOT_EXPECT BOOT_TIMEOUT
 
@@ -55,6 +71,7 @@ check:
 	shellcheck $(SHELL_SCRIPTS)
 	tests/commits/run.sh
 	tests/kernel-config/run.sh
+	tests/rootfs/run.sh
 	$(BUF) lint
 	$(BUF) format -d --exit-code
 	$(MAKE) generate
@@ -73,26 +90,32 @@ ifeq ($(shell uname -s),Darwin)
 # On the Mac, run the same target in the Linux build machine (scripts/build-machine).
 os kernel-config test:
 	orb -m $(BUILD_MACHINE) env BOOT_EXPECT="$$BOOT_EXPECT" BOOT_TIMEOUT="$$BOOT_TIMEOUT" \
-		make -C $(CURDIR) $@ BOARD=$(BOARD)
+		make -C $(CURDIR) $@ BOARD=$(BOARD) DEBUG=$(DEBUG)
 else
-# The real build checks its own kernel config before the image is copied out.
+# The real build checks its own kernel config, and a normal build its root
+# file system, before the image is copied out.
 os: $(BR_SRC)/Makefile
-	$(BR_MAKE) $(subst -,_,$(BOARD))_defconfig
+	mkdir -p $(BR_OUT)
+	cat $(CONFIGS) >$(BR_OUT)/fenice_defconfig
+	$(BR_MAKE) defconfig BR2_DEFCONFIG=$(BR_OUT)/fenice_defconfig
 	$(BR_MAKE) fenice-init-dirclean
 	$(BR_MAKE)
 	scripts/check-kernel-config $(DEFCONFIG) $(BR_OUT)/build/linux-$(KERNEL_VERSION)/.config
+ifneq ($(DEBUG),1)
+	scripts/check-rootfs $(BR_OUT)/images/rootfs.cpio
+endif
 	mkdir -p bin
-	cp $(BR_OUT)/images/fenice.efi bin/fenice-$(BOARD).efi
+	cp $(BR_OUT)/images/fenice.efi bin/fenice-$(IMAGE).efi
 
 # The kernel config of BOARD without a build (about a minute; CI runs it).
 kernel-config:
 	scripts/resolve-kernel-config $(DEFCONFIG) $(BR_CACHE) $(BR_CACHE)/kernel-config/$(BOARD).config
 	scripts/check-kernel-config $(DEFCONFIG) $(BR_CACHE)/kernel-config/$(BOARD).config
 
-# Boots the image of BOARD in QEMU with OVMF and waits for BOOT_EXPECT on the
-# serial console. Not part of make check. Run make os first.
+# Boots the image of BOARD (and DEBUG) in QEMU with OVMF and waits for
+# BOOT_EXPECT on the serial console. Not part of make check. Run make os first.
 test:
-	tests/boot/run.sh bin/fenice-$(BOARD).efi bin/fenice-$(BOARD).serial.log
+	tests/boot/run.sh bin/fenice-$(IMAGE).efi bin/fenice-$(IMAGE).serial.log
 endif
 
 $(BR_SRC)/Makefile:

@@ -25,6 +25,11 @@ One of the two places on the **Host** that each hold a **Host image**; an
 update goes into the slot that is not running.
 _Avoid_: bank, side, A/B partition
 
+**Debug build**:
+A **Host image** built with `DEBUG=1` for testing in QEMU, with a shell and a
+login prompt on the serial console. It is never installed on a **Host**.
+_Avoid_: dev build, test image
+
 **Rescue image**:
 A separate image on a USB stick, with a console shell, for repairing a
 **Host** that does not boot. It is never a **Host image**.

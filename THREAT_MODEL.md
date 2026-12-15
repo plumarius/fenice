@@ -108,6 +108,7 @@ release, or get an image onto the Host.
 | A compromised CI action | Every action is pinned to a commit SHA, with Dependabot updates after a 7-day cooldown | In place |
 | A changed download in the build | Buildroot itself and the kernel are checked against pinned SHA-256 hashes; Buildroot is set to refuse any download without a hash; Go modules are checked by `go.sum` | In place |
 | A kernel option silently dropped or turned on | `scripts/check-kernel-config` in CI and at the end of every build | In place |
+| A shell or a login gets into the normal Host image | The normal image has no BusyBox and no init system; `scripts/check-rootfs` at the end of every normal build fails on a shell, a getty, a login program or an empty password. Only debug builds, for QEMU, have a shell | In place |
 | A VM, or a compromised CI, gets an image onto the Host | The Host accepts an image only with a signature made with the Mac's key; the CLI also checks the GitHub attestation (decision 21) | M7 |
 
 What is left:

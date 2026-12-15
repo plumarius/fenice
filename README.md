@@ -58,6 +58,7 @@ make build-machine          # once: the Linux machine that builds the host OS
 make os BOARD=qemu-test     # the host image, bin/fenice-qemu-test.efi
 make kernel-config          # check the kernel config without a build
 make test BOARD=qemu-test   # boot the host image in QEMU and wait for BOOT_EXPECT
+make os test DEBUG=1        # the debug build, with a login prompt, for QEMU only
 ```
 
 ## License

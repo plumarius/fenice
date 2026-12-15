@@ -1,0 +1,10 @@
+# The debug build (make os DEBUG=1): the Makefile adds these lines after the
+# board's defconfig, and the later value wins. Only for testing in QEMU: a
+# BusyBox shell, and a login prompt on the serial console for root with no
+# password. fenice-init starts the getty (os/package/fenice-init). Never
+# install a debug build on a Host.
+BR2_PACKAGE_BUSYBOX=y
+BR2_SYSTEM_BIN_SH_BUSYBOX=y
+BR2_TARGET_ENABLE_ROOT_LOGIN=y
+BR2_TARGET_GENERIC_GETTY=y
+BR2_TARGET_GENERIC_GETTY_PORT="ttyS0"

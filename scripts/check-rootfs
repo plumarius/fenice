@@ -1,0 +1,55 @@
+#!/bin/sh
+# Checks the root file system of a normal Host image: rootfs.cpio, the
+# initramfs that the kernel has built in. A normal image has no shell, no
+# getty and no login (PLAN.md, must have 1; ADR 0008). So the check fails on
+# a shell, getty or login program (the names are in the awk line below), in
+# any folder. It also fails on an account with an empty password, and when
+# etc/shadow is missing.
+# It also requires dev/console as a character device. Without it, the kernel
+# starts /init with no stdin, stdout and stderr. Then the Go runtime stops
+# before main.
+# Debug builds have a shell, so the Makefile does not check them.
+#
+# Usage: check-rootfs ROOTFS_CPIO
+# Exit status: 0 when the image is fine, 1 when it has problems (each one is
+# named), 2 when the archive cannot be read.
+set -eu
+
+if [ "$#" -ne 1 ]; then
+	echo "usage: check-rootfs ROOTFS_CPIO" >&2
+	exit 2
+fi
+archive=$1
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+if ! cpio -it --quiet <"$archive" >"$work/names" 2>"$work/err" ||
+	! cpio -itv --quiet <"$archive" >"$work/long" 2>>"$work/err"; then
+	echo "check-rootfs: cannot read $archive: $(cat "$work/err")" >&2
+	exit 2
+fi
+# Extract etc/shadow alone. Buildroot writes names with "./" first. A
+# failure shows below, as a missing file.
+(cd "$work" && cpio -id --quiet etc/shadow ./etc/shadow 2>/dev/null) <"$archive" || true
+
+problems=$(
+	sed 's|^\./||' "$work/names" |
+		awk -F/ '$NF ~ /^(sh|ash|bash|dash|mksh|zsh|busybox|getty|agetty|login)$/ {
+			print $0 ": a shell, getty or login program; a normal build has none"
+		}'
+	if [ -f "$work/etc/shadow" ]; then
+		awk -F: '$2 == "" { print "etc/shadow: the account \"" $1 "\" has an empty password" }' "$work/etc/shadow"
+	else
+		echo "etc/shadow: missing, so the passwords cannot be checked"
+	fi
+	# In the long listing, a character device starts with "c" and the line
+	# ends with the name.
+	grep -qE '^c.* (\./)?dev/console$' "$work/long" ||
+		echo "dev/console: missing, or not a character device"
+)
+
+if [ -n "$problems" ]; then
+	printf '%s\n' "$problems" | sed "s|^|check-rootfs: $archive: |" >&2
+	exit 1
+fi
+echo "check-rootfs: $archive: no shell, getty or login; dev/console is there"

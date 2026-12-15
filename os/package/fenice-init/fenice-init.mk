@@ -21,6 +21,11 @@ FENICE_INIT_BUILD_TARGETS = cmd/fenice-init
 FENICE_INIT_LDFLAGS = \
 	-X github.com/plumarius/fenice/internal/version.Version=$(FENICE_VERSION) \
 	-X github.com/plumarius/fenice/internal/version.Commit=$(FENICE_COMMIT)
+# Debug builds only (os/configs/debug.fragment): fenice-init runs a getty on
+# this port, since there is no other init to run one.
+ifeq ($(BR2_TARGET_GENERIC_GETTY),y)
+FENICE_INIT_LDFLAGS += -X main.gettyPort=$(call qstrip,$(BR2_TARGET_GENERIC_GETTY_PORT))
+endif
 
 # No cgo (ADR 0004), so the program is static. Buildroot builds Go with
 # -mod=vendor and no proxy; there is no vendor folder, so build in readonly
