@@ -37,6 +37,10 @@ problems=$(
 		awk -F/ '$NF ~ /^(sh|ash|bash|dash|mksh|zsh|busybox|getty|agetty|login)$/ {
 			print $0 ": a shell, getty or login program; a normal build has none"
 		}'
+	sed 's|^\./||' "$work/names" |
+		awk '/^lib\/modules\// && $0 ~ /\.ko(\.[a-z]+)?$/ {
+			print $0 ": a kernel module; the Host kernel has no module loader"
+		}'
 	if [ -f "$work/etc/shadow" ]; then
 		awk -F: '$2 == "" { print "etc/shadow: the account \"" $1 "\" has an empty password" }' "$work/etc/shadow"
 	else

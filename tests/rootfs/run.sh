@@ -91,6 +91,13 @@ done
 image ./bin/sh 0120777 busybox >"$dir/rootfs.cpio"
 expect 1 'bin/sh' 'a shell that is a symlink'
 
+# The Host kernel has no module loader (#58), so a module in the image is a
+# leftover, such as one from an earlier build in the same output folder.
+for name in ./lib/modules/6.18.67/kernel/fs/efivarfs/efivarfs.ko ./lib/modules/6.18.67/extra/x.ko.xz; do
+	image "$name" 0100644 >"$dir/rootfs.cpio"
+	expect 1 "${name#./}" "a kernel module: $name"
+done
+
 shadow='root::10933:0:99999:7:::'
 image >"$dir/rootfs.cpio"
 expect 1 '"root" has an empty password' 'root with an empty password'
