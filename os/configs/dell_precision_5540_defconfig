@@ -1,0 +1,45 @@
+BR2_x86_64=y
+BR2_DOWNLOAD_FORCE_CHECK_HASHES=y
+BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_FENICE_PATH)/patches"
+BR2_KERNEL_HEADERS_AS_KERNEL=y
+BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_18=y
+BR2_TARGET_GENERIC_HOSTNAME="fenice"
+BR2_TARGET_GENERIC_ISSUE="fenice"
+# No shell, no getty and no login (PLAN.md, must have 1; ADR 0008):
+# fenice-init is /init, so there is no init system and no BusyBox, and root
+# cannot log in (etc/shadow has "root:*:"). scripts/check-rootfs checks the
+# result. Debug builds turn some of this back on (os/configs/debug.fragment).
+BR2_INIT_NONE=y
+# BR2_PACKAGE_BUSYBOX is not set
+BR2_SYSTEM_BIN_SH_NONE=y
+# BR2_TARGET_ENABLE_ROOT_LOGIN is not set
+# BR2_TARGET_GENERIC_GETTY is not set
+# Files of this Board in the image, such as the uplink pattern.
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_FENICE_PATH)/board/dell-precision-5540/rootfs"
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_FENICE_PATH)/board/common/post-image.sh"
+# The tools post-image.sh needs to make the disk image fenice.img.
+BR2_PACKAGE_HOST_DOSFSTOOLS=y
+BR2_PACKAGE_HOST_GENIMAGE=y
+BR2_PACKAGE_HOST_MTOOLS=y
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_CUSTOM_VERSION=y
+BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.18.67"
+BR2_LINUX_KERNEL_USE_ARCH_DEFAULT_CONFIG=y
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_FENICE_PATH)/kernel/efi.config $(BR2_EXTERNAL_FENICE_PATH)/kernel/kvm.config $(BR2_EXTERNAL_FENICE_PATH)/kernel/cgroups.config $(BR2_EXTERNAL_FENICE_PATH)/kernel/hardening.config $(BR2_EXTERNAL_FENICE_PATH)/board/dell-precision-5540/linux.config"
+BR2_LINUX_KERNEL_NEEDS_HOST_LIBELF=y
+BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
+BR2_TARGET_ROOTFS_CPIO=y
+BR2_TARGET_ROOTFS_INITRAMFS=y
+# BR2_TARGET_ROOTFS_TAR is not set
+# The Host's /init (os/package/fenice-init), built with Buildroot's pre-built
+# Go, which is checked against its hash. The default builds Go from source
+# through five bootstrap stages.
+BR2_PACKAGE_HOST_GO_BIN=y
+BR2_PACKAGE_FENICE_INIT=y
+# Intel microcode, built into the kernel (decision 27): the Board's
+# linux.config names the file for its CPU in CONFIG_EXTRA_FIRMWARE. The
+# package puts the files in the images folder before the kernel builds
+# (linux/linux.mk). The Host loads no firmware from files, so they stay out
+# of /lib/firmware.
+BR2_PACKAGE_INTEL_MICROCODE=y
+# BR2_PACKAGE_INTEL_MICROCODE_INSTALL_TARGET is not set

@@ -167,4 +167,10 @@ CONFIG_PANIC_ON_OOPS=y
 # CONFIG_LDISC_AUTOLOAD is not set
 # CONFIG_LEGACY_TIOCSTI is not set
 
-# Milestone 1 adds the microcode (decision 27); its options go here then.
+# Microcode (decision 27). The early loader must be there. A Board for real
+# hardware names its CPU's file in CONFIG_EXTRA_FIRMWARE in its own
+# fragment; qemu-test names none, because a VM gets no update. Late loading
+# replaces microcode while the Host runs, and its help text calls it
+# dangerous; the Host loads microcode only at boot.
+CONFIG_MICROCODE=y
+# CONFIG_MICROCODE_LATE_LOADING is not set
