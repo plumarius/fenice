@@ -57,9 +57,114 @@ CONFIG_CGROUP_PIDS=y
 # CONFIG_CPUSETS_V1 is not set
 # The x86 default config turns this on; it is a debugging interface.
 # CONFIG_CGROUP_DEBUG is not set
+# The x86 default config also turns on these cgroup v1 controllers. They do
+# nothing on cgroup v2: device rules there are BPF programs.
+# CONFIG_CGROUP_DEVICE is not set
+# CONFIG_CGROUP_FREEZER is not set
+# CONFIG_CGROUP_NET_CLASSID is not set
+# CONFIG_CGROUP_NET_PRIO is not set
+# The tc classifier that reads the v1 net_cls classid selects NET_CLASSID.
+# CONFIG_NET_CLS_CGROUP is not set
 # Nothing on the host uses BPF: the jailer does not, and we use no cgroup v2
 # device control. With BPF_SYSCALL off, CGROUP_BPF stays off too.
 # CONFIG_BPF_SYSCALL is not set
 
-# Milestone 1 adds the microcode (decision 27) and the hardening fragment;
-# their options go here then (#29).
+# Hardening (os/kernel/hardening.config, #45). The Host has no shell, so
+# these remove ways to read or change the running kernel that nothing on the
+# Host uses. #29 reviews the result with kernel-hardening-checker.
+#
+# No raw access to physical memory or I/O ports.
+# CONFIG_DEVMEM is not set
+# CONFIG_DEVPORT is not set
+# No /proc/kcore: it exposes kernel memory and its layout.
+# CONFIG_PROC_KCORE is not set
+# No kexec and no crash kernel: they replace the running kernel without the
+# firmware, so a new kernel would skip the boot checks. KEXEC_CORE goes with
+# them, and with it the kernel.kexec_load_disabled sysctl (#54).
+# CONFIG_KEXEC is not set
+# CONFIG_KEXEC_FILE is not set
+# CONFIG_CRASH_DUMP is not set
+# CONFIG_KEXEC_CORE is not set
+# No hibernation: it writes all memory, VM memory included, to a disk and
+# boots from it again. The Host runs from RAM and has no swap either
+# (Firecracker's production host setup says to turn swap off).
+# CONFIG_HIBERNATION is not set
+# CONFIG_SWAP is not set
+# No debugfs: a large interface for kernel debugging only. blktrace (from
+# the x86 default config) selects it, so blktrace goes too.
+# CONFIG_DEBUG_FS is not set
+# CONFIG_BLK_DEV_IO_TRACE is not set
+# fenice and Firecracker are 64-bit programs. vsyscall is a fixed address
+# that old libc used; 32-bit syscalls are a second syscall table. Without
+# them COMPAT is off, so the vm.mmap_rnd_compat_bits sysctl is gone (#54).
+CONFIG_LEGACY_VSYSCALL_NONE=y
+# CONFIG_IA32_EMULATION is not set
+# Only boot loaders use these EFI entry paths; the firmware starts our EFI
+# file directly.
+# CONFIG_EFI_HANDOVER_PROTOCOL is not set
+# CONFIG_EFI_MIXED is not set
+# The EFI runtime memory map in sysfs is for a kexec kernel. kexec in the
+# x86 default config selects it, and once CONFIG_EXPERT (see IO_URING) makes
+# it visible, it keeps that value unless we turn it off.
+# CONFIG_EFI_RUNTIME_MAP is not set
+# ACPI tables from the initrd would replace the firmware.s. On x86 this runs
+# in setup_arch(), before lockdown starts, so lockdown cannot refuse it.
+# noinitrd already gives it no input; this removes the code.
+# CONFIG_ACPI_TABLE_UPGRADE is not set
+
+# The IOMMU is on from boot. A PCIe device plugged into the laptop.s
+# Thunderbolt port can do DMA (the USB network adapter itself cannot). The
+# x86 default config leaves the Intel IOMMU off by default. The kernel always
+# uses strict mode for devices behind an external port; DMA_STRICT makes the
+# internal devices, such as the NVMe disk, strict too (#84 measures the cost).
+# Interrupt remapping stops a device from sending interrupts it was not given;
+# it has no default, and the x86 default config leaves it off. The EFI stub
+# also stops PCI bus mastering before the kernel sets up the IOMMU. Its help
+# text warns that some hardware fails to boot with it: check this the first
+# time the Dell boots fenice (#77).
+CONFIG_INTEL_IOMMU=y
+CONFIG_INTEL_IOMMU_DEFAULT_ON=y
+CONFIG_IOMMU_DEFAULT_DMA_STRICT=y
+CONFIG_IRQ_REMAP=y
+CONFIG_EFI_DISABLE_PCI_DMA=y
+
+# Memory: zero on allocation and on free, so data of one VM's Firecracker
+# process does not stay in freed kernel memory; no merging of slab caches;
+# a random kernel stack offset on each syscall; copies to and from user
+# space checked against object bounds.
+CONFIG_INIT_ON_ALLOC_DEFAULT_ON=y
+CONFIG_INIT_ON_FREE_DEFAULT_ON=y
+# CONFIG_SLAB_MERGE_DEFAULT is not set
+CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT=y
+CONFIG_HARDENED_USERCOPY=y
+
+# Lockdown in confidentiality mode, from early boot: root cannot change the
+# running kernel or read kernel memory (for example through MSR writes,
+# iopl, tracefs or unsigned modules). The image loads no modules today.
+CONFIG_SECURITY_LOCKDOWN_LSM=y
+CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y
+CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY=y
+# Yama, so that #54 can set kernel.yama.ptrace_scope. Nothing on the Host
+# uses ptrace. The default CONFIG_LSM (security/Kconfig) already lists yama.
+CONFIG_SECURITY_YAMA=y
+
+# Defaults that #54 would otherwise set as sysctls. In Kconfig they hold
+# from the first instruction, also when PID 1 dies before it writes them.
+# fenice does not use io_uring: Firecracker uses it only for its Async block
+# engine, which PLAN.md milestone 4 leaves out. Turning it off needs
+# CONFIG_EXPERT. The io_uring_disabled sysctl goes with it (#54).
+# CONFIG_IO_URING is not set
+# A serial BREAK must not reboot the Host or dump its memory.
+CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x0
+# CONFIG_MAGIC_SYSRQ_SERIAL is not set
+# After a panic, such as when PID 1 dies, reboot after 10 s instead of
+# hanging (decision 20). An oops panics too: the kernel state is not trusted
+# after one.
+CONFIG_PANIC_TIMEOUT=10
+CONFIG_PANIC_ON_OOPS=y
+# No line discipline modules loaded on demand, and no typing into another
+# terminal with TIOCSTI.
+# CONFIG_LDISC_AUTOLOAD is not set
+# CONFIG_LEGACY_TIOCSTI is not set
+
+# Milestone 1 adds the microcode (decision 27); its options go here then.
