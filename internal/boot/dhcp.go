@@ -210,8 +210,8 @@ func parseDHCPReply(b []byte, xid uint32, mac net.HardwareAddr) (dhcpReply, erro
 	if len(b) < 240 {
 		return dhcpReply{}, errors.New("too short")
 	}
-	if b[0] != 2 || b[1] != 1 || b[2] != 6 {
-		return dhcpReply{}, errors.New("not a reply for Ethernet")
+	if b[0] != 2 {
+		return dhcpReply{}, errors.New("not a reply")
 	}
 	if binary.BigEndian.Uint32(b[4:]) != xid || !bytes.Equal(b[28:34], mac) {
 		return dhcpReply{}, errors.New("a reply to another client")

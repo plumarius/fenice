@@ -60,31 +60,27 @@ func ipv4UDP(from, to netip.AddrPort, payload []byte) []byte {
 	return b
 }
 
-// parseIPv4UDP reads an IPv4 packet with a UDP datagram. It returns false
-// for anything else: another protocol, a fragment, a bad header checksum,
-// or lengths that do not fit.
+// parseIPv4UDP returns the UDP payload of an IPv4 packet. The socket's
+// filter has already kept only UDP that is not a fragment. This checks only
+// the lengths, so that a bad packet cannot make it read past the end.
 //
-// It does not check the UDP checksum. A packet that another interface of
-// the same machine sent, such as a veth peer, can carry a checksum that the
-// kernel has not finished (checksum offload). udhcpc asks the kernel for
-// that state; this client relies on the Ethernet frame check and on the
-// DHCP checks instead.
-func parseIPv4UDP(b []byte) (from, to netip.AddrPort, payload []byte, ok bool) {
-	if len(b) < 20 || b[0]>>4 != 4 || b[9] != protoUDP {
-		return from, to, nil, false
+// It checks no checksum. The Ethernet frame check covers the wire, and the
+// DHCP parser refuses a reply that is not for this client. A packet from
+// another interface of the same machine, such as a veth peer, can also
+// carry a UDP checksum that the kernel has not finished (checksum offload).
+func parseIPv4UDP(b []byte) ([]byte, bool) {
+	if len(b) < 20 {
+		return nil, false
 	}
 	hl := int(b[0]&0x0f) * 4
 	total := int(binary.BigEndian.Uint16(b[2:]))
-	fragment := binary.BigEndian.Uint16(b[6:])&0x3fff != 0 // more fragments, or an offset
-	if hl < 20 || total > len(b) || total < hl+8 || fragment || checksum(b[:hl], 0) != 0 {
-		return from, to, nil, false
+	if total > len(b) || total < hl+8 {
+		return nil, false
 	}
 	udp := b[hl:total]
 	udpLen := int(binary.BigEndian.Uint16(udp[4:]))
 	if udpLen < 8 || udpLen > len(udp) {
-		return from, to, nil, false
+		return nil, false
 	}
-	from = netip.AddrPortFrom(netip.AddrFrom4([4]byte(b[12:16])), binary.BigEndian.Uint16(udp[0:]))
-	to = netip.AddrPortFrom(netip.AddrFrom4([4]byte(b[16:20])), binary.BigEndian.Uint16(udp[2:]))
-	return from, to, udp[8:udpLen], true
+	return udp[8:udpLen], true
 }

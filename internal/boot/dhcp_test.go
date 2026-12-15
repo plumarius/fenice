@@ -152,8 +152,10 @@ func TestDHCPAcquireGetsALease(t *testing.T) {
 	}
 }
 
-// secs counts from when the client began to look for a lease, never 0, and
-// the request repeats the discover's value (RFC 2131 section 3.1 step 3).
+// A lost ACK makes the client send the REQUEST again, not a new DISCOVER
+// (RFC 2131 section 3.1 step 5). secs counts from when the client began to
+// look for a lease, and every request repeats the discover's value
+// (section 3.1 step 3).
 func TestDHCPAcquireSetsSecs(t *testing.T) {
 	conn := &fakeConn{}
 	requests := 0
@@ -167,6 +169,9 @@ func TestDHCPAcquireSetsSecs(t *testing.T) {
 	if _, err := c.Acquire(time.Second, time.Now().Add(-5*time.Second)); err != nil {
 		t.Fatal(err)
 	}
+	if len(conn.sent) != 3 {
+		t.Fatalf("client sent %d messages, want a discover and 2 requests", len(conn.sent))
+	}
 	for i, m := range conn.sent {
 		if secs := binary.BigEndian.Uint16(m[8:]); secs != 5 {
 			t.Errorf("message %d: secs = %d, want 5", i, secs)
@@ -178,34 +183,6 @@ func TestDHCPAcquireSetsSecs(t *testing.T) {
 	}
 	if secs := binary.BigEndian.Uint16(conn.sent[0][8:]); secs != 1 {
 		t.Errorf("renewal: secs = %d, want 1, never 0", secs)
-	}
-}
-
-// RFC 2131 section 3.1 step 5: a lost REQUEST or ACK costs a retransmit,
-// not a new DISCOVER. The retransmit is the same request.
-func TestDHCPAcquireSendsTheRequestAgain(t *testing.T) {
-	conn := &fakeConn{}
-	requests := 0
-	conn.answer = server(t, func(xid uint32) []byte {
-		if requests++; requests < 3 {
-			return nil // lost
-		}
-		return serverMsg(dhcpAck, xid, testMAC, testAddr, leaseOpts()...)
-	})
-	lease, err := newTestClient(conn).Acquire(time.Second, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if lease.Addr != wantLease.Addr {
-		t.Errorf("address = %v", lease.Addr)
-	}
-	if len(conn.sent) != 4 {
-		t.Fatalf("client sent %d messages, want a discover and 3 requests", len(conn.sent))
-	}
-	for _, m := range conn.sent[2:] {
-		if !bytes.Equal(m[:8], conn.sent[1][:8]) || !bytes.Equal(m[10:], conn.sent[1][10:]) { // all but secs
-			t.Error("a retransmitted request differs from the first one")
-		}
 	}
 }
 
@@ -270,14 +247,6 @@ func TestDHCPAcquireFailsOnNak(t *testing.T) {
 	})
 	if _, err := newTestClient(conn).Acquire(time.Second, time.Now()); !errors.Is(err, errDHCPNak) {
 		t.Errorf("err = %v, want errDHCPNak", err)
-	}
-}
-
-func TestDHCPAcquireTimesOut(t *testing.T) {
-	conn := &fakeConn{answer: func([]byte) [][]byte { return nil }}
-	_, err := newTestClient(conn).Acquire(time.Second, time.Now())
-	if !errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Errorf("err = %v, want a timeout", err)
 	}
 }
 

@@ -41,12 +41,13 @@ type packetDHCP struct {
 
 // dhcpFilter is a classic BPF program. It keeps the IPv4 UDP datagrams to
 // port 68 that are not fragments, so the socket does not queue the Host's
-// other traffic. With SOCK_DGRAM, offset 0 is the IP header.
+// other traffic, and parseIPv4UDP need not check them again. With
+// SOCK_DGRAM, offset 0 is the IP header.
 var dhcpFilter = []syscall.SockFilter{
 	{Code: syscall.BPF_LD | syscall.BPF_B | syscall.BPF_ABS, K: 9},                                     // A = the protocol
 	{Code: syscall.BPF_JMP | syscall.BPF_JEQ | syscall.BPF_K, Jf: 6, K: protoUDP},                      // not UDP: drop
 	{Code: syscall.BPF_LD | syscall.BPF_H | syscall.BPF_ABS, K: 6},                                     // A = the flags and fragment offset
-	{Code: syscall.BPF_JMP | syscall.BPF_JSET | syscall.BPF_K, Jt: 4, K: 0x1fff},                       // a later fragment: drop
+	{Code: syscall.BPF_JMP | syscall.BPF_JSET | syscall.BPF_K, Jt: 4, K: 0x3fff},                       // more fragments, or an offset: drop
 	{Code: syscall.BPF_LDX | syscall.BPF_B | syscall.BPF_MSH, K: 0},                                    // X = the IP header length
 	{Code: syscall.BPF_LD | syscall.BPF_H | syscall.BPF_IND, K: 2},                                     // A = the UDP destination port
 	{Code: syscall.BPF_JMP | syscall.BPF_JEQ | syscall.BPF_K, Jf: 1, K: uint32(dhcpClientPort.Port())}, // not port 68: drop
@@ -84,8 +85,6 @@ func listenPacketDHCP(ifindex int) (*packetDHCP, error) {
 	return &packetDHCP{f: f, rc: rc, ifindex: ifindex}, nil
 }
 
-func (p *packetDHCP) Close() error { return p.f.Close() }
-
 // Send broadcasts msg from 0.0.0.0:68 to 255.255.255.255:67. With
 // SOCK_DGRAM the kernel adds the Ethernet header.
 func (p *packetDHCP) Send(msg []byte) error {
@@ -104,8 +103,8 @@ func (p *packetDHCP) Send(msg []byte) error {
 	return errors.Join(err, serr)
 }
 
-// Receive returns the UDP payload of the next packet from port 67 to port
-// 68.
+// Receive returns the UDP payload of the next packet that the filter keeps.
+// The DHCP parser checks what is in it.
 func (p *packetDHCP) Receive(deadline time.Time) ([]byte, error) {
 	if err := p.f.SetReadDeadline(deadline); err != nil {
 		return nil, err
@@ -116,8 +115,7 @@ func (p *packetDHCP) Receive(deadline time.Time) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		from, to, payload, ok := parseIPv4UDP(buf[:n])
-		if ok && from.Port() == dhcpServerPort.Port() && to.Port() == dhcpClientPort.Port() {
+		if payload, ok := parseIPv4UDP(buf[:n]); ok {
 			return payload, nil
 		}
 	}
@@ -167,13 +165,6 @@ func (u *udpDHCP) Receive(deadline time.Time) ([]byte, error) {
 		return nil, err
 	}
 	buf := make([]byte, 1500)
-	for {
-		n, from, err := u.c.ReadFromUDPAddrPort(buf)
-		if err != nil {
-			return nil, err
-		}
-		if from.Port() == dhcpServerPort.Port() {
-			return buf[:n], nil
-		}
-	}
+	n, err := u.c.Read(buf)
+	return buf[:n], err
 }
