@@ -108,6 +108,10 @@ else
 os: $(BR_SRC)/Makefile
 	@test -n "$(COMMIT_TIME)" || { echo "no commit time for the clock floor: build from a git checkout" >&2; exit 1; }
 	mkdir -p $(BR_OUT)
+	# Buildroot never removes files from output/target, so modules from a
+	# build before #58 (or from a branch without it) would stay in the image.
+	# The Host kernel has no module loader; scripts/check-rootfs refuses them.
+	rm -rf $(BR_OUT)/target/lib/modules
 	cat $(CONFIGS) >$(BR_OUT)/fenice_defconfig
 	$(BR_MAKE) defconfig BR2_DEFCONFIG=$(BR_OUT)/fenice_defconfig
 	$(BR_MAKE) fenice-init-dirclean
