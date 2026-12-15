@@ -1,7 +1,7 @@
 # The Rescue image probes a machine, and a Board's drivers are generated
 
 A Host image builds every driver into the kernel and loads no modules, so
-each Board needs a kernel fragment with exactly the drivers its machine uses.
+each Board needs a kernel fragment with the drivers its machine needs.
 People who are not fenice developers must be able to add a Board, so they
 cannot be asked to read Kconfig. So the Rescue image also probes the machine
 it boots on: it runs our own kernel with almost every driver as a module, lets
@@ -23,8 +23,9 @@ is in `docs/research/hardware-probe-usb.md`.
   work, and a user would have two sticks.
 - **`make localyesconfig` alone**: it keeps every `=y` line of its base config
   and ignores `&&`, `||` and `!` in dependencies (it turned on `KVM_AMD` in a
-  test). We use its dependency walk only after our own module map, and
-  `check-kernel-config` runs after it.
+  test). So `make board-config` first looks up each module in our own map,
+  then uses the script only to add dependencies, and then runs
+  `check-kernel-config` on the result.
 - **Generate once and commit only its output**: a kernel upgrade could then
   change a Board without anyone noticing.
 
@@ -35,25 +36,42 @@ is in `docs/research/hardware-probe-usb.md`.
   The stick has a FAT EFI system partition (the kernel, and the report after a
   probe) and a read-only erofs partition (modules, firmware, Firecracker, a
   test guest and the rescue tools). It is released with every Host image.
-- The stick build writes the map from module name to config option and checks
-  it against its own config. A module with no option or more than one fails
-  the stick build. Generate fails when a report names a module that the map
-  does not have; that Board then needs a new probe.
+- Building the Rescue image writes a map from each module name to the set of
+  config options that build it, and checks the map against the image's own
+  config. A set can have more than one option: `libahci` is built by both
+  `SATA_AHCI` and `SATA_ACARD_AHCI`. Drivers fall into three classes:
+  loadable modules, built-in drivers with a tristate option (listed in
+  `modules.builtin`), and built-in drivers with a bool option, such as
+  `pcieport`, which come from a short hand-written table. Cases the map cannot
+  settle go into a reviewed exceptions file. `make board-config` fails, and
+  names the driver, when a driver on a role's path is in none of these.
 - The generated fragment holds only the drivers on the path of a role (the
   uplink, the data disk, the console, the watchdog), found by walking up from
   each role's device in `/sys`, plus a short list of CPU and platform drivers.
   Sound, Wi-Fi, Bluetooth and cameras are in the report but not in the Board.
-- A Board keeps `linux.generated.config`, which only generate writes, apart
-  from the hand-written `linux.config`.
+- Walking up is not always enough. A Thunderbolt controller is a sibling of
+  the USB controller below it, not a parent, and Thunderbolt needs PCIe
+  hotplug (`HOTPLUG_PCI_PCIE` is `default y if USB4`). Without them, an uplink
+  behind Thunderbolt does not come back after it is unplugged. So
+  `make board-config` also has a short list of rules for such cases, and a
+  Board's first real boot must pass the uplink unplug test.
+- A Board has two fragment files. `make board-config` writes only
+  `linux.generated.config`, and never changes the hand-written
+  `linux.config`.
 - Host firmware comes from the report's list of files that really loaded. The
   files go into the initramfs `/lib/firmware` and stay after `switch_root`.
-  Only microcode uses `CONFIG_EXTRA_FIRMWARE`.
+  Only microcode uses `CONFIG_EXTRA_FIRMWARE`. The report gives only file
+  names. Each name must be a file in the pinned linux-firmware package, and its
+  SHA-256 comes from that package, never from the report.
+- A report in a pull request is untrusted input. CI runs the privacy check on
+  every committed `report.json`, and a reviewer reads the generated diff: a
+  report can name any module as being on a role's path.
 - `rules.txt` forbids modules on the Host (`# CONFIG_MODULES is not set`).
 - A Hardware report never holds serial numbers, MAC addresses, UUIDs or other
   values that identify a machine or a person. They are left out, not hashed,
   so a report can be committed to this public repository.
-- A machine is supported only when the probe sees `/dev/kvm` boot a
-  Firecracker guest, reads the data disk, gets an address on the uplink and
+- A machine is supported only when the probe boots a Firecracker guest with
+  `/dev/kvm`, reads the data disk, gets an address on the uplink and
   shows a console on the framebuffer. If a required role is missing, the probe
   fails and says what to plug in.
 - The stick needs Secure Boot off, like the Host until milestone 10.
