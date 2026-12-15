@@ -64,7 +64,7 @@ func TestPacketDHCPGetsEveryReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	if err := client.Send([]byte("discover")); err != nil {
 		t.Fatal(err)
