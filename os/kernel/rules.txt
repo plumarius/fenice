@@ -107,15 +107,25 @@ CONFIG_LEGACY_VSYSCALL_NONE=y
 # x86 default config selects it, and once CONFIG_EXPERT (see IO_URING) makes
 # it visible, it keeps that value unless we turn it off.
 # CONFIG_EFI_RUNTIME_MAP is not set
+# ACPI tables from the initrd would replace the firmware.s. On x86 this runs
+# in setup_arch(), before lockdown starts, so lockdown cannot refuse it.
+# noinitrd already gives it no input; this removes the code.
+# CONFIG_ACPI_TABLE_UPGRADE is not set
 
-# The IOMMU is on from boot, and unmaps DMA at once. The laptop's network
-# adapter is on Thunderbolt, which can do DMA. The x86 default config leaves
-# the Intel IOMMU off by default. The EFI stub also stops PCI bus mastering
-# before the kernel sets up the IOMMU. Its help text warns that some hardware
-# fails to boot with it: check this the first time the Dell boots fenice.
+# The IOMMU is on from boot. A PCIe device plugged into the laptop.s
+# Thunderbolt port can do DMA (the USB network adapter itself cannot). The
+# x86 default config leaves the Intel IOMMU off by default. The kernel always
+# uses strict mode for devices behind an external port; DMA_STRICT makes the
+# internal devices, such as the NVMe disk, strict too (#84 measures the cost).
+# Interrupt remapping stops a device from sending interrupts it was not given;
+# it has no default, and the x86 default config leaves it off. The EFI stub
+# also stops PCI bus mastering before the kernel sets up the IOMMU. Its help
+# text warns that some hardware fails to boot with it: check this the first
+# time the Dell boots fenice (#77).
 CONFIG_INTEL_IOMMU=y
 CONFIG_INTEL_IOMMU_DEFAULT_ON=y
 CONFIG_IOMMU_DEFAULT_DMA_STRICT=y
+CONFIG_IRQ_REMAP=y
 CONFIG_EFI_DISABLE_PCI_DMA=y
 
 # Memory: zero on allocation and on free, so data of one VM's Firecracker
