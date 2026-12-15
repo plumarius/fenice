@@ -216,6 +216,7 @@ column names the milestone that writes it.
 | 29 | Public repository in the `plumarius` organization, MIT license, conventions in section 6 | On GitHub Free, rulesets (decision 22) and artifact attestations (decision 21) work only in public repositories | |
 | 30 | A general core: the host and the API know nothing about coding; GitHub, signing and Claude setup are optional CLI steps. The VM spec has a network policy field (`egress: internet`, `ingress: none`, the only values in v1), and per-VM `backup` and `autostart` settings | Other uses fit later by adding values and options, not by changing the API | M0 |
 | 31 | The base image is minimal Debian 13 (sshd, ca-certificates, curl, tmux, unattended-upgrades); coding tools come from `guest/setup/dev.sh`, run over SSH only with `--repo` | A VM that is not for coding carries no extra software; long-lived VMs get security updates with few surprises. A prebuilt dev image can come later if setup time matters | |
+| 32 | The Rescue image also probes a new machine and writes a Hardware report; `make board-config` generates the Board's drivers and firmware list from it, and CI generates every Board again and compares. The Host stays built in only (`# CONFIG_MODULES is not set`) | People who are not fenice developers can add a Board without reading Kconfig, and one stick both probes and repairs (`docs/research/hardware-probe-usb.md`) | 0009 |
 
 ## 5. Security model (summary)
 
@@ -256,13 +257,14 @@ fenice/
   AGENTS.md  CLAUDE.md (@AGENTS.md)
   README.md  LICENSE (MIT)  SECURITY.md  THREAT_MODEL.md  GLOSSARY.md
   CHANGELOG.md  CONTRIBUTING.md  CODE_OF_CONDUCT.md
-  Makefile               # entry point: make cli, agent, check, generate, os BOARD=..., kernel-config BOARD=..., rescue, guest-image, test, release
+  Makefile               # entry point: make cli, agent, check, generate, os BOARD=..., kernel-config BOARD=..., board-config REPORT=... BOARD=..., rescue, guest-image, test, release
   go.mod  go.sum         # one Go module: github.com/plumarius/fenice
   release-please-config.json  .release-please-manifest.json
   cmd/
     feniced/             # host agent (linux/amd64)
     fenice/              # CLI (darwin/arm64, linux/amd64)
     fenice-init/         # the Host's /init (PID 1), built by Buildroot (os/package/fenice-init)
+    fenice-probe/        # writes a Hardware report; runs on the Rescue image (ADR 0009)
   internal/
     api/gen/             # generated protobuf and Connect code (buf); never edited by hand
     api/server/          # Connect server; converts between api/gen and model (feniced only)
@@ -283,6 +285,8 @@ fenice/
     external.desc  Config.in  external.mk
     configs/             # qemu_test_defconfig, dell_precision_5540_defconfig, rescue_defconfig
     board/               # common/, qemu-test/, dell-precision-5540/, rescue/
+                         # a generated Board also holds reports/*.json, linux.generated.config
+                         # and firmware.list (ADR 0009)
     kernel/              # fragments by feature: kvm, hardening, efi, net, microcode, ...
                          # and rules.txt, the rules for the final config (check-kernel-config)
     package/             # fenice-init, feniced, firecracker (pinned version and hash)
@@ -340,7 +344,7 @@ fenice/
     `GOOS=linux go build ./...` and `GOOS=darwin go build ./cmd/fenice`.
 - **GLOSSARY.md** names the domain words: Host, VM, Base image, Board, Spec,
   Status, Reconcile, Network policy, Slot, Site config, Debug build, Rescue
-  image.
+  image, Hardware report, Role.
 - **Public repository hygiene:** no addresses, MACs, hostnames or keys of one
   home network in the repository. Each installation keeps its site config on
   the Mac in `~/.config/fenice/site.toml`.
@@ -408,8 +412,9 @@ other issues of the milestone.
 Every issue says where its test runs: on the Mac (QEMU, no KVM, so no
 Firecracker), on the CI runner, in the test VM on Proxmox, or on the laptop.
 
-Milestones 0 to 7 never touch the Proxmox install, apart from the test VM and
-the hardware check day in milestone 1b. The install in milestone 8 goes onto a
+Milestones 0 to 7 never touch the Proxmox install, apart from the test VM,
+the hardware check day in milestone 1b and one read-only probe run in
+milestone 7b. The install in milestone 8 goes onto a
 **new NVMe disk**; the old disk with Proxmox is kept, so nothing is final.
 
 | # | Milestone | Done when (where) |
@@ -423,7 +428,8 @@ the hardware check day in milestone 1b. The install in milestone 8 goes onto a
 | 5 | **Coding features (`--repo`).** The dev setup script (CI runs it twice), the token flow over SSH and `fenice token`, signing keys per VM, Claude `/login` and its expiry in `list`, questions 4, 5 and 9, a command that lists what to revoke for a VM, code-server as an option (designed first) | The dev setup script finishes in under 10 minutes and a second run changes nothing; a commit from the VM shows "Verified"; `fenice delete` removes the signing key; the isolation test still passes (test VM) |
 | 6 | **Backups.** rest-server container on the NAS (append-only, private repos, TLS), question 6, restic password from the Mac, nightly pause, reflink, resume and restic, the spec in each backup, weekly `restic check --read-data-subset`, `backup` and `restore`, `--keep-within` prune on the NAS, prune tested on a real-size repository | The restore-after-host-loss test passes (test VM) |
 | 7 | **Host updates.** Release workflow (release-please, host image, CLI binaries, SHA-256 sums, SBOM, `legal-info`, attestations). Disk layout and a provisioning tool (two EFI partitions, the data partition, slot A written). `BootNext`, `fenice host update` and `confirm`, 10-minute confirmation window, `panic=10`, watchdog, database copy before migrations, image signature and attestation checks | The four update tests pass, automated (Mac, QEMU+OVMF) |
-| 8 | **Laptop and install.** Dell board folder complete, rescue image with a console shell on a USB stick, vzdump backups of the old VMs on the NAS, the new NVMe disk installed with the provisioning tool, the old disk kept aside. Then every test of section 2 on the laptop, including the power pull and the uplink unplug | The rescue image boots and can read the data partition; every test in section 2 except the 30-day run passes (laptop) |
+| 7b | **Rescue image and generated Boards** (ADR 0009). `# CONFIG_MODULES is not set` in the rules. The Hardware report and `fenice-probe`, first run read-only on the Proxmox install of the laptop, with that report kept as research input. The Rescue image kernel config and its module map. `make board-config`, with several reports per Board, and the Host firmware package. The Rescue image: the same kernel source with Debian's config, drivers as modules, an erofs root, the probe by default and a rescue shell on a key press. `qemu-test` generated from a probe in QEMU, and CI that generates every Board again | CI generates `qemu-test` from the Rescue image and finds no difference (CI runner); the full probe, KVM check included, passes in the test VM |
+| 8 | **Laptop and install.** the first boot of the Rescue image (milestone 7b) on the laptop, the Dell Board generated from its Hardware report and compared with the hand-written one, vzdump backups of the old VMs on the NAS, the new NVMe disk installed with the provisioning tool, the old disk kept aside. Then every test of section 2 on the laptop, including the power pull and the uplink unplug | The rescue image boots and can read the data partition; every test in section 2 except the 30-day run passes (laptop) |
 | 9 | **Switch over.** Check that the decision 22 rules are in place before any VM gets a token for the fenice repository. Push the work in the old VMs to GitHub, then create the project VMs on the new host | Project VMs run on the new host |
 | 10 | **Hardening.** Secure Boot with own keys; logs to the NAS (designed first); weekly CVE report; scheduled kernel point-release rebuilds; reproducible builds (two builds, same output); ADRs for an outgoing allowlist and for disk encryption | The 30-day test passes, counted from a start date written in its issue (laptop) |
 | later | Windows on Cloud Hypervisor; a guest agent (application-consistent backups); offsite backups; remote access (Tailscale subnet router); RAUC; UKI and TPM; more than one host | |

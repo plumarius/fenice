@@ -31,9 +31,22 @@ login prompt on the serial console. It is never installed on a **Host**.
 _Avoid_: dev build, test image
 
 **Rescue image**:
-A separate image on a USB stick, with a console shell, for repairing a
+A separate image on a USB stick that probes a new machine and writes its
+**Hardware report**, and that also has a console shell for repairing a
 **Host** that does not boot. It is never a **Host image**.
-_Avoid_: recovery image, live USB, debug build
+_Avoid_: recovery image, live USB, debug build, probe stick
+
+**Hardware report**:
+What the **Rescue image** found on one machine: its devices, the drivers and
+firmware they used, and which checks passed. A **Board** is made from it. It
+never holds serial numbers or network addresses.
+_Avoid_: hwinfo, probe output, inventory
+
+**Role**:
+One job the **Host** needs a device for: the uplink, the data disk, the
+console or the watchdog. A **Board** has the drivers for every Role of its
+machine.
+_Avoid_: function, purpose, device type
 
 **Site config**:
 The facts of one installation, such as its addresses and its NAS, kept on the
