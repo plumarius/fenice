@@ -84,6 +84,18 @@ CONFIG_CGROUP_PIDS=y
 # build made new, which made two builds of the same commit differ. The
 # kernel.modules_disabled and kernel.modprobe sysctls go with MODULES (#54).
 # CONFIG_MODULES is not set
+# With MODULES off, an option that was a module becomes built in, not off.
+# So the modules we do not want are turned off here. iptables (xtables):
+# decision 9 uses nftables, which milestone 2 adds. IP_NF_IPTABLES and
+# IP6_NF_IPTABLES select XTABLES, and every xt_ match and target needs it.
+# The NF_LOG_* and NF_REJECT_* helpers stay built in: nothing can use them
+# without nftables or xtables, and the log and reject of nftables need them.
+# CONFIG_IP_NF_IPTABLES is not set
+# CONFIG_IP6_NF_IPTABLES is not set
+# CONFIG_NETFILTER_XTABLES is not set
+# The CPU temperature driver: nothing on the Host reads it, and the CPU
+# throttles itself without it. A Board can add it when it needs it.
+# CONFIG_X86_PKG_TEMP_THERMAL is not set
 # No raw access to physical memory or I/O ports.
 # CONFIG_DEVMEM is not set
 # CONFIG_DEVPORT is not set
