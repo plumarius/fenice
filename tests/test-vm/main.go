@@ -76,7 +76,9 @@ func main() {
 	}
 	site, err := readSite(filepath.Join(home, ".config/fenice/site.toml"))
 	if err != nil {
-		fail(2, fmt.Errorf("%w\nThis test needs a Proxmox test VM. docs/site.example.toml lists the keys.", err))
+		fmt.Fprintln(os.Stderr, "test-vm:", err)
+		fmt.Fprintln(os.Stderr, "This test needs a Proxmox test VM. docs/site.example.toml lists the keys.")
+		os.Exit(2)
 	}
 	pass, err := exec.Command("pass", "show", site["proxmox_token_pass"]).Output()
 	if err != nil {
@@ -213,7 +215,7 @@ func run(px *proxmox, site map[string]string, img, logPath string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	defer log.Close()
+	defer func() { _ = log.Close() }() // each Write went to the file already
 	return px.watchConsole(log)
 }
 
@@ -251,14 +253,14 @@ func (px *proxmox) watchConsole(log io.Writer) (bool, error) {
 		return false, err
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols {
-		resp.Body.Close()
+		_ = resp.Body.Close() // only read
 		return false, fmt.Errorf("console: %s", resp.Status)
 	}
 	ws := resp.Body.(io.ReadWriteCloser) // net/http gives this on a 101 answer
-	defer ws.Close()
+	defer func() { _ = ws.Close() }()
 	// After a 101 answer the request's context no longer closes the
 	// connection, so a silent VM would block the reads forever.
-	defer context.AfterFunc(ctx, func() { ws.Close() })()
+	defer context.AfterFunc(ctx, func() { _ = ws.Close() })()
 
 	// The console's first message is the login, "user:ticket\n"; it
 	// answers "OK".
@@ -342,7 +344,7 @@ func (px *proxmox) do(method, path, contentType string, body io.Reader) (json.Ra
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // only read
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
@@ -409,7 +411,7 @@ func (px *proxmox) upload(storage, img string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // only read
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	if err := mw.WriteField("content", "import"); err != nil {
