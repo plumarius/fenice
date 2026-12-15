@@ -42,6 +42,12 @@ firmware they used, and which checks passed. A **Board** is made from it. It
 never holds serial numbers or network addresses.
 _Avoid_: hwinfo, probe output, inventory
 
+**Role**:
+One job the **Host** needs a device for: the uplink, the data disk, the
+console or the watchdog. A **Board** has the drivers for every Role of its
+machine.
+_Avoid_: function, purpose, device type
+
 **Site config**:
 The facts of one installation, such as its addresses and its NAS, kept on the
 Mac and never in the repository.

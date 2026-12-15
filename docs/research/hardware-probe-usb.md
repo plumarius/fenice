@@ -10,6 +10,14 @@ are found by walking up from each role's device in `/sys` plus a short list
 of platform drivers. `PLAN.md` milestone 7b holds the work. This note is the
 research as it was written.
 
+A review on the same day changed four of the recommendations below. A module
+maps to a set of options, not to exactly one (`libahci` has two), so D3's
+"ambiguous mappings fail the build" is replaced by three classes of driver
+and an exceptions file. Firmware hashes come from the pinned linux-firmware
+package, not from the report (D7). A Board can have several reports (D5).
+The uplink rule in section 5.3 misses the Thunderbolt controller, which is a
+sibling, not a parent. ADR 0009 has the result.
+
 ## Question
 
 fenice's Host image is one EFI-stub Linux 6.18.67 kernel with the initramfs

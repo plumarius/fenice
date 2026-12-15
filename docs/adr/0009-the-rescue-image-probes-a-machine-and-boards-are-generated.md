@@ -8,8 +8,8 @@ it boots on: it runs our own kernel with almost every driver as a module, lets
 the drivers bind, runs the checks that fenice needs, and writes a Hardware
 report to the USB stick. A deterministic generate step
 (`make board-config REPORT=... BOARD=...`) turns the report into the Board's
-generated fragment and its firmware list. Each Board commits its report, and
-CI runs generate again and fails on any difference. The research behind this
+generated fragment and its firmware list. Each Board commits its reports,
+and CI runs `make board-config` again and fails on any difference. The research behind this
 is in `docs/research/hardware-probe-usb.md`.
 
 ## Considered options
@@ -26,7 +26,7 @@ is in `docs/research/hardware-probe-usb.md`.
   test). So `make board-config` first looks up each module in our own map,
   then uses the script only to add dependencies, and then runs
   `check-kernel-config` on the result.
-- **Generate once and commit only its output**: a kernel upgrade could then
+- **Run `make board-config` once and commit only its output**: a kernel upgrade could then
   change a Board without anyone noticing.
 
 ## Consequences
@@ -45,6 +45,10 @@ is in `docs/research/hardware-probe-usb.md`.
   `pcieport`, which come from a short hand-written table. Cases the map cannot
   settle go into a reviewed exceptions file. `make board-config` fails, and
   names the driver, when a driver on a role's path is in none of these.
+- When a kernel upgrade renames a module, a maintainer adds the old and the new
+  name to the exceptions file. When the change is bigger, CI fails for that
+  Board, and the Board's tester, named in `BOARDS.md`, probes the machine
+  again.
 - The generated fragment holds only the drivers on the path of a role (the
   uplink, the data disk, the console, the watchdog), found by walking up from
   each role's device in `/sys`, plus a short list of CPU and platform drivers.
@@ -55,6 +59,12 @@ is in `docs/research/hardware-probe-usb.md`.
   behind Thunderbolt does not come back after it is unplugged. So
   `make board-config` also has a short list of rules for such cases, and a
   Board's first real boot must pass the uplink unplug test.
+- In v1 an uplink must work as a plain USB device. A Thunderbolt dock that
+  tunnels PCIe would need the Host to authorize it, which is a separate
+  security decision.
+- A Board can have several reports, one per probe, such as one with each USB
+  network adapter. `make board-config` merges them, so a spare adapter with
+  another chip still works.
 - A Board has two fragment files. `make board-config` writes only
   `linux.generated.config`, and never changes the hand-written
   `linux.config`.
@@ -64,16 +74,22 @@ is in `docs/research/hardware-probe-usb.md`.
   names. Each name must be a file in the pinned linux-firmware package, and its
   SHA-256 comes from that package, never from the report.
 - A report in a pull request is untrusted input. CI runs the privacy check on
-  every committed `report.json`, and a reviewer reads the generated diff: a
+  every committed report, and a reviewer reads the generated diff: a
   report can name any module as being on a role's path.
 - `rules.txt` forbids modules on the Host (`# CONFIG_MODULES is not set`).
 - A Hardware report never holds serial numbers, MAC addresses, UUIDs or other
   values that identify a machine or a person. They are left out, not hashed,
   so a report can be committed to this public repository.
 - A machine is supported only when the probe boots a Firecracker guest with
-  `/dev/kvm`, reads the data disk, gets an address on the uplink and
-  shows a console on the framebuffer. If a required role is missing, the probe
-  fails and says what to plug in.
+  `/dev/kvm`, reads the data disk, gets an address on the uplink and shows a
+  console on the console that the Board's command line names. If a required
+  role is missing, the probe fails and says what to plug in.
+- If the Rescue image cannot boot a machine, `fenice-probe` can run on a
+  distribution's live USB. That report is marked as made on a foreign kernel,
+  `make board-config` accepts it only with `--draft`, and the Board is not
+  supported until a probe with the Rescue image passes.
 - The stick needs Secure Boot off, like the Host until milestone 10.
 - The `qemu-test` Board is generated from a probe in QEMU, so CI tests the
-  whole chain without real hardware.
+  whole chain without real hardware. CI runners cannot run KVM inside QEMU,
+  so this is the one report where the KVM check may be skipped. Before each
+  release, the full probe runs in the Proxmox test VM, which has nested KVM.
