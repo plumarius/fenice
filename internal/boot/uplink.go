@@ -28,8 +28,8 @@ const resolvConf = "/run/resolv.conf"
 
 // KeepUplink finds the uplink, gets an address with DHCP, and keeps the
 // lease. It never returns, unless a setup step fails: reading the pattern
-// file, or opening the netlink or a DHCP socket. It calls addressed each
-// time the uplink has a new lease.
+// file, or opening the netlink or a DHCP socket. It calls addressed once,
+// after the first lease.
 //
 // The uplink is the first interface, by name, that matches the pattern and
 // has carrier. Finding it again after an unplug while the Host runs is
@@ -66,7 +66,10 @@ func KeepUplink(say func(string), addressed func()) {
 			continue
 		}
 		say("uplink=" + ifi.Name + " address=ok")
-		addressed()
+		if addressed != nil {
+			addressed()
+			addressed = nil
+		}
 		router := "none"
 		if lease.Router.IsValid() {
 			router = lease.Router.String()

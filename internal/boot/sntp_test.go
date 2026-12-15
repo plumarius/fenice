@@ -61,7 +61,7 @@ func ntpServer(t *testing.T, reply func(req []byte) []byte) netip.AddrPort {
 
 // ntpTime is t as an NTP timestamp: seconds since 1900, and a fraction.
 func ntpTime(t time.Time) uint64 {
-	sec := uint64(t.Unix() + 2208988800)
+	sec := uint64(t.Unix() - ntpEpoch)
 	frac := uint64(t.Nanosecond()) << 32 / 1e9
 	return sec<<32 | frac
 }

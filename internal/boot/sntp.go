@@ -22,9 +22,7 @@ const ntpEpoch = -2208988800
 
 // An sntpSample is one server's answer.
 type sntpSample struct {
-	offset  time.Duration // add this to the clock
-	delay   time.Duration // the round trip
-	stratum byte
+	offset time.Duration // add this to the clock
 }
 
 // A kissError is a kiss-o'-death: the server asks the client to back off
@@ -32,6 +30,9 @@ type sntpSample struct {
 type kissError struct{ code string }
 
 func (k kissError) Error() string { return "kiss-o'-death " + k.code }
+
+// stop says whether the client must never ask this server again.
+func (k kissError) stop() bool { return k.code == "DENY" || k.code == "RSTR" }
 
 // sntpQuery asks server for the time once and waits up to timeout.
 //
@@ -97,22 +98,19 @@ func parseSNTPReply(b []byte, t1, t4 time.Time, floor time.Time) (sntpSample, er
 	}
 
 	t2, t3 := fromNTP(rx, floor), fromNTP(tx, floor)
-	// t4 as a wall time that moves with t1: if another goroutine steps the
-	// clock between the two, the result still holds.
+	// t4 as t1's wall time plus the time that passed on the monotonic
+	// clock: if the clock is stepped between the two, the result holds.
+	elapsed := t4.Sub(t1)
 	t1 = t1.Round(0)
-	t4 = t1.Add(t4.Sub(t1))
-	delay := t4.Sub(t1) - t3.Sub(t2)
+	t4 = t1.Add(elapsed)
+	delay := elapsed - t3.Sub(t2)
 	switch {
 	case t3.Before(t2) || delay < 0:
 		return sntpSample{}, errors.New("the server sent before it received")
 	case t3.Before(floor):
 		return sntpSample{}, fmt.Errorf("the server's time %v is before the floor", t3.UTC())
 	}
-	return sntpSample{
-		offset:  (t2.Sub(t1) + t3.Sub(t4)) / 2,
-		delay:   delay,
-		stratum: stratum,
-	}, nil
+	return sntpSample{offset: (t2.Sub(t1) + t3.Sub(t4)) / 2}, nil
 }
 
 // fromNTP converts an NTP timestamp (seconds since 1900, and a fraction)

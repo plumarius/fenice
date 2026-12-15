@@ -37,13 +37,13 @@ const (
 
 // RaiseClockToFloor sets the clock to floor when it is earlier. It never
 // moves the clock back. It returns the clock as it was.
-func RaiseClockToFloor(floor time.Time) (was time.Time, raised bool, err error) {
-	was = time.Now()
+func RaiseClockToFloor(floor time.Time) (time.Time, error) {
+	was := time.Now()
 	if !was.Before(floor) {
-		return was, false, nil
+		return was, nil
 	}
 	tv := syscall.NsecToTimeval(floor.UnixNano())
-	return was, true, syscall.Settimeofday(&tv)
+	return was, syscall.Settimeofday(&tv)
 }
 
 // KeepClock sets the clock from SNTP, and again every 12 hours. It never
@@ -93,7 +93,7 @@ func syncClock(floor time.Time, denied map[netip.Addr]bool, say func(string)) er
 			defer mu.Unlock()
 			if err != nil {
 				var kiss kissError
-				if errors.As(err, &kiss) && (kiss.code == "DENY" || kiss.code == "RSTR") {
+				if errors.As(err, &kiss) && kiss.stop() {
 					denied[a] = true
 				}
 				errs = append(errs, fmt.Sprintf("%v: %v", a, err))

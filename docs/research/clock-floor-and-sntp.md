@@ -17,7 +17,9 @@ uses `settimeofday`, since the floor is whole seconds. The QEMU test keeps
 user networking without `restrict=on`, because #42 needs the router and DNS;
 so a real SNTP sync runs in `make test` when the build machine is online,
 and the test does not depend on it. The server list is a constant in the
-code for now, not in the board configuration.
+code for now, not in the board configuration. The log lines read
+`fenice-init: clock=raised floor=... was=...` and `clock=ok floor=... now=...`,
+in the style of fenice-init's other status lines.
 
 ## Summary
 

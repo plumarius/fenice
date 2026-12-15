@@ -2,7 +2,6 @@
 package version
 
 import (
-	"errors"
 	"fmt"
 	"runtime/debug"
 	"strconv"
@@ -20,16 +19,12 @@ var (
 var CommitTime = ""
 
 // Floor is the Host's clock floor: the clock is never earlier than the
-// commit the image was built from (decision 25 in PLAN.md).
-func Floor() (time.Time, error) {
-	if CommitTime == "" {
-		return time.Time{}, errors.New("this build has no commit time")
-	}
-	sec, err := strconv.ParseInt(CommitTime, 10, 64)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("commit time %q: %w", CommitTime, err)
-	}
-	return time.Unix(sec, 0), nil
+// commit the image was built from (decision 25 in PLAN.md). make os refuses
+// to build without CommitTime; a build without it, such as go build, has
+// 1970 as its floor.
+func Floor() time.Time {
+	sec, _ := strconv.ParseInt(CommitTime, 10, 64)
+	return time.Unix(sec, 0)
 }
 
 // String returns the version line a program prints, such as

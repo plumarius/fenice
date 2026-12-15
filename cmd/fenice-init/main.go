@@ -4,18 +4,17 @@
 // shell (PLAN.md, must have 1; ADR 0008) and never exits: when PID 1 exits,
 // the kernel panics. It writes its lines to the console, the serial port.
 //
-// It runs in two stages. Stage 1, started by the kernel on rootfs, moves the
-// system to a tmpfs and runs /init again with the argument "stage2". Stage 2
-// mounts the kernel file systems, brings up the uplink with DHCP, starts
-// SNTP once the uplink has an address, and keeps running. Stage 1 first
-// raises the clock to the floor.
+// It runs in two stages. Stage 1, started by the kernel on rootfs, raises
+// the clock to the floor, moves the system to a tmpfs, and runs /init again
+// with the argument "stage2". Stage 2 mounts the kernel file systems, brings
+// up the uplink with DHCP, starts SNTP once the uplink has an address, and
+// keeps running.
 package main
 
 import (
 	"fmt"
 	"os"
 	"os/exec"
-	"sync"
 	"syscall"
 	"time"
 
@@ -71,30 +70,19 @@ func stage2(signals *boot.Signals) {
 	if gettyPort != "" {
 		go keepGetty(reaper, gettyPort)
 	}
-	var clockOnce sync.Once
-	go boot.KeepUplink(say, func() {
-		clockOnce.Do(func() {
-			if floor, err := version.Floor(); err == nil {
-				go boot.KeepClock(floor, say)
-			}
-		})
-	})
+	go boot.KeepUplink(say, func() { go boot.KeepClock(version.Floor(), say) })
 	signals.ReapForever(reaper)
 }
 
 // raiseClock sets the clock to the floor when it is earlier, and says what
 // it found.
 func raiseClock() {
-	floor, err := version.Floor()
-	if err != nil {
-		say("error: clock: " + err.Error())
-		return
-	}
-	was, raised, err := boot.RaiseClockToFloor(floor)
+	floor := version.Floor()
+	was, err := boot.RaiseClockToFloor(floor)
 	switch {
 	case err != nil:
 		say("error: clock: " + err.Error())
-	case raised:
+	case was.Before(floor):
 		say("clock=raised floor=" + floor.UTC().Format(time.RFC3339) + " was=" + was.UTC().Format(time.RFC3339))
 	default:
 		say("clock=ok floor=" + floor.UTC().Format(time.RFC3339) + " now=" + was.UTC().Format(time.RFC3339))
