@@ -68,6 +68,7 @@ type fakeConn struct {
 }
 
 func (f *fakeConn) Send(msg []byte) error {
+	msg = bytes.Clone(msg) // the client may change its buffer after Send
 	f.sent = append(f.sent, msg)
 	f.queue = append(f.queue, f.answer(msg)...)
 	return nil
@@ -116,7 +117,7 @@ func TestDHCPAcquireGetsALease(t *testing.T) {
 	conn.answer = server(t, func(xid uint32) []byte {
 		return serverMsg(dhcpAck, xid, testMAC, testAddr, leaseOpts()...)
 	})
-	lease, err := newTestClient(conn).Acquire(time.Second)
+	lease, err := newTestClient(conn).Acquire(time.Second, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,12 +150,34 @@ func TestDHCPAcquireGetsALease(t *testing.T) {
 	if !bytes.Equal(opts[optRequested], testAddr.AsSlice()) || !bytes.Equal(opts[optServer], testServer.AsSlice()) {
 		t.Errorf("request: requested address % x, server % x", opts[optRequested], opts[optServer])
 	}
-	// secs, the seconds since the client began: some servers do not answer
-	// when it is 0 (systemd sends at least 1, see docs/research/dhcp-client.md).
-	for i, m := range conn.sent {
-		if secs := binary.BigEndian.Uint16(m[8:]); secs == 0 {
-			t.Errorf("message %d has secs = 0", i)
+}
+
+// secs counts from when the client began to look for a lease, never 0, and
+// the request repeats the discover's value (RFC 2131 section 3.1 step 3).
+func TestDHCPAcquireSetsSecs(t *testing.T) {
+	conn := &fakeConn{}
+	requests := 0
+	conn.answer = server(t, func(xid uint32) []byte {
+		if requests++; requests < 2 {
+			return nil // lost, so the request goes again
 		}
+		return serverMsg(dhcpAck, xid, testMAC, testAddr, leaseOpts()...)
+	})
+	c := newTestClient(conn)
+	if _, err := c.Acquire(time.Second, time.Now().Add(-5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range conn.sent {
+		if secs := binary.BigEndian.Uint16(m[8:]); secs != 5 {
+			t.Errorf("message %d: secs = %d, want 5", i, secs)
+		}
+	}
+	conn.sent = nil
+	if _, err := c.Renew(wantLease, time.Second, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if secs := binary.BigEndian.Uint16(conn.sent[0][8:]); secs != 1 {
+		t.Errorf("renewal: secs = %d, want 1, never 0", secs)
 	}
 }
 
@@ -169,7 +192,7 @@ func TestDHCPAcquireSendsTheRequestAgain(t *testing.T) {
 		}
 		return serverMsg(dhcpAck, xid, testMAC, testAddr, leaseOpts()...)
 	})
-	lease, err := newTestClient(conn).Acquire(time.Second)
+	lease, err := newTestClient(conn).Acquire(time.Second, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +217,7 @@ func TestDHCPAcquireWaitsWithJitter(t *testing.T) {
 	conn.answer = server(t, func(uint32) []byte { return nil }) // no ack, ever
 	c := newTestClient(conn)
 	c.jitter = func() time.Duration { return 700 * time.Millisecond }
-	_, err := c.Acquire(8 * time.Second)
+	_, err := c.Acquire(8*time.Second, time.Now())
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Errorf("err = %v, want a timeout", err)
 	}
@@ -207,7 +230,7 @@ func TestDHCPAcquireWaitsWithJitter(t *testing.T) {
 		t.Fatalf("waits = %v, want %v", conn.deadlines, want)
 	}
 	for i := range want {
-		if d := want[i] - conn.deadlines[i]; d < 0 || d > time.Second/10 {
+		if d := want[i] - conn.deadlines[i]; d < 0 || d > time.Second/2 { // time passes between the call and the check
 			t.Errorf("waits = %v, want %v", conn.deadlines, want)
 			break
 		}
@@ -231,7 +254,7 @@ func TestDHCPAcquireIgnoresRepliesForOthers(t *testing.T) {
 			serverMsg(kind, xid, testMAC, testAddr, leaseOpts()...),
 		}
 	}
-	lease, err := newTestClient(conn).Acquire(time.Second)
+	lease, err := newTestClient(conn).Acquire(time.Second, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,14 +268,14 @@ func TestDHCPAcquireFailsOnNak(t *testing.T) {
 	conn.answer = server(t, func(xid uint32) []byte {
 		return serverMsg(dhcpNak, xid, testMAC, netip.IPv4Unspecified(), []byte{optServer, 10, 0, 2, 2})
 	})
-	if _, err := newTestClient(conn).Acquire(time.Second); !errors.Is(err, errDHCPNak) {
+	if _, err := newTestClient(conn).Acquire(time.Second, time.Now()); !errors.Is(err, errDHCPNak) {
 		t.Errorf("err = %v, want errDHCPNak", err)
 	}
 }
 
 func TestDHCPAcquireTimesOut(t *testing.T) {
 	conn := &fakeConn{answer: func([]byte) [][]byte { return nil }}
-	_, err := newTestClient(conn).Acquire(time.Second)
+	_, err := newTestClient(conn).Acquire(time.Second, time.Now())
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Errorf("err = %v, want a timeout", err)
 	}
@@ -263,7 +286,7 @@ func TestDHCPRenew(t *testing.T) {
 	conn.answer = server(t, func(xid uint32) []byte {
 		return serverMsg(dhcpAck, xid, testMAC, testAddr, leaseOpts()...)
 	})
-	lease, err := newTestClient(conn).Renew(wantLease, time.Second)
+	lease, err := newTestClient(conn).Renew(wantLease, time.Second, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

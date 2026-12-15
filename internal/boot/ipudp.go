@@ -1,6 +1,6 @@
 package boot
 
-// IPv4 and UDP headers, for the DHCP packet socket in uplink.go: it sends
+// IPv4 and UDP headers, for the DHCP packet socket in dhcpconn.go: it sends
 // and receives whole IP packets, so the client must build and read the
 // headers that the kernel's UDP socket would. This file has no build tag,
 // so its tests also run on the Mac.

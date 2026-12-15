@@ -3,7 +3,6 @@
 package boot
 
 import (
-	"context"
 	"errors"
 	"net"
 	"net/netip"
@@ -106,19 +105,10 @@ func TestPacketDHCPGetsEveryReply(t *testing.T) {
 // does.
 func listenServer(t *testing.T, ifname string) *net.UDPConn {
 	t.Helper()
-	lc := net.ListenConfig{Control: func(_, _ string, rc syscall.RawConn) error {
-		var err error
-		cerr := rc.Control(func(fd uintptr) {
-			err = errors.Join(
-				syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_BROADCAST, 1),
-				syscall.BindToDevice(int(fd), ifname))
-		})
-		return errors.Join(cerr, err)
-	}}
-	pc, err := lc.ListenPacket(context.Background(), "udp4", "0.0.0.0:67")
+	c, err := listenBroadcastUDP(ifname, netip.AddrPortFrom(netip.IPv4Unspecified(), 67))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = pc.Close() })
-	return pc.(*net.UDPConn)
+	t.Cleanup(func() { _ = c.Close() })
+	return c
 }

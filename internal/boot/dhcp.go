@@ -2,7 +2,7 @@ package boot
 
 // A DHCP client for the uplink (RFC 2131, options from RFC 2132). This file
 // has no build tag: it only builds and reads messages, so its tests also run
-// on the Mac. uplink.go sends them.
+// on the Mac. dhcpconn.go sends them.
 
 import (
 	"bytes"
@@ -39,6 +39,12 @@ const (
 
 var magicCookie = []byte{99, 130, 83, 99}
 
+// The client sends from port 68 to the server's port 67, by broadcast.
+var (
+	dhcpClientPort = netip.AddrPortFrom(netip.IPv4Unspecified(), 68)
+	dhcpServerPort = netip.AddrPortFrom(netip.AddrFrom4([4]byte{255, 255, 255, 255}), 67)
+)
+
 // minLease is the shortest lease the client accepts.
 const minLease = time.Minute
 
@@ -62,7 +68,7 @@ type dhcpConn interface {
 }
 
 type dhcpClient struct {
-	// unbound is used while the interface has no address: in uplink.go a
+	// unbound is used while the interface has no address: in dhcpconn.go a
 	// packet socket, because a UDP socket misses some replies then.
 	unbound dhcpConn
 	// bound is used to renew, while the leased address is on the interface.
@@ -77,13 +83,14 @@ type dhcpClient struct {
 // (RFC 2131 section 3.1 step 5, and the doubling of section 4.1).
 var requestWaits = []time.Duration{4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second}
 
-// Acquire gets a new lease: discover, offer, request, ack. It waits wait
-// for the offer, then sends the request up to four times.
-func (c *dhcpClient) Acquire(wait time.Duration) (Lease, error) {
-	start := time.Now()
+// Acquire gets a new lease: discover, offer, request, ack. It waits up to
+// wait for the offer, then sends the request up to four times. began is
+// when the client began to look for a lease, for the secs field.
+func (c *dhcpClient) Acquire(wait time.Duration, began time.Time) (Lease, error) {
 	xid := c.xid()
 	discover := c.message(dhcpDiscover, xid, netip.Addr{}, netip.Addr{}, netip.Addr{})
-	if err := c.send(c.unbound, discover, start); err != nil {
+	setSecs(discover, began)
+	if err := c.unbound.Send(discover); err != nil {
 		return Lease{}, err
 	}
 	offer, err := c.await(c.unbound, xid, c.deadline(wait), dhcpOffer)
@@ -91,25 +98,30 @@ func (c *dhcpClient) Acquire(wait time.Duration) (Lease, error) {
 		return Lease{}, fmt.Errorf("no offer: %w", err)
 	}
 	req := c.message(dhcpRequest, xid, netip.Addr{}, offer.lease.Addr.Addr(), offer.lease.Server)
-	return c.request(c.unbound, req, xid, start, requestWaits)
+	// The request MUST carry the discover's secs, so that relay agents send
+	// it to the same servers (RFC 2131 section 3.1 step 3).
+	copy(req[8:10], discover[8:10])
+	return c.request(c.unbound, req, xid, requestWaits)
 }
 
 // Renew asks the server to extend lease (RFC 2131 section 4.3.2). It
 // broadcasts the request, as the REBINDING state does, and never sends it
 // to the server alone as RENEWING does: so one socket, bound to the device,
 // is enough. The server that gave the lease answers either way. It sends
-// the request once; the caller decides when to try again.
-func (c *dhcpClient) Renew(lease Lease, wait time.Duration) (Lease, error) {
+// the request once; the caller decides when to try again. began is when
+// the client began to renew, for the secs field.
+func (c *dhcpClient) Renew(lease Lease, wait time.Duration, began time.Time) (Lease, error) {
 	xid := c.xid()
 	req := c.message(dhcpRequest, xid, lease.Addr.Addr(), netip.Addr{}, netip.Addr{})
-	return c.request(c.bound, req, xid, time.Now(), []time.Duration{wait})
+	setSecs(req, began)
+	return c.request(c.bound, req, xid, []time.Duration{wait})
 }
 
 // request sends req once for each wait, until an ACK or a NAK comes.
-func (c *dhcpClient) request(conn dhcpConn, req []byte, xid uint32, start time.Time, waits []time.Duration) (Lease, error) {
+func (c *dhcpClient) request(conn dhcpConn, req []byte, xid uint32, waits []time.Duration) (Lease, error) {
 	var err error
 	for _, wait := range waits {
-		if err := c.send(conn, req, start); err != nil {
+		if err := conn.Send(req); err != nil {
 			return Lease{}, err
 		}
 		var r dhcpReply
@@ -125,13 +137,12 @@ func (c *dhcpClient) request(conn dhcpConn, req []byte, xid uint32, start time.T
 	return Lease{}, fmt.Errorf("no ack: %w", err)
 }
 
-// send fills in secs, the seconds since start (RFC 2131 section 2), and
-// sends msg. secs is never 0: systemd found servers that do not answer
+// setSecs fills in secs, the seconds since the client began (RFC 2131
+// section 2). secs is never 0: systemd found servers that do not answer
 // then.
-func (c *dhcpClient) send(conn dhcpConn, msg []byte, start time.Time) error {
-	secs := max(1, min(time.Since(start)/time.Second, 0xffff))
+func setSecs(msg []byte, began time.Time) {
+	secs := max(1, min(time.Since(began)/time.Second, 0xffff))
 	binary.BigEndian.PutUint16(msg[8:], uint16(secs))
-	return conn.Send(msg)
 }
 
 // deadline is wait from now, with the random part that RFC 2131 section

@@ -31,11 +31,6 @@ import (
 	"unsafe"
 )
 
-var (
-	dhcpClientPort = netip.AddrPortFrom(netip.IPv4Unspecified(), 68)
-	dhcpServerPort = netip.AddrPortFrom(netip.AddrFrom4([4]byte{255, 255, 255, 255}), 67)
-)
-
 // packetDHCP sends and receives whole IPv4 packets on one interface. It
 // needs CAP_NET_RAW.
 type packetDHCP struct {
@@ -48,15 +43,15 @@ type packetDHCP struct {
 // port 68 that are not fragments, so the socket does not queue the Host's
 // other traffic. With SOCK_DGRAM, offset 0 is the IP header.
 var dhcpFilter = []syscall.SockFilter{
-	{Code: syscall.BPF_LD | syscall.BPF_B | syscall.BPF_ABS, K: 9},                // A = the protocol
-	{Code: syscall.BPF_JMP | syscall.BPF_JEQ | syscall.BPF_K, Jf: 6, K: protoUDP}, // not UDP: drop
-	{Code: syscall.BPF_LD | syscall.BPF_H | syscall.BPF_ABS, K: 6},                // A = the flags and fragment offset
-	{Code: syscall.BPF_JMP | syscall.BPF_JSET | syscall.BPF_K, Jt: 4, K: 0x1fff},  // a later fragment: drop
-	{Code: syscall.BPF_LDX | syscall.BPF_B | syscall.BPF_MSH, K: 0},               // X = the IP header length
-	{Code: syscall.BPF_LD | syscall.BPF_H | syscall.BPF_IND, K: 2},                // A = the UDP destination port
-	{Code: syscall.BPF_JMP | syscall.BPF_JEQ | syscall.BPF_K, Jf: 1, K: 68},       // not port 68: drop
-	{Code: syscall.BPF_RET | syscall.BPF_K, K: 0xffff},                            // keep
-	{Code: syscall.BPF_RET | syscall.BPF_K, K: 0},                                 // drop
+	{Code: syscall.BPF_LD | syscall.BPF_B | syscall.BPF_ABS, K: 9},                                     // A = the protocol
+	{Code: syscall.BPF_JMP | syscall.BPF_JEQ | syscall.BPF_K, Jf: 6, K: protoUDP},                      // not UDP: drop
+	{Code: syscall.BPF_LD | syscall.BPF_H | syscall.BPF_ABS, K: 6},                                     // A = the flags and fragment offset
+	{Code: syscall.BPF_JMP | syscall.BPF_JSET | syscall.BPF_K, Jt: 4, K: 0x1fff},                       // a later fragment: drop
+	{Code: syscall.BPF_LDX | syscall.BPF_B | syscall.BPF_MSH, K: 0},                                    // X = the IP header length
+	{Code: syscall.BPF_LD | syscall.BPF_H | syscall.BPF_IND, K: 2},                                     // A = the UDP destination port
+	{Code: syscall.BPF_JMP | syscall.BPF_JEQ | syscall.BPF_K, Jf: 1, K: uint32(dhcpClientPort.Port())}, // not port 68: drop
+	{Code: syscall.BPF_RET | syscall.BPF_K, K: 0xffff},                                                 // keep
+	{Code: syscall.BPF_RET | syscall.BPF_K, K: 0},                                                      // drop
 }
 
 func htons(v uint16) uint16 { return v<<8 | v>>8 }
@@ -122,7 +117,7 @@ func (p *packetDHCP) Receive(deadline time.Time) ([]byte, error) {
 			return nil, err
 		}
 		from, to, payload, ok := parseIPv4UDP(buf[:n])
-		if ok && from.Port() == 67 && to.Port() == 68 {
+		if ok && from.Port() == dhcpServerPort.Port() && to.Port() == dhcpClientPort.Port() {
 			return payload, nil
 		}
 	}
@@ -135,6 +130,16 @@ func (p *packetDHCP) Receive(deadline time.Time) ([]byte, error) {
 type udpDHCP struct{ c *net.UDPConn }
 
 func listenDHCP(ifname string) (*udpDHCP, error) {
+	c, err := listenBroadcastUDP(ifname, dhcpClientPort)
+	if err != nil {
+		return nil, fmt.Errorf("dhcp socket on %s: %w", ifname, err)
+	}
+	return &udpDHCP{c: c}, nil
+}
+
+// listenBroadcastUDP opens a UDP socket on addr that only uses ifname and
+// may send to the broadcast address.
+func listenBroadcastUDP(ifname string, addr netip.AddrPort) (*net.UDPConn, error) {
 	lc := net.ListenConfig{Control: func(_, _ string, rc syscall.RawConn) error {
 		var err error
 		cerr := rc.Control(func(fd uintptr) {
@@ -145,11 +150,11 @@ func listenDHCP(ifname string) (*udpDHCP, error) {
 		})
 		return errors.Join(cerr, err)
 	}}
-	pc, err := lc.ListenPacket(context.Background(), "udp4", dhcpClientPort.String())
+	pc, err := lc.ListenPacket(context.Background(), "udp4", addr.String())
 	if err != nil {
-		return nil, fmt.Errorf("dhcp socket on %s: %w", ifname, err)
+		return nil, err
 	}
-	return &udpDHCP{c: pc.(*net.UDPConn)}, nil
+	return pc.(*net.UDPConn), nil
 }
 
 func (u *udpDHCP) Send(msg []byte) error {
@@ -167,7 +172,7 @@ func (u *udpDHCP) Receive(deadline time.Time) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if from.Port() == 67 {
+		if from.Port() == dhcpServerPort.Port() {
 			return buf[:n], nil
 		}
 	}

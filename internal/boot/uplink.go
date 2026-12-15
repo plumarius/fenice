@@ -146,9 +146,10 @@ func waitForUplink(rt *rtnl, pattern string, say func(string)) net.Interface {
 func (u *uplink) acquire() (Lease, time.Time) {
 	wait := 4 * time.Second
 	logged := false
+	began := time.Now()
 	for {
 		start := time.Now()
-		lease, err := u.client.Acquire(wait)
+		lease, err := u.client.Acquire(wait, began)
 		if err == nil {
 			return lease, start
 		}
@@ -156,6 +157,9 @@ func (u *uplink) acquire() (Lease, time.Time) {
 			u.say("uplink: dhcp: " + err.Error() + "; trying again")
 			logged = true
 		}
+		// A send fails at once, for example while the link is down. Wait
+		// as if no offer came, so PID 1 does not spin.
+		time.Sleep(time.Until(start.Add(wait)))
 		wait = min(2*wait, 64*time.Second)
 	}
 }
@@ -168,9 +172,10 @@ func (u *uplink) keep(lease Lease, start time.Time) {
 	for {
 		end := start.Add(lease.Duration)
 		time.Sleep(time.Until(start.Add(lease.Duration / 2)))
+		began := time.Now()
 		for {
 			sent := time.Now()
-			renewed, err := u.client.Renew(lease, 10*time.Second)
+			renewed, err := u.client.Renew(lease, 10*time.Second, began)
 			if err == nil {
 				if renewed.Addr != lease.Addr {
 					_ = u.rt.delAddr(u.ifi.Index, lease.Addr) // apply adds the new one

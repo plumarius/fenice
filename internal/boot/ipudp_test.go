@@ -2,13 +2,7 @@ package boot
 
 import (
 	"bytes"
-	"net/netip"
 	"testing"
-)
-
-var (
-	clientPort = netip.MustParseAddrPort("0.0.0.0:68")
-	serverPort = netip.MustParseAddrPort("255.255.255.255:67")
 )
 
 // The example of RFC 1071 section 3: the sum is ddf2, so the checksum is
@@ -28,14 +22,14 @@ func TestIPv4UDPBuildsThePacket(t *testing.T) {
 		0x00, 0x44, 0x00, 0x43, 0x00, 0x0b, 0x75, 0xe8, // UDP: ports, length 11, checksum 75e8
 		'h', 'i', '!',
 	}
-	if got := ipv4UDP(clientPort, serverPort, []byte("hi!")); !bytes.Equal(got, want) {
+	if got := ipv4UDP(dhcpClientPort, dhcpServerPort, []byte("hi!")); !bytes.Equal(got, want) {
 		t.Errorf("packet\n got % x\nwant % x", got, want)
 	}
 }
 
 func TestParseIPv4UDPReadsWhatIPv4UDPBuilds(t *testing.T) {
-	from, to, payload, ok := parseIPv4UDP(ipv4UDP(clientPort, serverPort, []byte("hi!")))
-	if !ok || from != clientPort || to != serverPort || string(payload) != "hi!" {
+	from, to, payload, ok := parseIPv4UDP(ipv4UDP(dhcpClientPort, dhcpServerPort, []byte("hi!")))
+	if !ok || from != dhcpClientPort || to != dhcpServerPort || string(payload) != "hi!" {
 		t.Errorf("got %v -> %v %q ok=%v", from, to, payload, ok)
 	}
 }
@@ -43,7 +37,7 @@ func TestParseIPv4UDPReadsWhatIPv4UDPBuilds(t *testing.T) {
 // A packet socket gets whatever the network sends, so the parser must say
 // no to a bad packet, and never panic.
 func TestParseIPv4UDPRejectsBadPackets(t *testing.T) {
-	good := ipv4UDP(clientPort, serverPort, []byte("hi!"))
+	good := ipv4UDP(dhcpClientPort, dhcpServerPort, []byte("hi!"))
 	edit := func(f func(b []byte)) []byte {
 		b := bytes.Clone(good)
 		f(b)
@@ -69,7 +63,7 @@ func TestParseIPv4UDPRejectsBadPackets(t *testing.T) {
 }
 
 func FuzzParseIPv4UDP(f *testing.F) {
-	f.Add(ipv4UDP(clientPort, serverPort, []byte("hi!")))
+	f.Add(ipv4UDP(dhcpClientPort, dhcpServerPort, []byte("hi!")))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		_, _, p, ok := parseIPv4UDP(b)
 		if ok && len(p) > len(b)-28 {
