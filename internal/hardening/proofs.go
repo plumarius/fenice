@@ -1,0 +1,145 @@
+// Package hardening lists the proofs of the Host hardening: for each item,
+// a try of the dangerous thing that must fail on the running kernel. An
+// item is a kernel option, a sysctl or a kernel command line parameter
+// (docs/adr/0011-hardening-proofs.md). Every item has a proof, or an
+// exception that says why it has none; the coverage test holds the lists
+// to the files.
+package hardening
+
+import "fmt"
+
+// A Proof tries one dangerous thing and must see it fail. Name is also its
+// key in the run map of run_linux.go, which holds the code.
+type Proof struct {
+	Name   string
+	Covers []string
+}
+
+// An Exception is an item without a proof, and why.
+type Exception struct {
+	reason string
+}
+
+// NotHardening is an item that the Host needs to work, not to be safe.
+func NotHardening(reason string) Exception { return Exception{reason} }
+
+// NoProof is hardening that no test on the Host can try, such as a fix that
+// only matters when the kernel hits a bug. Say what checks it instead.
+func NoProof(reason string) Exception { return Exception{reason} }
+
+// Pending is hardening whose proof an open issue adds. #87 replaces every
+// Pending and then deletes this function.
+func Pending(issue int) Exception { return Exception{fmt.Sprintf("pending #%d", issue)} }
+
+// Proofs is empty until #87 adds them.
+var Proofs []Proof
+
+// Exceptions holds every item without a proof. Hardening starts as
+// Pending(87); a reason for NotHardening repeats rules.txt in short.
+var Exceptions = map[string]Exception{
+	"CONFIG_EFI":                                    NotHardening("the Host is one EFI file that the firmware starts"),
+	"CONFIG_EFI_STUB":                               NotHardening("the Host is one EFI file that the firmware starts"),
+	"CONFIG_BLK_DEV_INITRD":                         NotHardening("the initramfs is built into the EFI file"),
+	"CONFIG_EFIVAR_FS":                              NotHardening("Host updates write boot entries and BootNext"),
+	"CONFIG_DEVTMPFS":                               NotHardening("fenice-init mounts devtmpfs on /dev"),
+	"CONFIG_TMPFS":                                  NotHardening("fenice-init copies the initramfs to a tmpfs"),
+	"CONFIG_CMDLINE_BOOL":                           NotHardening("CMDLINE_OVERRIDE needs it; the override is the hardening"),
+	"CONFIG_KVM":                                    NotHardening("Firecracker needs /dev/kvm"),
+	"CONFIG_KVM_INTEL":                              NotHardening("Firecracker needs /dev/kvm"),
+	"CONFIG_KVM_IOAPIC":                             NotHardening("Firecracker needs the in-kernel interrupt controller and PIT"),
+	"CONFIG_MEMCG":                                  NotHardening("the jailer writes the memory controller"),
+	"CONFIG_CPUSETS":                                NotHardening("the jailer pins VMs to cores"),
+	"CONFIG_CGROUP_PIDS":                            NotHardening("the jailer writes the pids controller"),
+	"CONFIG_X86_PKG_TEMP_THERMAL":                   NotHardening("off only because nothing reads it; with MODULES off it would be built in"),
+	"CONFIG_PANIC_TIMEOUT":                          NotHardening("how long to wait before the reboot after a panic"),
+	"CONFIG_EXPERT":                                 NotHardening("only makes IO_URING visible, so that it can be turned off"),
+	"cmdline:console=ttyS0":                         NotHardening("the serial console of the QEMU Board"),
+	"cmdline:panic=10":                              NotHardening("how long to wait before the reboot after a panic"),
+	"kernel.panic":                                  NotHardening("how long to wait before the reboot after a panic"),
+	"kernel.ctrl-alt-del":                           NotHardening("keeps PID 1 in charge of a reboot from the keyboard; someone at the keyboard can still power off"),
+	"CONFIG_STACKPROTECTOR_STRONG":                  Pending(87),
+	"CONFIG_CPU_MITIGATIONS":                        Pending(87),
+	"CONFIG_MITIGATION_VMSCAPE":                     Pending(87),
+	"CONFIG_CMDLINE_OVERRIDE":                       Pending(87),
+	"CONFIG_BOOT_CONFIG":                            Pending(87),
+	"CONFIG_KVM_AMD":                                Pending(87),
+	"CONFIG_KVM_SMM":                                Pending(87),
+	"CONFIG_KVM_HYPERV":                             Pending(87),
+	"CONFIG_KVM_XEN":                                Pending(87),
+	"CONFIG_MEMCG_V1":                               Pending(87),
+	"CONFIG_CPUSETS_V1":                             Pending(87),
+	"CONFIG_CGROUP_DEBUG":                           Pending(87),
+	"CONFIG_CGROUP_DEVICE":                          Pending(87),
+	"CONFIG_CGROUP_FREEZER":                         Pending(87),
+	"CONFIG_CGROUP_NET_CLASSID":                     Pending(87),
+	"CONFIG_CGROUP_NET_PRIO":                        Pending(87),
+	"CONFIG_NET_CLS_CGROUP":                         Pending(87),
+	"CONFIG_BPF_SYSCALL":                            Pending(87),
+	"CONFIG_MODULES":                                Pending(87),
+	"CONFIG_IP_NF_IPTABLES":                         Pending(87),
+	"CONFIG_IP6_NF_IPTABLES":                        Pending(87),
+	"CONFIG_NETFILTER_XTABLES":                      Pending(87),
+	"CONFIG_DEVMEM":                                 Pending(87),
+	"CONFIG_DEVPORT":                                Pending(87),
+	"CONFIG_PROC_KCORE":                             Pending(87),
+	"CONFIG_KEXEC":                                  Pending(87),
+	"CONFIG_KEXEC_FILE":                             Pending(87),
+	"CONFIG_CRASH_DUMP":                             Pending(87),
+	"CONFIG_KEXEC_CORE":                             Pending(87),
+	"CONFIG_HIBERNATION":                            Pending(87),
+	"CONFIG_SWAP":                                   Pending(87),
+	"CONFIG_DEBUG_FS":                               Pending(87),
+	"CONFIG_BLK_DEV_IO_TRACE":                       Pending(87),
+	"CONFIG_LEGACY_VSYSCALL_NONE":                   Pending(87),
+	"CONFIG_IA32_EMULATION":                         Pending(87),
+	"CONFIG_EFI_HANDOVER_PROTOCOL":                  Pending(87),
+	"CONFIG_EFI_MIXED":                              Pending(87),
+	"CONFIG_EFI_RUNTIME_MAP":                        Pending(87),
+	"CONFIG_ACPI_TABLE_UPGRADE":                     Pending(87),
+	"CONFIG_INTEL_IOMMU":                            Pending(87),
+	"CONFIG_INTEL_IOMMU_DEFAULT_ON":                 Pending(87),
+	"CONFIG_IOMMU_DEFAULT_DMA_STRICT":               Pending(87),
+	"CONFIG_IRQ_REMAP":                              Pending(87),
+	"CONFIG_EFI_DISABLE_PCI_DMA":                    Pending(87),
+	"CONFIG_INIT_ON_ALLOC_DEFAULT_ON":               Pending(87),
+	"CONFIG_INIT_ON_FREE_DEFAULT_ON":                Pending(87),
+	"CONFIG_SLAB_MERGE_DEFAULT":                     Pending(87),
+	"CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT":        Pending(87),
+	"CONFIG_HARDENED_USERCOPY":                      Pending(87),
+	"CONFIG_SECURITY_LOCKDOWN_LSM":                  Pending(87),
+	"CONFIG_SECURITY_LOCKDOWN_LSM_EARLY":            Pending(87),
+	"CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY": Pending(87),
+	"CONFIG_SECURITY_YAMA":                          Pending(87),
+	"CONFIG_IO_URING":                               Pending(87),
+	"CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE":             Pending(87),
+	"CONFIG_MAGIC_SYSRQ_SERIAL":                     Pending(87),
+	"CONFIG_PANIC_ON_OOPS":                          Pending(87),
+	"CONFIG_LDISC_AUTOLOAD":                         Pending(87),
+	"CONFIG_LEGACY_TIOCSTI":                         Pending(87),
+	"CONFIG_MICROCODE":                              Pending(87),
+	"CONFIG_MICROCODE_LATE_LOADING":                 Pending(87),
+	"cmdline:kvm_intel.nested=0":                    Pending(87),
+	"cmdline:noinitrd":                              Pending(87),
+	"cmdline:ipv6.disable_ipv6=1":                   Pending(87),
+	"kernel.kptr_restrict":                          Pending(87),
+	"kernel.dmesg_restrict":                         Pending(87),
+	"kernel.perf_event_paranoid":                    Pending(87),
+	"kernel.sysrq":                                  Pending(87),
+	"kernel.panic_on_oops":                          Pending(87),
+	"kernel.randomize_va_space":                     Pending(87),
+	"kernel.yama.ptrace_scope":                      Pending(87),
+	"dev.tty.ldisc_autoload":                        Pending(87),
+	"dev.tty.legacy_tiocsti":                        Pending(87),
+	"vm.mmap_min_addr":                              Pending(87),
+	"vm.mmap_rnd_bits":                              Pending(87),
+	"user.max_user_namespaces":                      Pending(87),
+	"fs.protected_symlinks":                         Pending(87),
+	"fs.protected_hardlinks":                        Pending(87),
+	"fs.protected_fifos":                            Pending(87),
+	"fs.protected_regular":                          Pending(87),
+	"fs.suid_dumpable":                              Pending(87),
+	"net.ipv4.conf.all.accept_redirects":            Pending(87),
+	"net.ipv4.conf.default.accept_redirects":        Pending(87),
+	"net.ipv6.conf.all.disable_ipv6":                Pending(87),
+	"net.ipv6.conf.default.disable_ipv6":            Pending(87),
+}

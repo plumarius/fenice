@@ -322,7 +322,7 @@ fenice/
   ```
   cmd/feniced -> api/server -> core -> driver, network, store, backup, image -> model, keys, version
   cmd/fenice  -> cli -> api/client -> model, keys, version
-  cmd/fenice-init -> boot -> model, keys, version
+  cmd/fenice-init -> hardening -> boot -> model, keys, version
   ```
 
   - Packages in the same layer do not import each other (`backup` does not

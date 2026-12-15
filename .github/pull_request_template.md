@@ -19,6 +19,7 @@ Closes #
 ## Tests
 
 <!-- The tests you added or changed, what each one checks, and where it runs (Mac, CI, QEMU, test VM). -->
+<!-- Hardening added or changed: name each item and its proof, or its exception and why (CONTRIBUTING.md, "Hardening needs a proof"). -->
 
 ## Threat model
 

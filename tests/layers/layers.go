@@ -58,6 +58,7 @@ var (
 	}
 	bootLine = [][]string{
 		{"cmd/fenice-init"},
+		{"internal/hardening"},
 		{"internal/boot"},
 		leaves,
 	}
