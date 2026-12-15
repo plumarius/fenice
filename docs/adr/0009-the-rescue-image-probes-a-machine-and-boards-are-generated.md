@@ -6,11 +6,11 @@ People who are not fenice developers must be able to add a Board, so they
 cannot be asked to read Kconfig. So the Rescue image also probes the machine
 it boots on: it runs our own kernel with almost every driver as a module, lets
 the drivers bind, runs the checks that fenice needs, and writes a Hardware
-report to the USB stick. A deterministic generate step
-(`make board-config REPORT=... BOARD=...`) turns the report into the Board's
+report to the USB stick. A step that always gives the same output,
+`make board-config REPORT=... BOARD=...`, turns the reports into the Board's
 generated fragment and its firmware list. Each Board commits its reports,
-and CI runs `make board-config` again and fails on any difference. The research behind this
-is in `docs/research/hardware-probe-usb.md`.
+and CI runs `make board-config` again and fails on any difference. The
+research behind this is in `docs/research/hardware-probe-usb.md`.
 
 ## Considered options
 
@@ -26,8 +26,8 @@ is in `docs/research/hardware-probe-usb.md`.
   test). So `make board-config` first looks up each module in our own map,
   then uses the script only to add dependencies, and then runs
   `check-kernel-config` on the result.
-- **Run `make board-config` once and commit only its output**: a kernel upgrade could then
-  change a Board without anyone noticing.
+- **Run `make board-config` once and commit only its output**: a kernel
+  upgrade could then change a Board without anyone noticing.
 
 ## Consequences
 
