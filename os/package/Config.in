@@ -1,1 +1,1 @@
-# fenice packages (feniced, firecracker) come in later milestones.
+source "$BR2_EXTERNAL_FENICE_PATH/package/fenice-init/Config.in"

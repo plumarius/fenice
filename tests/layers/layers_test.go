@@ -22,6 +22,8 @@ func validGraph() Graph {
 		"internal/model":              nil,
 		"internal/keys":               nil,
 		"internal/version":            nil,
+		"cmd/fenice-init":             {"internal/boot", "internal/version"},
+		"internal/boot":               {"internal/model"},
 		"tests/layers":                nil,
 	}
 }
@@ -88,6 +90,16 @@ func TestCheck(t *testing.T) {
 				{"cmd/fenice", "internal/store", ruleCLI},
 				{"internal/cli", "internal/core", ruleLine},
 			},
+		},
+		{
+			name:   "boot program imports host code",
+			change: func(g Graph) { g["internal/boot"] = []string{"internal/network"} },
+			want:   []Violation{{"internal/boot", "internal/network", ruleLine}},
+		},
+		{
+			name:   "host agent imports the boot program",
+			change: func(g Graph) { g["internal/core"] = []string{"internal/boot"} },
+			want:   []Violation{{"internal/core", "internal/boot", ruleLine}},
 		},
 		{
 			name:   "host agent reaches CLI code",

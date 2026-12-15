@@ -29,15 +29,16 @@ BUILDROOT_SHA256  := 55ca95e9c864403ebd87e346110a68d8c079644e9922cd886872674e479
 BR_CACHE          ?= $(HOME)/.cache/fenice
 BR_SRC            := $(BR_CACHE)/buildroot-$(BUILDROOT_VERSION)
 BR_OUT            := $(BR_CACHE)/output/$(BOARD)
-BR_MAKE           := BR2_DL_DIR=$(BR_CACHE)/dl $(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/os
+BR_MAKE           := BR2_DL_DIR=$(BR_CACHE)/dl $(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/os \
+                     FENICE_VERSION=$(VERSION) FENICE_COMMIT=$(COMMIT)
 DEFCONFIG         := os/configs/$(subst -,_,$(BOARD))_defconfig
 KERNEL_VERSION    := $(shell sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\(.*\)"/\1/p' $(DEFCONFIG))
 
 # The boot test (tests/boot/run.sh) waits for BOOT_EXPECT on the serial
 # console, for BOOT_TIMEOUT seconds (120 when not set). Until the health line
-# exists (#44), the line is the login prompt of the test getty. Both go
-# through the environment, so quotes and spaces in them are safe.
-BOOT_EXPECT ?= fenice login:
+# exists (#44), the line is the start line of fenice-init. Both go through
+# the environment, so quotes and spaces in them are safe.
+BOOT_EXPECT ?= fenice-init: started
 export BOOT_EXPECT BOOT_TIMEOUT
 
 cli:
@@ -77,6 +78,7 @@ else
 # The real build checks its own kernel config before the image is copied out.
 os: $(BR_SRC)/Makefile
 	$(BR_MAKE) $(subst -,_,$(BOARD))_defconfig
+	$(BR_MAKE) fenice-init-dirclean
 	$(BR_MAKE)
 	scripts/check-kernel-config $(DEFCONFIG) $(BR_OUT)/build/linux-$(KERNEL_VERSION)/.config
 	mkdir -p bin

@@ -38,7 +38,7 @@ const (
 	ruleAgent   = "the host agent must not contain this package"
 )
 
-// The two lines of the layer rule. A package may import only packages that
+// The three lines of the layer rule. A package may import only packages that
 // stand to its right on a line they share.
 var (
 	leaves = []string{"internal/model", "internal/keys", "internal/version"}
@@ -56,7 +56,12 @@ var (
 		{"internal/api/client"},
 		leaves,
 	}
-	lines = [][][]string{hostLine, cliLine}
+	bootLine = [][]string{
+		{"cmd/fenice-init"},
+		{"internal/boot"},
+		leaves,
+	}
+	lines = [][][]string{hostLine, cliLine, bootLine}
 )
 
 // gen is the generated API code. It is on no line: only genImporters may
