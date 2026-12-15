@@ -192,6 +192,7 @@ column names the milestone that writes it.
 | 5 | Go for `feniced` and `fenice`, with `CGO_ENABLED=0` | Pure-Go netlink, nftables and SQLite; static binaries; easy cross-builds from the Mac | M0 |
 | 6 | Our own small Firecracker API client, no SDK | `firecracker-go-sdk` was archived on 2026-11-10; we need about 10 calls | |
 | 7 | API: Connect (connect-go v2) + protobuf, package `fenice.v1`, breaking-change check `WIRE_JSON`, declarative spec and status with a reconcile loop, a `host` field on every resource, a request id on every change | Typed clients, curl still works, self-repair after crashes | M0 |
+| 7b | **Rescue image and generated Boards** (ADR 0009). `# CONFIG_MODULES is not set` in the rules. The Hardware report schema and `fenice-probe`, first run read-only on the Proxmox install of the laptop. `make board-config` with the module map, the gate loop and the firmware list. The Rescue image: the same kernel source with Debian's config, drivers as modules, erofs root, the probe by default and a rescue shell on a key press. `qemu-test` generated from a probe in QEMU, and CI that generates every Board again | CI generates `qemu-test` from the Rescue image and finds no difference (CI runner); the Dell Board generated from the laptop's report matches the hand-written one, or each difference is explained (laptop) |
 | 8 | State in SQLite (`modernc.org/sqlite`); `feniced` adopts running VMs after a restart; a copy of the database before every schema migration | No cgo; a rollback must find a database it can read | |
 | 9 | Routed network: one `/30` per VM in its own netns, NAT out; `inet` tables with default drop; drop all private, link-local, CGNAT and multicast destinations; one source-address rule per TAP; IPv6 off on every VM-facing interface | A shared bridge needs many defenses on the LAN; these close the remaining leaks | M2 |
 | 10 | The Mac reaches the VMs through a route on the Mac (`networksetup -setadditionalroutes`) | The home router cannot set static routes; only the Mac gets access | |
@@ -216,6 +217,7 @@ column names the milestone that writes it.
 | 29 | Public repository in the `plumarius` organization, MIT license, conventions in section 6 | On GitHub Free, rulesets (decision 22) and artifact attestations (decision 21) work only in public repositories | |
 | 30 | A general core: the host and the API know nothing about coding; GitHub, signing and Claude setup are optional CLI steps. The VM spec has a network policy field (`egress: internet`, `ingress: none`, the only values in v1), and per-VM `backup` and `autostart` settings | Other uses fit later by adding values and options, not by changing the API | M0 |
 | 31 | The base image is minimal Debian 13 (sshd, ca-certificates, curl, tmux, unattended-upgrades); coding tools come from `guest/setup/dev.sh`, run over SSH only with `--repo` | A VM that is not for coding carries no extra software; long-lived VMs get security updates with few surprises. A prebuilt dev image can come later if setup time matters | |
+| 32 | The Rescue image also probes a new machine and writes a Hardware report; `make board-config` generates the Board's drivers and firmware list from it, and CI generates every Board again and compares. The Host stays built in only (`# CONFIG_MODULES is not set`) | People who are not fenice developers can add a Board without reading Kconfig, and one stick both probes and repairs (`docs/research/hardware-probe-usb.md`) | 0009 |
 
 ## 5. Security model (summary)
 
@@ -256,13 +258,14 @@ fenice/
   AGENTS.md  CLAUDE.md (@AGENTS.md)
   README.md  LICENSE (MIT)  SECURITY.md  THREAT_MODEL.md  GLOSSARY.md
   CHANGELOG.md  CONTRIBUTING.md  CODE_OF_CONDUCT.md
-  Makefile               # entry point: make cli, agent, check, generate, os BOARD=..., kernel-config BOARD=..., rescue, guest-image, test, release
+  Makefile               # entry point: make cli, agent, check, generate, os BOARD=..., kernel-config BOARD=..., board-config REPORT=... BOARD=..., rescue, guest-image, test, release
   go.mod  go.sum         # one Go module: github.com/plumarius/fenice
   release-please-config.json  .release-please-manifest.json
   cmd/
     feniced/             # host agent (linux/amd64)
     fenice/              # CLI (darwin/arm64, linux/amd64)
     fenice-init/         # the Host's /init (PID 1), built by Buildroot (os/package/fenice-init)
+    fenice-probe/        # writes a Hardware report; runs on the Rescue image (ADR 0009)
   internal/
     api/gen/             # generated protobuf and Connect code (buf); never edited by hand
     api/server/          # Connect server; converts between api/gen and model (feniced only)
@@ -283,6 +286,8 @@ fenice/
     external.desc  Config.in  external.mk
     configs/             # qemu_test_defconfig, dell_precision_5540_defconfig, rescue_defconfig
     board/               # common/, qemu-test/, dell-precision-5540/, rescue/
+                         # a generated Board also holds report.json, linux.generated.config
+                         # and firmware.list (ADR 0009)
     kernel/              # fragments by feature: kvm, hardening, efi, net, microcode, ...
                          # and rules.txt, the rules for the final config (check-kernel-config)
     package/             # fenice-init, feniced, firecracker (pinned version and hash)
@@ -340,7 +345,7 @@ fenice/
     `GOOS=linux go build ./...` and `GOOS=darwin go build ./cmd/fenice`.
 - **GLOSSARY.md** names the domain words: Host, VM, Base image, Board, Spec,
   Status, Reconcile, Network policy, Slot, Site config, Debug build, Rescue
-  image.
+  image, Hardware report.
 - **Public repository hygiene:** no addresses, MACs, hostnames or keys of one
   home network in the repository. Each installation keeps its site config on
   the Mac in `~/.config/fenice/site.toml`.
@@ -408,8 +413,9 @@ other issues of the milestone.
 Every issue says where its test runs: on the Mac (QEMU, no KVM, so no
 Firecracker), on the CI runner, in the test VM on Proxmox, or on the laptop.
 
-Milestones 0 to 7 never touch the Proxmox install, apart from the test VM and
-the hardware check day in milestone 1b. The install in milestone 8 goes onto a
+Milestones 0 to 7 never touch the Proxmox install, apart from the test VM,
+the hardware check day in milestone 1b and one read-only probe run in
+milestone 7b. The install in milestone 8 goes onto a
 **new NVMe disk**; the old disk with Proxmox is kept, so nothing is final.
 
 | # | Milestone | Done when (where) |
