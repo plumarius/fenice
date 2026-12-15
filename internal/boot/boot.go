@@ -1,14 +1,14 @@
 //go:build linux
 
 // Package boot holds the steps that fenice-init, the Host's PID 1, runs at
-// boot. Later issues add the uplink and the clock.
+// boot. A later issue adds the clock.
 //
 // Buildroot builds fenice-init with no internet and no vendor folder, so this
 // package and the program import only the standard library and the module's
 // own leaf packages.
 //
-// Most files are Linux-only (//go:build linux). The pure ones, rootsize.go
-// and mountinfo.go, have no tag, so their tests also run on the Mac.
+// Most files are Linux-only (//go:build linux). The pure ones, rootsize.go,
+// mountinfo.go and dhcp.go, have no tag, so their tests also run on the Mac.
 //
 // "rootfs" here is the kernel's first root file system, which holds the
 // unpacked initramfs. It is not the Base image of a VM (GLOSSARY.md).

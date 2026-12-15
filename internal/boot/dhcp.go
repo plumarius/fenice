@@ -1,0 +1,311 @@
+package boot
+
+// A DHCP client for the uplink (RFC 2131, options from RFC 2132). This file
+// has no build tag: it only builds and reads messages, so its tests also run
+// on the Mac. dhcpconn.go sends them.
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"slices"
+	"time"
+)
+
+// DHCP message types, the value of option 53.
+const (
+	dhcpDiscover = 1
+	dhcpOffer    = 2
+	dhcpRequest  = 3
+	dhcpAck      = 5
+	dhcpNak      = 6
+)
+
+// DHCP options (RFC 2132).
+const (
+	optMask      = 1
+	optRouter    = 3
+	optDNS       = 6
+	optRequested = 50
+	optLeaseTime = 51
+	optType      = 53
+	optServer    = 54
+	optParams    = 55
+	optEnd       = 255
+)
+
+var magicCookie = []byte{99, 130, 83, 99}
+
+// The client sends from port 68 to the server's port 67, by broadcast.
+var (
+	dhcpClientPort = netip.AddrPortFrom(netip.IPv4Unspecified(), 68)
+	dhcpServerPort = netip.AddrPortFrom(netip.AddrFrom4([4]byte{255, 255, 255, 255}), 67)
+)
+
+// minLease is the shortest lease the client accepts.
+const minLease = time.Minute
+
+var errDHCPNak = errors.New("the DHCP server refused the address (NAK)")
+
+// A Lease is what the DHCP server gave the Host.
+type Lease struct {
+	Addr     netip.Prefix // the address and the subnet, such as 10.0.2.15/24
+	Router   netip.Addr   // the default gateway; not valid when there is none
+	DNS      []netip.Addr
+	Server   netip.Addr // the DHCP server that gave the lease
+	Duration time.Duration
+}
+
+// dhcpConn sends DHCP messages on one interface and receives the replies.
+type dhcpConn interface {
+	Send(msg []byte) error
+	// Receive returns the next message. At the deadline it returns an error
+	// that wraps os.ErrDeadlineExceeded.
+	Receive(deadline time.Time) ([]byte, error)
+}
+
+type dhcpClient struct {
+	// unbound is used while the interface has no address: in dhcpconn.go a
+	// packet socket, because a UDP socket misses some replies then.
+	unbound dhcpConn
+	// bound is used to renew, while the leased address is on the interface.
+	bound  dhcpConn
+	mac    net.HardwareAddr
+	xid    func() uint32        // a new random transaction id
+	jitter func() time.Duration // a random -1 s to +1 s; nil adds nothing
+}
+
+// requestWaits are the waits for an ACK in Acquire: the REQUEST goes four
+// times, about 60 s in all, before the client starts over with a DISCOVER
+// (RFC 2131 section 3.1 step 5, and the doubling of section 4.1).
+var requestWaits = []time.Duration{4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second}
+
+// Acquire gets a new lease: discover, offer, request, ack. It waits up to
+// wait for the offer, then sends the request up to four times. began is
+// when the client began to look for a lease, for the secs field.
+func (c *dhcpClient) Acquire(wait time.Duration, began time.Time) (Lease, error) {
+	xid := c.xid()
+	discover := c.message(dhcpDiscover, xid, netip.Addr{}, netip.Addr{}, netip.Addr{})
+	setSecs(discover, began)
+	if err := c.unbound.Send(discover); err != nil {
+		return Lease{}, err
+	}
+	offer, err := c.await(c.unbound, xid, c.deadline(wait), dhcpOffer)
+	if err != nil {
+		return Lease{}, fmt.Errorf("no offer: %w", err)
+	}
+	req := c.message(dhcpRequest, xid, netip.Addr{}, offer.lease.Addr.Addr(), offer.lease.Server)
+	// The request MUST carry the discover's secs, so that relay agents send
+	// it to the same servers (RFC 2131 section 3.1 step 3).
+	copy(req[8:10], discover[8:10])
+	return c.request(c.unbound, req, xid, requestWaits)
+}
+
+// Renew asks the server to extend lease (RFC 2131 section 4.3.2). It
+// broadcasts the request, as the REBINDING state does, and never sends it
+// to the server alone as RENEWING does: so one socket, bound to the device,
+// is enough. The server that gave the lease answers either way. It sends
+// the request once; the caller decides when to try again. began is when
+// the client began to renew, for the secs field.
+func (c *dhcpClient) Renew(lease Lease, wait time.Duration, began time.Time) (Lease, error) {
+	xid := c.xid()
+	req := c.message(dhcpRequest, xid, lease.Addr.Addr(), netip.Addr{}, netip.Addr{})
+	setSecs(req, began)
+	return c.request(c.bound, req, xid, []time.Duration{wait})
+}
+
+// request sends req once for each wait, until an ACK or a NAK comes.
+func (c *dhcpClient) request(conn dhcpConn, req []byte, xid uint32, waits []time.Duration) (Lease, error) {
+	var err error
+	for _, wait := range waits {
+		if err := conn.Send(req); err != nil {
+			return Lease{}, err
+		}
+		var r dhcpReply
+		r, err = c.await(conn, xid, c.deadline(wait), dhcpAck, dhcpNak)
+		if err != nil {
+			continue
+		}
+		if r.kind == dhcpNak {
+			return Lease{}, errDHCPNak
+		}
+		return r.lease, nil
+	}
+	return Lease{}, fmt.Errorf("no ack: %w", err)
+}
+
+// setSecs fills in secs, the seconds since the client began (RFC 2131
+// section 2). secs is never 0: systemd found servers that do not answer
+// then.
+func setSecs(msg []byte, began time.Time) {
+	secs := max(1, min(time.Since(began)/time.Second, 0xffff))
+	binary.BigEndian.PutUint16(msg[8:], uint16(secs))
+}
+
+// deadline is wait from now, with the random part that RFC 2131 section
+// 4.1 asks for, so that many clients that start together do not send
+// together again.
+func (c *dhcpClient) deadline(wait time.Duration) time.Time {
+	if c.jitter != nil {
+		wait += c.jitter()
+	}
+	return time.Now().Add(wait)
+}
+
+// await returns the first reply to xid of one of kinds. Other messages on the
+// network, such as replies to other clients, are skipped.
+func (c *dhcpClient) await(conn dhcpConn, xid uint32, deadline time.Time, kinds ...byte) (dhcpReply, error) {
+	for {
+		b, err := conn.Receive(deadline)
+		if err != nil {
+			return dhcpReply{}, err
+		}
+		r, err := parseDHCPReply(b, xid, c.mac)
+		if err == nil && slices.Contains(kinds, r.kind) {
+			return r, nil
+		}
+	}
+}
+
+// message builds a client message. ciaddr, requested and server are left
+// out when they are not valid.
+func (c *dhcpClient) message(kind byte, xid uint32, ciaddr, requested, server netip.Addr) []byte {
+	b := make([]byte, 240, 300)
+	b[0] = 1 // BOOTREQUEST
+	b[1] = 1 // Ethernet
+	b[2] = 6 // the length of a MAC address
+	binary.BigEndian.PutUint32(b[4:], xid)
+	// The broadcast flag: the Host has no address yet, so the server must
+	// broadcast its reply.
+	b[10] = 0x80
+	if ciaddr.IsValid() {
+		copy(b[12:16], ciaddr.AsSlice())
+	}
+	copy(b[28:], c.mac)
+	copy(b[236:], magicCookie)
+	b = append(b, optType, 1, kind)
+	if requested.IsValid() {
+		b = append(append(b, optRequested, 4), requested.AsSlice()...)
+	}
+	if server.IsValid() {
+		b = append(append(b, optServer, 4), server.AsSlice()...)
+	}
+	b = append(b, optParams, 4, optMask, optRouter, optDNS, optLeaseTime, optEnd)
+	// Some servers drop messages shorter than a BOOTP message, 300 bytes
+	// (RFC 1542 section 2.1).
+	return append(b, make([]byte, max(0, 300-len(b)))...)
+}
+
+type dhcpReply struct {
+	kind  byte
+	lease Lease // not set for a NAK
+}
+
+// parseDHCPReply reads a server's reply to the client with xid and mac. Any
+// device on the network can send one, so it checks every length.
+func parseDHCPReply(b []byte, xid uint32, mac net.HardwareAddr) (dhcpReply, error) {
+	if len(b) < 240 {
+		return dhcpReply{}, errors.New("too short")
+	}
+	if b[0] != 2 {
+		return dhcpReply{}, errors.New("not a reply")
+	}
+	if binary.BigEndian.Uint32(b[4:]) != xid || !bytes.Equal(b[28:34], mac) {
+		return dhcpReply{}, errors.New("a reply to another client")
+	}
+	opts, err := dhcpOptions(b)
+	if err != nil {
+		return dhcpReply{}, err
+	}
+	if len(opts[optType]) != 1 {
+		return dhcpReply{}, errors.New("no message type")
+	}
+	r := dhcpReply{kind: opts[optType][0]}
+	if r.kind == dhcpNak {
+		return r, nil
+	}
+
+	yiaddr := netip.AddrFrom4([4]byte(b[16:20]))
+	if !yiaddr.IsGlobalUnicast() {
+		return dhcpReply{}, fmt.Errorf("address %v is not a unicast address", yiaddr)
+	}
+	mask, ok := addr4(opts[optMask])
+	if !ok {
+		return dhcpReply{}, errors.New("no subnet mask")
+	}
+	ones, bits := net.IPMask(mask.AsSlice()).Size()
+	if bits == 0 || ones == 0 {
+		return dhcpReply{}, fmt.Errorf("bad subnet mask %v", mask)
+	}
+	server, ok := addr4(opts[optServer])
+	if !ok {
+		return dhcpReply{}, errors.New("no server id")
+	}
+	if len(opts[optLeaseTime]) != 4 {
+		return dhcpReply{}, errors.New("no lease time")
+	}
+	// A shorter lease would make the client renew all the time.
+	duration := time.Duration(binary.BigEndian.Uint32(opts[optLeaseTime])) * time.Second
+	if duration < minLease {
+		return dhcpReply{}, fmt.Errorf("lease of %v, shorter than %v", duration, minLease)
+	}
+	r.lease = Lease{
+		Addr:     netip.PrefixFrom(yiaddr, ones),
+		Server:   server,
+		Duration: duration,
+	}
+	if routers := addrList(opts[optRouter]); len(routers) > 0 {
+		r.lease.Router = routers[0]
+	}
+	r.lease.DNS = addrList(opts[optDNS])
+	return r, nil
+}
+
+// dhcpOptions reads the options of a message of at least 240 bytes: code ->
+// value. When a code comes twice, the first one counts.
+func dhcpOptions(b []byte) (map[byte][]byte, error) {
+	if !bytes.Equal(b[236:240], magicCookie) {
+		return nil, errors.New("no DHCP magic cookie")
+	}
+	opts := map[byte][]byte{}
+	for i := 240; i < len(b); {
+		code := b[i]
+		switch {
+		case code == 0: // padding
+			i++
+			continue
+		case code == optEnd:
+			return opts, nil
+		case i+1 >= len(b) || i+2+int(b[i+1]) > len(b):
+			return nil, fmt.Errorf("option %d goes past the end of the message", code)
+		}
+		n := int(b[i+1])
+		if _, seen := opts[code]; !seen {
+			opts[code] = b[i+2 : i+2+n]
+		}
+		i += 2 + n
+	}
+	return opts, nil
+}
+
+// addr4 reads a 4-byte option as an address.
+func addr4(v []byte) (netip.Addr, bool) {
+	if len(v) != 4 {
+		return netip.Addr{}, false
+	}
+	return netip.AddrFrom4([4]byte(v)), true
+}
+
+// addrList reads an option that lists addresses, keeping the unicast ones.
+func addrList(v []byte) []netip.Addr {
+	var list []netip.Addr
+	for i := 0; i+4 <= len(v); i += 4 {
+		if a := netip.AddrFrom4([4]byte(v[i : i+4])); a.IsGlobalUnicast() {
+			list = append(list, a)
+		}
+	}
+	return list
+}

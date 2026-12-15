@@ -88,6 +88,7 @@ What is left:
 | A quantum computer forges the pinned key | ML-DSA keys, or Ed25519 replaced by ML-DSA before 2030, when NIST deprecates EdDSA (decision 19) | M3 |
 | A removed client comes back through TLS session resumption | The pin is checked in `tls.Config.VerifyConnection`, which also runs on resumed sessions, never in `VerifyPeerCertificate` (decision 19) | M3 |
 | A VM talks to `feniced` | VMs reach the Host only on DNS (section 1) | M2 |
+| A device on the home network sends the Host bad DHCP replies | fenice-init reads a reply only after checking every length, the transaction id and the MAC; a fuzz test covers the parser. A rogue DHCP server can still route the Host's traffic through itself, so everything that matters is authenticated end to end (pinned-key TLS, signed images) | M1 |
 
 What is left:
 
