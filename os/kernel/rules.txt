@@ -13,6 +13,9 @@
 CONFIG_EFI=y
 CONFIG_EFI_STUB=y
 CONFIG_BLK_DEV_INITRD=y
+# efivarfs, built in: Host updates write boot entries and BootNext (PLAN.md,
+# milestone 7). Lockdown does not block it.
+CONFIG_EFIVAR_FS=y
 # fenice-init mounts devtmpfs on /dev (ADR 0008).
 CONFIG_DEVTMPFS=y
 # fenice-init copies the initramfs to a tmpfs and switches to it, because the
@@ -73,6 +76,14 @@ CONFIG_CGROUP_PIDS=y
 # these remove ways to read or change the running kernel that nothing on the
 # Host uses. #29 reviews the result with kernel-hardening-checker.
 #
+# No loadable modules (decision 32, ADR 0009, #58). Every driver a Board
+# needs is built in, so the code in the EFI file is all the kernel code that
+# can run. A module is a way to add code to the running kernel; lockdown
+# would still accept one that carries a valid signature. Module signing goes
+# too (MODULE_SIG, MODULE_SIG_ALL), and with it the signing key that each
+# build made new, which made two builds of the same commit differ. The
+# kernel.modules_disabled and kernel.modprobe sysctls go with MODULES (#54).
+# CONFIG_MODULES is not set
 # No raw access to physical memory or I/O ports.
 # CONFIG_DEVMEM is not set
 # CONFIG_DEVPORT is not set
@@ -140,7 +151,7 @@ CONFIG_HARDENED_USERCOPY=y
 
 # Lockdown in confidentiality mode, from early boot: root cannot change the
 # running kernel or read kernel memory (for example through MSR writes,
-# iopl, tracefs or unsigned modules). The image loads no modules today.
+# iopl or tracefs). The kernel has no module loader at all (see MODULES).
 CONFIG_SECURITY_LOCKDOWN_LSM=y
 CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y
 CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY=y
