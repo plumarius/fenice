@@ -1,0 +1,20 @@
+# An example Site config, with no real values. The real one lives on the
+# Mac in ~/.config/fenice/site.toml and never in the repository. The format
+# is flat: one key = "value" per line, and # starts a comment line.
+
+# The Proxmox test VM, for make test-vm (tests/test-vm, issue #49).
+# The API address, with the port.
+proxmox_url = "https://192.0.2.10:8006"
+# The SHA-256 fingerprint of the API's certificate, as on the Proxmox host:
+#   pvenode cert info  (the pve-ssl.pem line)
+proxmox_fingerprint = "00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF"
+proxmox_node = "pve"
+# The pass entry whose first line is the API token, as
+# USER@REALM!TOKENID=SECRET (docs/research/proxmox-test-vm.md says which
+# rights it needs).
+proxmox_token_pass = "fenice/proxmox-token"
+test_vm_id = "9000"
+# The storage for the VM's disk, and the storage that takes uploads with
+# the content type "import".
+test_vm_disk_storage = "local-lvm"
+test_vm_upload_storage = "fenice-import"
