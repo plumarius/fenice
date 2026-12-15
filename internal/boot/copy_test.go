@@ -34,6 +34,7 @@ func sourceTree(t *testing.T) (src, outside string) {
 	must(t, os.WriteFile(filepath.Join(src, "h1"), []byte("same"), 0o600))
 	must(t, os.Link(filepath.Join(src, "h1"), filepath.Join(src, "h2")))
 	must(t, syscall.Mkfifo(filepath.Join(src, "fifo"), 0o640))
+	must(t, os.Mkdir(filepath.Join(src, "empty"), 0o710))
 	old := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
 	must(t, os.Chtimes(filepath.Join(src, "h1"), old, old))
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(src, "ro"), 0o755) })
@@ -49,8 +50,8 @@ func TestCopyTreeKeepsWhatTheImageHas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats.Copied != 10 || stats.Skipped != 0 {
-		t.Errorf("stats = %+v, want 10 copied and 0 skipped", stats)
+	if stats.Copied != 11 || stats.Skipped != 0 {
+		t.Errorf("stats = %+v, want 11 copied and 0 skipped", stats)
 	}
 
 	modes := map[string]fs.FileMode{
@@ -60,6 +61,7 @@ func TestCopyTreeKeepsWhatTheImageHas(t *testing.T) {
 		"suid":   fs.ModeSetuid | 0o755,
 		"h1":     0o600,
 		"fifo":   fs.ModeNamedPipe | 0o640,
+		"empty":  fs.ModeDir | 0o710,
 		"abs":    fs.ModeSymlink | 0o777,
 		"escape": fs.ModeSymlink | 0o777,
 	}
@@ -126,6 +128,30 @@ func TestCopyTreeRefusesAnExistingName(t *testing.T) {
 	}
 }
 
+func TestCopyTreeKeepsOwners(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("giving a file to another user needs root")
+	}
+	src, dst := t.TempDir(), t.TempDir()
+	must(t, os.Mkdir(filepath.Join(src, "d"), 0o750))
+	must(t, os.WriteFile(filepath.Join(src, "d", "f"), []byte("x"), 0o640))
+	must(t, os.Symlink("f", filepath.Join(src, "d", "l")))
+	for _, name := range []string{"d", "d/f", "d/l"} {
+		must(t, os.Lchown(filepath.Join(src, name), 1234, 5678))
+	}
+
+	if _, err := CopyTree(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"d", "d/f", "d/l"} {
+		var st syscall.Stat_t
+		must(t, syscall.Lstat(filepath.Join(dst, name), &st))
+		if st.Uid != 1234 || st.Gid != 5678 {
+			t.Errorf("%s: owner %d:%d, want 1234:5678", name, st.Uid, st.Gid)
+		}
+	}
+}
+
 func TestCopyTreeDeviceNode(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("mknod of a character device needs root")
@@ -151,10 +177,10 @@ func TestMeasureTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 10 entries below src. Data pages: ro/f, suid and h1 (h2 is the same
+	// 11 entries below src. Data pages: ro/f, suid and h1 (h2 is the same
 	// file), one 4 KiB page each.
-	if got.Entries != 10 || got.Bytes != 3*4096 {
-		t.Errorf("MeasureTree = %+v, want 10 entries and %d bytes", got, 3*4096)
+	if got.Entries != 11 || got.Bytes != 3*4096 {
+		t.Errorf("MeasureTree = %+v, want 11 entries and %d bytes", got, 3*4096)
 	}
 }
 

@@ -6,7 +6,7 @@ import (
 	"os"
 )
 
-// EmptyTree removes everything below dir that is on device dev, and returns
+// emptyTree removes everything below dir that is on device dev, and returns
 // how many names it could not remove. It frees the RAM of the old root after
 // the switch.
 //
@@ -16,7 +16,7 @@ import (
 // remove only costs RAM. The caller must check that dir is on a RAM file
 // system: on a disk, this deletes real files. It does not use os.RemoveAll,
 // which does not stop at mounts.
-func EmptyTree(dir *os.Root, dev uint64) (failed int) {
+func emptyTree(dir *os.Root, dev uint64) (failed int) {
 	f, err := dir.Open(".")
 	if err != nil {
 		return 1
@@ -41,7 +41,7 @@ func EmptyTree(dir *os.Root, dev uint64) (failed int) {
 				failed++
 				continue
 			}
-			failed += EmptyTree(sub, dev)
+			failed += emptyTree(sub, dev)
 			_ = sub.Close()
 		}
 		if err := dir.Remove(name); err != nil {

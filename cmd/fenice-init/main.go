@@ -49,10 +49,11 @@ func stage2(signals *boot.Signals) {
 	if err := boot.ReopenConsole(); err != nil {
 		say("error: console: " + err.Error())
 	}
-	state, err := boot.MountState()
+	state, rootLine, err := boot.MountState()
 	if err != nil {
 		state = "error: mount table: " + err.Error()
 	}
+	say("root mount: " + rootLine)
 	say(state)
 	signals.ReapForever(reaper)
 }

@@ -113,16 +113,18 @@ func CatchSignals() *Signals {
 }
 
 // ReapForever never returns. It reaps on every SIGCHLD and every reapEvery,
-// and drops every other signal. Later issues give SIGTERM and SIGINT a
-// shutdown.
+// and drops every other signal, such as the runtime's SIGURG. Later issues
+// give SIGTERM and SIGINT a shutdown.
 func (s *Signals) ReapForever(r *Reaper) {
 	tick := time.NewTicker(reapEvery)
+	r.Reap()
 	for {
-		r.Reap()
 		select {
 		case <-s.chld:
+			r.Reap()
 		case <-tick.C:
-		case <-s.other:
+			r.Reap()
+		case <-s.other: // dropped
 		}
 	}
 }

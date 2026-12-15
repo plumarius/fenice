@@ -12,8 +12,8 @@ import (
 type MountEntry struct {
 	Point        string // where it is mounted, unescaped
 	FSType       string
-	Options      string // per-mount options, such as rw,nosuid
 	SuperOptions string // file system options, such as nsdelegate
+	Line         string // the whole line, for the console
 }
 
 // ParseMountInfo reads the text of /proc/self/mountinfo. The format is in
@@ -30,8 +30,8 @@ func ParseMountInfo(text string) ([]MountEntry, error) {
 		entries = append(entries, MountEntry{
 			Point:        unescapeOctal(f[4]),
 			FSType:       f[sep+1],
-			Options:      f[5],
 			SuperOptions: f[sep+3],
+			Line:         strings.TrimSpace(line),
 		})
 	}
 	return entries, nil
@@ -60,11 +60,11 @@ func unescapeOctal(s string) string {
 // the options the jailer setup relies on.
 func MountReport(entries []MountEntry) string {
 	root, cgroup := "unknown", "missing"
+	if e, ok := lastRoot(entries); ok {
+		root = e.FSType
+	}
 	for _, e := range entries {
-		switch {
-		case e.Point == "/":
-			root = e.FSType
-		case e.Point == "/sys/fs/cgroup" && e.FSType == "cgroup2":
+		if e.Point == "/sys/fs/cgroup" && e.FSType == "cgroup2" {
 			opts := strings.Split(e.SuperOptions, ",")
 			if slices.Contains(opts, "nsdelegate") && slices.Contains(opts, "memory_recursiveprot") {
 				cgroup = "ok"
@@ -74,4 +74,15 @@ func MountReport(entries []MountEntry) string {
 		}
 	}
 	return "root=" + root + " cgroup2=" + cgroup
+}
+
+// lastRoot returns the mount on "/" that is in use: a later mount covers an
+// earlier one.
+func lastRoot(entries []MountEntry) (MountEntry, bool) {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Point == "/" {
+			return entries[i], true
+		}
+	}
+	return MountEntry{}, false
 }

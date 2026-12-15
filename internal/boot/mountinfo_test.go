@@ -18,7 +18,10 @@ func TestParseMountInfo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := MountEntry{Point: "/my disk", FSType: "ext3", Options: "rw,noatime", SuperOptions: "rw,errors=continue"}
+	want := MountEntry{
+		Point: "/my disk", FSType: "ext3", SuperOptions: "rw,errors=continue",
+		Line: "36 35 98:0 /mnt1 /my\\040disk rw,noatime shared:1 - ext3 /dev/root rw,errors=continue",
+	}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("ParseMountInfo = %+v, want [%+v]", got, want)
 	}

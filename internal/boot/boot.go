@@ -6,6 +6,12 @@
 // Buildroot builds fenice-init with no internet and no vendor folder, so this
 // package and the program import only the standard library and the module's
 // own leaf packages.
+//
+// Most files are Linux-only (//go:build linux). The pure ones, rootsize.go
+// and mountinfo.go, have no tag, so their tests also run on the Mac.
+//
+// "rootfs" here is the kernel's first root file system, which holds the
+// unpacked initramfs. It is not the Base image of a VM (GLOSSARY.md).
 package boot
 
 import (
@@ -70,16 +76,20 @@ func ReopenConsole() error {
 	return nil
 }
 
-// MountState reads the mount table and reports the root and cgroup2, for
-// example "root=tmpfs cgroup2=ok".
-func MountState() (string, error) {
+// MountState reads the mount table. It returns the report on the root and
+// cgroup2, for example "root=tmpfs cgroup2=ok", and the mountinfo line of
+// the root, so the console shows its options.
+func MountState() (report, rootLine string, err error) {
 	b, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	entries, err := ParseMountInfo(string(b))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return MountReport(entries), nil
+	if root, ok := lastRoot(entries); ok {
+		rootLine = root.Line
+	}
+	return MountReport(entries), rootLine, nil
 }

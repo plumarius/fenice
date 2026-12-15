@@ -39,8 +39,8 @@ func TestEmptyTreeRemovesEverythingAndFollowsNoSymlink(t *testing.T) {
 	dir, outside := oldRoot(t)
 	r, dev := openRoot(t, dir)
 
-	if failed := EmptyTree(r, dev); failed != 0 {
-		t.Errorf("EmptyTree: %d failures, want 0", failed)
+	if failed := emptyTree(r, dev); failed != 0 {
+		t.Errorf("emptyTree: %d failures, want 0", failed)
 	}
 	if names, err := os.ReadDir(dir); err != nil || len(names) != 0 {
 		t.Errorf("%s still holds %d entries (%v)", dir, len(names), err)
@@ -62,10 +62,10 @@ func TestEmptyTreeLeavesOtherMounts(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(inner, "keep"), []byte("x"), 0o644))
 	r, dev := openRoot(t, dir)
 
-	failed := EmptyTree(r, dev)
+	failed := emptyTree(r, dev)
 	// "a" cannot go, because the mount is still in it.
 	if failed != 1 {
-		t.Errorf("EmptyTree: %d failures, want 1 (the folder that holds the mount)", failed)
+		t.Errorf("emptyTree: %d failures, want 1 (the folder that holds the mount)", failed)
 	}
 	if _, err := os.Stat(filepath.Join(inner, "keep")); err != nil {
 		t.Errorf("a file on the other mount is gone: %v", err)

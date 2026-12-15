@@ -27,13 +27,13 @@ const newRoot = "/newroot"
 // it was. After the move, the root is the tmpfs. Either way the caller goes
 // on booting; it never exits. say prints a line on the console.
 func SwitchRoot(say func(string)) error {
-	var fs syscall.Statfs_t
-	if err := syscall.Statfs("/", &fs); err != nil {
+	var rootFS syscall.Statfs_t
+	if err := syscall.Statfs("/", &rootFS); err != nil {
 		return err
 	}
 	// The delete below must never run on a disk.
-	if fs.Type != tmpfsMagic && fs.Type != ramfsMagic {
-		return fmt.Errorf("/ is not a RAM file system (type %#x)", fs.Type)
+	if rootFS.Type != tmpfsMagic && rootFS.Type != ramfsMagic {
+		return fmt.Errorf("/ is not a RAM file system (type %#x)", rootFS.Type)
 	}
 	used, err := MeasureTree("/")
 	if err != nil {
@@ -61,41 +61,42 @@ func SwitchRoot(say func(string)) error {
 		_ = os.Remove(newRoot)
 		return fmt.Errorf("mount tmpfs on %s: %w", newRoot, err)
 	}
-	undo := func() {
-		_ = syscall.Unmount(newRoot, syscall.MNT_DETACH) // frees the half copy
-		_ = os.Remove(newRoot)
-	}
+	// Until the move, any failure takes the new tmpfs away again, and the
+	// system stays on rootfs as it was.
+	moved := false
+	defer func() {
+		if !moved {
+			_ = syscall.Chdir("/")
+			_ = syscall.Unmount(newRoot, syscall.MNT_DETACH) // frees the half copy
+			_ = os.Remove(newRoot)
+		}
+	}()
 
 	stats, err := CopyTree("/", newRoot)
 	if err != nil {
-		undo()
 		return err
 	}
 	say(fmt.Sprintf("copied=%d skipped=%d", stats.Copied, stats.Skipped))
 
 	// Keep a handle on the old root: after the move it is covered, and the
 	// handle is the only way to empty it.
-	top, err := os.Lstat("/")
+	oldRootInfo, err := os.Lstat("/")
 	if err != nil {
-		undo()
 		return err
 	}
-	old, err := os.OpenRoot("/")
+	oldRoot, err := os.OpenRoot("/")
 	if err != nil {
-		undo()
 		return err
 	}
-	defer old.Close() // before execve; it is close-on-exec anyway
+	defer oldRoot.Close() // before execve; it is close-on-exec anyway
 	if err := syscall.Chdir(newRoot); err != nil {
-		undo()
 		return err
 	}
 	if err := syscall.Mount(newRoot, "/", "", syscall.MS_MOVE, ""); err != nil {
-		_ = syscall.Chdir("/")
-		undo()
 		return fmt.Errorf("move %s to /: %w", newRoot, err)
 	}
 	// From here on the tmpfs is mounted on /; there is no way back.
+	moved = true
 	if err := syscall.Chroot("."); err != nil {
 		return fmt.Errorf("after the move: chroot: %w", err)
 	}
@@ -104,7 +105,7 @@ func SwitchRoot(say func(string)) error {
 	}
 	// The copy made the empty mount point too; it has no use on the new root.
 	_ = os.Remove(newRoot)
-	if failed := EmptyTree(old, statOf(top).Dev); failed > 0 {
+	if failed := emptyTree(oldRoot, statOf(oldRootInfo).Dev); failed > 0 {
 		say(fmt.Sprintf("error: %d names of the old root could not be removed", failed))
 	}
 	return nil

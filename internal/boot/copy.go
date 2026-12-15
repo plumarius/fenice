@@ -27,14 +27,14 @@ func MeasureTree(src string) (TreeSize, error) {
 	if err != nil {
 		return TreeSize{}, err
 	}
-	m := measurer{dev: statOf(top).Dev, seen: map[[2]uint64]bool{}}
+	m := measurer{dev: statOf(top).Dev, seen: map[fileID]bool{}}
 	err = m.dir(src)
 	return m.size, err
 }
 
 type measurer struct {
 	dev  uint64
-	seen map[[2]uint64]bool
+	seen map[fileID]bool
 	size TreeSize
 }
 
@@ -59,7 +59,7 @@ func (m *measurer) dir(path string) error {
 				}
 			}
 		case fi.Mode().IsRegular():
-			key := [2]uint64{st.Dev, st.Ino}
+			key := st.id()
 			if !m.seen[key] {
 				m.seen[key] = true
 				m.size.Bytes += (uint64(fi.Size()) + pageSize - 1) / pageSize * pageSize
@@ -99,7 +99,7 @@ func CopyTree(src, dst string) (CopyStats, error) {
 		return CopyStats{}, err
 	}
 	defer root.Close()
-	c := copier{dst: root, dev: statOf(top).Dev, skip: dstInfo, links: map[[2]uint64]string{}}
+	c := copier{dst: root, dev: statOf(top).Dev, skip: dstInfo, links: map[fileID]string{}}
 	err = c.dir(src, ".")
 	return c.stats, err
 }
@@ -108,7 +108,7 @@ type copier struct {
 	dst   *os.Root
 	dev   uint64      // the device of src; other devices are not entered
 	skip  fs.FileInfo // dst, not entered when it is inside src
-	links map[[2]uint64]string
+	links map[fileID]string
 	stats CopyStats
 }
 
@@ -146,7 +146,7 @@ func (c *copier) one(src, rel string, fi fs.FileInfo) error {
 		c.stats.Copied++
 		return c.meta(rel, fi, st)
 	}
-	key := [2]uint64{st.Dev, st.Ino}
+	key := st.id()
 	if first, ok := c.links[key]; ok && st.Nlink > 1 {
 		c.stats.Copied++
 		return c.dst.Link(first, rel)
@@ -253,6 +253,11 @@ type stat struct {
 	Dev, Ino, Nlink, Rdev uint64
 	Uid, Gid, Mode        uint32
 }
+
+// fileID names one file on one device; hard links share it.
+type fileID struct{ dev, ino uint64 }
+
+func (st stat) id() fileID { return fileID{st.Dev, st.Ino} }
 
 func statOf(fi fs.FileInfo) stat {
 	st := fi.Sys().(*syscall.Stat_t)
