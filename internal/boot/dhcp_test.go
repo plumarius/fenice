@@ -60,10 +60,11 @@ var wantLease = Lease{
 // fakeConn plays a DHCP server: answer gets every message the client sends
 // and returns the replies to queue.
 type fakeConn struct {
-	sent    [][]byte
-	queue   [][]byte
-	answer  func(msg []byte) [][]byte
-	timeout bool // a Receive found the queue empty
+	sent      [][]byte
+	queue     [][]byte
+	answer    func(msg []byte) [][]byte
+	timeout   bool            // a Receive found the queue empty
+	deadlines []time.Duration // how far ahead each Receive's deadline was
 }
 
 func (f *fakeConn) Send(msg []byte) error {
@@ -72,7 +73,8 @@ func (f *fakeConn) Send(msg []byte) error {
 	return nil
 }
 
-func (f *fakeConn) Receive(time.Time) ([]byte, error) {
+func (f *fakeConn) Receive(deadline time.Time) ([]byte, error) {
+	f.deadlines = append(f.deadlines, time.Until(deadline))
 	if len(f.queue) == 0 {
 		f.timeout = true
 		return nil, os.ErrDeadlineExceeded
@@ -82,8 +84,8 @@ func (f *fakeConn) Receive(time.Time) ([]byte, error) {
 	return m, nil
 }
 
-// server answers a discover with an offer and a request with ack (or
-// with the message that ack returns).
+// server answers a discover with an offer and a request with the message
+// that ack returns. When ack returns nil, the request gets no answer.
 func server(t *testing.T, ack func(xid uint32) []byte) func([]byte) [][]byte {
 	return func(msg []byte) [][]byte {
 		xid := binary.BigEndian.Uint32(msg[4:])
@@ -95,7 +97,10 @@ func server(t *testing.T, ack func(xid uint32) []byte) func([]byte) [][]byte {
 		case dhcpDiscover:
 			return [][]byte{serverMsg(dhcpOffer, xid, testMAC, testAddr, leaseOpts()...)}
 		case dhcpRequest:
-			return [][]byte{ack(xid)}
+			if m := ack(xid); m != nil {
+				return [][]byte{m}
+			}
+			return nil
 		}
 		t.Fatalf("client sent message type %d", opts[optType][0])
 		return nil
@@ -103,7 +108,7 @@ func server(t *testing.T, ack func(xid uint32) []byte) func([]byte) [][]byte {
 }
 
 func newTestClient(conn dhcpConn) *dhcpClient {
-	return &dhcpClient{conn: conn, mac: testMAC, xid: func() uint32 { return 0x1234abcd }}
+	return &dhcpClient{unbound: conn, bound: conn, mac: testMAC, xid: func() uint32 { return 0x1234abcd }}
 }
 
 func TestDHCPAcquireGetsALease(t *testing.T) {
@@ -143,6 +148,69 @@ func TestDHCPAcquireGetsALease(t *testing.T) {
 	}
 	if !bytes.Equal(opts[optRequested], testAddr.AsSlice()) || !bytes.Equal(opts[optServer], testServer.AsSlice()) {
 		t.Errorf("request: requested address % x, server % x", opts[optRequested], opts[optServer])
+	}
+	// secs, the seconds since the client began: some servers do not answer
+	// when it is 0 (systemd sends at least 1, see docs/research/dhcp-client.md).
+	for i, m := range conn.sent {
+		if secs := binary.BigEndian.Uint16(m[8:]); secs == 0 {
+			t.Errorf("message %d has secs = 0", i)
+		}
+	}
+}
+
+// RFC 2131 section 3.1 step 5: a lost REQUEST or ACK costs a retransmit,
+// not a new DISCOVER. The retransmit is the same request.
+func TestDHCPAcquireSendsTheRequestAgain(t *testing.T) {
+	conn := &fakeConn{}
+	requests := 0
+	conn.answer = server(t, func(xid uint32) []byte {
+		if requests++; requests < 3 {
+			return nil // lost
+		}
+		return serverMsg(dhcpAck, xid, testMAC, testAddr, leaseOpts()...)
+	})
+	lease, err := newTestClient(conn).Acquire(time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease.Addr != wantLease.Addr {
+		t.Errorf("address = %v", lease.Addr)
+	}
+	if len(conn.sent) != 4 {
+		t.Fatalf("client sent %d messages, want a discover and 3 requests", len(conn.sent))
+	}
+	for _, m := range conn.sent[2:] {
+		if !bytes.Equal(m[:8], conn.sent[1][:8]) || !bytes.Equal(m[10:], conn.sent[1][10:]) { // all but secs
+			t.Error("a retransmitted request differs from the first one")
+		}
+	}
+}
+
+// RFC 2131 section 4.1: the waits double from 4 s, and each gets a random
+// -1 s to +1 s. The REQUEST goes four times, about 60 s in all, then the
+// client starts over.
+func TestDHCPAcquireWaitsWithJitter(t *testing.T) {
+	conn := &fakeConn{}
+	conn.answer = server(t, func(uint32) []byte { return nil }) // no ack, ever
+	c := newTestClient(conn)
+	c.jitter = func() time.Duration { return 700 * time.Millisecond }
+	_, err := c.Acquire(8 * time.Second)
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("err = %v, want a timeout", err)
+	}
+	if len(conn.sent) != 5 {
+		t.Errorf("client sent %d messages, want a discover and 4 requests", len(conn.sent))
+	}
+	j := 700 * time.Millisecond
+	want := []time.Duration{8*time.Second + j, 4*time.Second + j, 8*time.Second + j, 16*time.Second + j, 32*time.Second + j}
+	if len(conn.deadlines) != len(want) {
+		t.Fatalf("waits = %v, want %v", conn.deadlines, want)
+	}
+	for i := range want {
+		if d := want[i] - conn.deadlines[i]; d < 0 || d > time.Second/10 {
+			t.Errorf("waits = %v, want %v", conn.deadlines, want)
+			break
+		}
 	}
 }
 

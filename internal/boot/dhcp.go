@@ -62,54 +62,93 @@ type dhcpConn interface {
 }
 
 type dhcpClient struct {
-	conn dhcpConn
-	mac  net.HardwareAddr
-	xid  func() uint32 // a new random transaction id
+	// unbound is used while the interface has no address: in uplink.go a
+	// packet socket, because a UDP socket misses some replies then.
+	unbound dhcpConn
+	// bound is used to renew, while the leased address is on the interface.
+	bound  dhcpConn
+	mac    net.HardwareAddr
+	xid    func() uint32        // a new random transaction id
+	jitter func() time.Duration // a random -1 s to +1 s; nil adds nothing
 }
 
-// Acquire gets a new lease: discover, offer, request, ack. It waits at most
-// wait for each reply.
+// requestWaits are the waits for an ACK in Acquire: the REQUEST goes four
+// times, about 60 s in all, before the client starts over with a DISCOVER
+// (RFC 2131 section 3.1 step 5, and the doubling of section 4.1).
+var requestWaits = []time.Duration{4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second}
+
+// Acquire gets a new lease: discover, offer, request, ack. It waits wait
+// for the offer, then sends the request up to four times.
 func (c *dhcpClient) Acquire(wait time.Duration) (Lease, error) {
+	start := time.Now()
 	xid := c.xid()
-	if err := c.conn.Send(c.message(dhcpDiscover, xid, netip.Addr{}, netip.Addr{}, netip.Addr{})); err != nil {
+	discover := c.message(dhcpDiscover, xid, netip.Addr{}, netip.Addr{}, netip.Addr{})
+	if err := c.send(c.unbound, discover, start); err != nil {
 		return Lease{}, err
 	}
-	offer, err := c.await(xid, time.Now().Add(wait), dhcpOffer)
+	offer, err := c.await(c.unbound, xid, c.deadline(wait), dhcpOffer)
 	if err != nil {
 		return Lease{}, fmt.Errorf("no offer: %w", err)
 	}
 	req := c.message(dhcpRequest, xid, netip.Addr{}, offer.lease.Addr.Addr(), offer.lease.Server)
-	return c.request(req, xid, wait)
+	return c.request(c.unbound, req, xid, start, requestWaits)
 }
 
 // Renew asks the server to extend lease (RFC 2131 section 4.3.2). It
 // broadcasts the request, as the REBINDING state does, and never sends it
 // to the server alone as RENEWING does: so one socket, bound to the device,
-// is enough. The server that gave the lease answers either way.
+// is enough. The server that gave the lease answers either way. It sends
+// the request once; the caller decides when to try again.
 func (c *dhcpClient) Renew(lease Lease, wait time.Duration) (Lease, error) {
 	xid := c.xid()
-	return c.request(c.message(dhcpRequest, xid, lease.Addr.Addr(), netip.Addr{}, netip.Addr{}), xid, wait)
+	req := c.message(dhcpRequest, xid, lease.Addr.Addr(), netip.Addr{}, netip.Addr{})
+	return c.request(c.bound, req, xid, time.Now(), []time.Duration{wait})
 }
 
-func (c *dhcpClient) request(req []byte, xid uint32, wait time.Duration) (Lease, error) {
-	if err := c.conn.Send(req); err != nil {
-		return Lease{}, err
+// request sends req once for each wait, until an ACK or a NAK comes.
+func (c *dhcpClient) request(conn dhcpConn, req []byte, xid uint32, start time.Time, waits []time.Duration) (Lease, error) {
+	var err error
+	for _, wait := range waits {
+		if err := c.send(conn, req, start); err != nil {
+			return Lease{}, err
+		}
+		var r dhcpReply
+		r, err = c.await(conn, xid, c.deadline(wait), dhcpAck, dhcpNak)
+		if err != nil {
+			continue
+		}
+		if r.kind == dhcpNak {
+			return Lease{}, errDHCPNak
+		}
+		return r.lease, nil
 	}
-	r, err := c.await(xid, time.Now().Add(wait), dhcpAck, dhcpNak)
-	if err != nil {
-		return Lease{}, fmt.Errorf("no ack: %w", err)
+	return Lease{}, fmt.Errorf("no ack: %w", err)
+}
+
+// send fills in secs, the seconds since start (RFC 2131 section 2), and
+// sends msg. secs is never 0: systemd found servers that do not answer
+// then.
+func (c *dhcpClient) send(conn dhcpConn, msg []byte, start time.Time) error {
+	secs := max(1, min(time.Since(start)/time.Second, 0xffff))
+	binary.BigEndian.PutUint16(msg[8:], uint16(secs))
+	return conn.Send(msg)
+}
+
+// deadline is wait from now, with the random part that RFC 2131 section
+// 4.1 asks for, so that many clients that start together do not send
+// together again.
+func (c *dhcpClient) deadline(wait time.Duration) time.Time {
+	if c.jitter != nil {
+		wait += c.jitter()
 	}
-	if r.kind == dhcpNak {
-		return Lease{}, errDHCPNak
-	}
-	return r.lease, nil
+	return time.Now().Add(wait)
 }
 
 // await returns the first reply to xid of one of kinds. Other messages on the
 // network, such as replies to other clients, are skipped.
-func (c *dhcpClient) await(xid uint32, deadline time.Time, kinds ...byte) (dhcpReply, error) {
+func (c *dhcpClient) await(conn dhcpConn, xid uint32, deadline time.Time, kinds ...byte) (dhcpReply, error) {
 	for {
-		b, err := c.conn.Receive(deadline)
+		b, err := conn.Receive(deadline)
 		if err != nil {
 			return dhcpReply{}, err
 		}

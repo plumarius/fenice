@@ -4,18 +4,17 @@ package boot
 
 import (
 	"bufio"
-	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	mrand "math/rand/v2"
 	"net"
 	"net/netip"
 	"os"
 	"path"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -29,7 +28,7 @@ const resolvConf = "/run/resolv.conf"
 
 // KeepUplink finds the uplink, gets an address with DHCP, and keeps the
 // lease. It never returns, unless a setup step fails: reading the pattern
-// file, or opening the netlink or the DHCP socket.
+// file, or opening the netlink or a DHCP socket.
 //
 // The uplink is the first interface, by name, that matches the pattern and
 // has carrier. Finding it again after an unplug while the Host runs is
@@ -46,12 +45,18 @@ func KeepUplink(say func(string)) {
 		return
 	}
 	ifi := waitForUplink(rt, pattern, say)
-	conn, err := listenDHCP(ifi.Name)
+	bound, err := listenDHCP(ifi.Name)
 	if err != nil {
 		say("error: uplink: " + err.Error())
 		return
 	}
-	u := &uplink{rt: rt, ifi: ifi, client: &dhcpClient{conn: conn, mac: ifi.HardwareAddr, xid: randomXID}, say: say}
+	unbound, err := listenPacketDHCP(ifi.Index)
+	if err != nil {
+		say("error: uplink: " + err.Error())
+		return
+	}
+	client := &dhcpClient{unbound: unbound, bound: bound, mac: ifi.HardwareAddr, xid: randomXID, jitter: randomJitter}
+	u := &uplink{rt: rt, ifi: ifi, client: client, say: say}
 	for {
 		lease, start := u.acquire()
 		if err := u.apply(lease); err != nil {
@@ -136,7 +141,8 @@ func waitForUplink(rt *rtnl, pattern string, say func(string)) net.Interface {
 
 // acquire gets a lease, and tries again until it does. It also returns
 // when the attempt that worked began: the lease counts from then (RFC 2131
-// section 4.4.1). The wait doubles from 4 s to 64 s (section 4.1).
+// section 4.4.1). The wait for an offer doubles from 4 s to 64 s, and the
+// client adds a random part to each wait (section 4.1).
 func (u *uplink) acquire() (Lease, time.Time) {
 	wait := 4 * time.Second
 	logged := false
@@ -219,54 +225,14 @@ func writeResolvConf(servers []netip.Addr) error {
 	return os.Rename(tmp, resolvConf)
 }
 
+// randomJitter is a random -1 s to +1 s (RFC 2131 section 4.1). It needs
+// no secret, so math/rand is enough.
+func randomJitter() time.Duration {
+	return time.Duration(mrand.Int64N(int64(2*time.Second)+1)) - time.Second
+}
+
 func randomXID() uint32 {
 	var b [4]byte
 	_, _ = rand.Read(b[:]) // never fails on Linux (crypto/rand)
 	return binary.BigEndian.Uint32(b[:])
-}
-
-// udpDHCP sends and receives DHCP messages on port 68 of one interface. The
-// interface has no address yet, so the socket is bound to the device and
-// sends to the broadcast address.
-type udpDHCP struct{ c *net.UDPConn }
-
-var dhcpServerPort = netip.AddrPortFrom(netip.AddrFrom4([4]byte{255, 255, 255, 255}), 67)
-
-func listenDHCP(ifname string) (*udpDHCP, error) {
-	lc := net.ListenConfig{Control: func(_, _ string, rc syscall.RawConn) error {
-		var err error
-		cerr := rc.Control(func(fd uintptr) {
-			err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_BROADCAST, 1)
-			if err == nil {
-				err = syscall.BindToDevice(int(fd), ifname)
-			}
-		})
-		return errors.Join(cerr, err)
-	}}
-	pc, err := lc.ListenPacket(context.Background(), "udp4", "0.0.0.0:68")
-	if err != nil {
-		return nil, fmt.Errorf("dhcp socket on %s: %w", ifname, err)
-	}
-	return &udpDHCP{c: pc.(*net.UDPConn)}, nil
-}
-
-func (u *udpDHCP) Send(msg []byte) error {
-	_, err := u.c.WriteToUDPAddrPort(msg, dhcpServerPort)
-	return err
-}
-
-func (u *udpDHCP) Receive(deadline time.Time) ([]byte, error) {
-	if err := u.c.SetReadDeadline(deadline); err != nil {
-		return nil, err
-	}
-	buf := make([]byte, 1500)
-	for {
-		n, from, err := u.c.ReadFromUDPAddrPort(buf)
-		if err != nil {
-			return nil, err
-		}
-		if from.Port() == 67 {
-			return buf[:n], nil
-		}
-	}
 }
