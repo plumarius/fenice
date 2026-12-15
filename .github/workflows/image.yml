@@ -1,0 +1,148 @@
+name: Image
+
+# The full OS build and the QEMU boot test (PLAN.md section 6, CI): on a
+# release tag, by hand, and weekly. It is too slow for every pull request.
+# A pull request runs it by hand in one of two ways:
+# - add the label "build-image" to the pull request (this also works before
+#   the workflow is on main), or
+# - start it on the pull request's branch: "Run workflow" on the Actions
+#   page, or gh workflow run image.yml --ref BRANCH (GitHub offers this only
+#   once the workflow file is on main).
+on:
+  workflow_dispatch:
+  schedule:
+    # Mondays at 04:17 UTC.
+    - cron: '17 4 * * 1'
+  push:
+    tags: ['v*']
+  pull_request:
+    types: [labeled]
+
+# Every job asks for the permissions it needs; the default is none.
+permissions: {}
+
+# The label is in the group, so adding another label to a pull request does
+# not cancel a running build.
+concurrency:
+  group: image-${{ github.ref }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: image build and boot test
+    # A pull request runs it only when the label is the one just added.
+    if: github.event_name != 'pull_request' || github.event.label.name == 'build-image'
+    runs-on: ubuntu-24.04
+    # A first build with every download took 20 minutes on a 9-core Mac;
+    # the runner has 4 cores. The two boots take up to 5 minutes each.
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    env:
+      BOARD: qemu-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Buildroot output is about 12 GB and its downloads 1.4 GB; the
+      # root disk promises 14 GB free. So build on /mnt, the runner's second
+      # disk, when it has room. Else delete large preinstalled tools that this
+      # job does not use, and build in the home folder. Fail early, not after
+      # an hour, when there is still too little room.
+      - name: Pick the build disk
+        run: |
+          need_gb=16
+          avail_gb() { df -P --block-size=1G "$1" | awk 'NR == 2 { print $4 }'; }
+          if mountpoint -q /mnt && [ "$(avail_gb /mnt)" -ge "$need_gb" ]; then
+            cache=/mnt/fenice
+            sudo mkdir -p "$cache"
+            sudo chown "$(id -u):$(id -g)" "$cache"
+          else
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+              /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+            cache=$HOME/.cache/fenice
+            mkdir -p "$cache"
+          fi
+          df -h /
+          ! mountpoint -q /mnt || df -h /mnt
+          if [ "$(avail_gb "$cache")" -lt "$need_gb" ]; then
+            echo "::error::$cache has less than ${need_gb} GB free"
+            exit 1
+          fi
+          echo "BR_CACHE=$cache" >>"$GITHUB_ENV"
+
+      # Buildroot's host packages, and QEMU and OVMF for the boot test
+      # (the same list as scripts/build-machine, less the cross compiler).
+      - name: Install the build tools
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            build-essential file wget curl cpio unzip rsync bc git python3 perl \
+            libncurses-dev xz-utils qemu-system-x86 ovmf
+
+      # The downloads are keyed on the pinned hashes: the Buildroot release
+      # (its own package hashes are inside it), our *.hash files, and the
+      # configs, which pick the packages. Files are checked against their
+      # hashes after a restore too, so an older cache of the same Buildroot
+      # release is safe to start from.
+      - name: Find the cache key
+        id: key
+        run: |
+          sha=$(sed -n 's/^BUILDROOT_SHA256 *:= *//p' Makefile)
+          [ -n "$sha" ] || { echo "::error::no BUILDROOT_SHA256 in the Makefile"; exit 1; }
+          echo "prefix=buildroot-dl-$sha-" >>"$GITHUB_OUTPUT"
+      - name: Restore the downloads
+        id: dl
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.BR_CACHE }}/dl
+            ${{ env.BR_CACHE }}/buildroot-*.tar.xz
+          key: ${{ steps.key.outputs.prefix }}${{ hashFiles('os/configs/*', 'os/**/*.hash') }}
+          restore-keys: ${{ steps.key.outputs.prefix }}
+
+      - name: make os
+        run: make os BOARD="$BOARD"
+
+      # Saved once the build has every download, also when the boot test
+      # fails later.
+      - name: Save the downloads
+        if: steps.dl.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.BR_CACHE }}/dl
+            ${{ env.BR_CACHE }}/buildroot-*.tar.xz
+          key: ${{ steps.dl.outputs.cache-primary-key }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fenice-${{ env.BOARD }}-image
+          path: |
+            bin/fenice-${{ env.BOARD }}.efi
+            bin/fenice-${{ env.BOARD }}.img
+          if-no-files-found: error
+
+      # QEMU uses TCG (tests/boot/run.sh), so a slow runner gets more time
+      # than the default 120 s. The deadlines inside the guest do not change.
+      - name: make test
+        env:
+          BOOT_TIMEOUT: 300
+        run: make test BOARD="$BOARD"
+
+      - name: Keep the serial logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fenice-${{ env.BOARD }}-serial-logs
+          path: bin/*.serial.log
+          if-no-files-found: warn
+
+      # How much room the build took, to check the numbers above.
+      - name: Show the disk use
+        if: always()
+        run: |
+          df -h /
+          ! mountpoint -q /mnt || df -h /mnt
+          [ -z "${BR_CACHE:-}" ] || du -sh "$BR_CACHE"/* 2>/dev/null || true

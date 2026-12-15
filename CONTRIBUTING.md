@@ -35,6 +35,20 @@ script tests, `buf lint` and `buf format`, the generated-code check, builds
 for Linux and macOS, `go vet` and `go test`. Go code is formatted with
 `gofmt` and `goimports`.
 
+The image build runs in its own workflow, `Image`
+(`.github/workflows/image.yml`): `make os` and `make test` for `qemu-test`.
+It is slow, so it does not run on every pull request. It runs every Monday,
+on each `v*` tag, and by hand. It keeps the `.img`, the `.efi` and the serial
+logs as workflow artifacts. To run it for a pull request, add the label
+`build-image`, or start it on the branch:
+
+```
+gh workflow run image.yml --ref my-branch
+```
+
+`gh workflow run` and the "Run workflow" button work only once the workflow
+file is on `main`; the label works before that too.
+
 Go packages follow the layer rules in `PLAN.md` section 6; a test
 (`tests/layers`) fails when a package imports something it must not.
 
