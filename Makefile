@@ -49,16 +49,14 @@ DEFCONFIG         := os/configs/$(subst -,_,$(BOARD))_defconfig
 KERNEL_VERSION    := $(shell sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\(.*\)"/\1/p' $(DEFCONFIG))
 
 # The boot test (tests/boot/run.sh) waits for every line of BOOT_EXPECT on
-# the serial console, for BOOT_TIMEOUT seconds (120 when not set). Until the
-# health line exists (#44), the lines are fenice-init's report on the clock
-# (QEMU starts it in 2000), on the root and cgroup2, and on the uplink. The
+# the serial console, for BOOT_TIMEOUT seconds (120 when not set): the clock
+# raised to the floor (QEMU starts it in 2000), and the health line. The
 # cable starts unplugged and is plugged in when fenice-init waits for
 # carrier (BOOT_PLUG_AFTER). The settings go through the environment, so
 # quotes and spaces in them are safe.
 define BOOT_EXPECT_HOST
 fenice-init: clock=raised
-fenice-init: root=tmpfs cgroup2=ok
-fenice-init: uplink=eth0 address=ok
+fenice: HEALTHY root=tmpfs cgroup2=ok uplink=eth0 clock=ok kvm=no ucode=none
 endef
 # A debug build checks only the login prompt, and keeps the cable in.
 ifeq ($(DEBUG),1)
@@ -127,9 +125,15 @@ kernel-config:
 	scripts/check-kernel-config $(DEFCONFIG) $(BR_CACHE)/kernel-config/$(BOARD).config
 
 # Boots the image of BOARD (and DEBUG) in QEMU with OVMF and waits for
-# BOOT_EXPECT on the serial console. Not part of make check. Run make os first.
+# BOOT_EXPECT on the serial console. A normal build boots a second time with
+# no network card, and must fail the uplink check after its 30 s deadline.
+# Not part of make check. Run make os first.
 test:
 	tests/boot/run.sh bin/fenice-$(IMAGE).efi bin/fenice-$(IMAGE).serial.log
+ifneq ($(DEBUG),1)
+	BOOT_NIC=none BOOT_PLUG_AFTER= BOOT_EXPECT='fenice: FAILED uplink: no address after 30s' \
+		BOOT_REJECT='fenice: HEALTHY' tests/boot/run.sh bin/fenice-$(IMAGE).efi bin/fenice-$(IMAGE).no-uplink.serial.log
+endif
 endif
 
 $(BR_SRC)/Makefile:

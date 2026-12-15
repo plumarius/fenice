@@ -34,21 +34,21 @@ func ParseMountInfo(text string) ([]MountEntry, error) {
 	return entries, nil
 }
 
-// MountReport gives the part of the boot line about the root and cgroup2,
-// for example "root=tmpfs cgroup2=ok". The last mount on "/" is the one in
-// use, because a later mount covers an earlier one. cgroup2 is "ok" when it
-// is mounted: a mount with options the kernel refuses fails as a whole.
-func MountReport(entries []MountEntry) string {
-	root, cgroup := "unknown", "missing"
+// RootAndCgroup2 gives the file system type of the root, such as "tmpfs", and
+// whether cgroup2 is mounted. The last mount on "/" is the one in use,
+// because a later mount covers an earlier one. A cgroup2 mount with options
+// the kernel refuses fails as a whole, so mounted means right.
+func RootAndCgroup2(entries []MountEntry) (root string, cgroup2 bool) {
+	root = "unknown"
 	if e, ok := lastRoot(entries); ok {
 		root = e.FSType
 	}
 	for _, e := range entries {
 		if e.Point == "/sys/fs/cgroup" && e.FSType == "cgroup2" {
-			cgroup = "ok"
+			cgroup2 = true
 		}
 	}
-	return "root=" + root + " cgroup2=" + cgroup
+	return root, cgroup2
 }
 
 // lastRoot returns the mount on "/" that is in use: a later mount covers an

@@ -30,6 +30,12 @@ The time of the commit a **Host image** was built from. The **Host**'s clock
 is never earlier than it.
 _Avoid_: build time, minimum time
 
+**Health line**:
+The one line a **Host** prints on its serial console when the boot is done:
+`fenice: HEALTHY` with the result of each check, or `fenice: FAILED` with the
+checks that failed.
+_Avoid_: status line, boot report
+
 **Debug build**:
 A **Host image** built with `DEBUG=1` for testing in QEMU, with a shell and a
 login prompt on the serial console. It is never installed on a **Host**.

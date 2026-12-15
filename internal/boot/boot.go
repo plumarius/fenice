@@ -1,14 +1,15 @@
 //go:build linux
 
 // Package boot holds the steps that fenice-init, the Host's PID 1, runs at
-// boot. A later issue adds the clock.
+// boot, and the health line that reports on them.
 //
 // Buildroot builds fenice-init with no internet and no vendor folder, so this
 // package and the program import only the standard library and the module's
 // own leaf packages.
 //
-// Most files are Linux-only (//go:build linux). The pure ones, rootsize.go,
-// mountinfo.go and dhcp.go, have no tag, so their tests also run on the Mac.
+// Most files are Linux-only (//go:build linux). The pure ones, such as
+// rootsize.go, mountinfo.go, dhcp.go, sntp.go and health.go, have no tag, so
+// their tests also run on the Mac.
 //
 // "rootfs" here is the kernel's first root file system, which holds the
 // unpacked initramfs. It is not the Base image of a VM (GLOSSARY.md).
@@ -73,20 +74,21 @@ func ReopenConsole() error {
 	return nil
 }
 
-// MountState reads the mount table. It returns the report on the root and
-// cgroup2, for example "root=tmpfs cgroup2=ok", and the mountinfo line of
-// the root, so the console shows its options.
-func MountState() (report, rootLine string, err error) {
+// MountState reads the mount table. It returns the root's file system type,
+// whether cgroup2 is mounted, and the mountinfo line of the root, so the
+// console shows its options.
+func MountState() (root string, cgroup2 bool, rootLine string, err error) {
 	b, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
-		return "", "", err
+		return "", false, "", err
 	}
 	entries, err := ParseMountInfo(string(b))
 	if err != nil {
-		return "", "", err
+		return "", false, "", err
 	}
-	if root, ok := lastRoot(entries); ok {
-		rootLine = root.Line
+	if e, ok := lastRoot(entries); ok {
+		rootLine = e.Line
 	}
-	return MountReport(entries), rootLine, nil
+	root, cgroup2 = RootAndCgroup2(entries)
+	return root, cgroup2, rootLine, nil
 }
