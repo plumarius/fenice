@@ -55,7 +55,7 @@ func TestHealthGuardTurnsAPanicIntoAFailedCheck(t *testing.T) {
 	h, lines := newTestHealth()
 	h.Set("uplink", "eth0", nil)
 	h.Set("kvm", "no", nil)
-	h.Guard(func() { panic("boom") }, "root")
+	h.Guard("root", func() { panic("boom") })
 	if len(*lines) != 2 || !strings.Contains((*lines)[0], "root: panic: boom") ||
 		!strings.Contains((*lines)[0], "goroutine") || (*lines)[1] != "fenice: FAILED root: panic: boom" {
 		t.Errorf("lines = %q", *lines)

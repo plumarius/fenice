@@ -82,16 +82,14 @@ func (h *Health) printLine() {
 }
 
 // Guard runs f. A panic in f goes to the console with its stack, instead of
-// killing PID 1, and fails the checks names. A name that is not a check of
-// the health line, such as "getty", only labels the stack. It reports
-// whether f panicked. It covers only f's own goroutine.
-func (h *Health) Guard(f func(), names ...string) (panicked bool) {
+// killing PID 1, and fails check name. A name that is not a check of the
+// health line, such as "getty", only labels the stack. It reports whether f
+// panicked. It covers only f's own goroutine.
+func (h *Health) Guard(name string, f func()) (panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			h.print(fmt.Sprintf("fenice-init: %s: panic: %v\n%s", strings.Join(names, ", "), r, debug.Stack()))
-			for _, name := range names {
-				h.Set(name, "", fmt.Errorf("panic: %v", r))
-			}
+			h.print(fmt.Sprintf("fenice-init: %s: panic: %v\n%s", name, r, debug.Stack()))
+			h.Set(name, "", fmt.Errorf("panic: %v", r))
 			panicked = true
 		}
 	}()
@@ -102,7 +100,7 @@ func (h *Health) Guard(f func(), names ...string) (panicked bool) {
 // Supervise runs f, and again after each panic, waiting 1 s, then twice as
 // long each time up to 1 minute. It returns when f returns.
 func (h *Health) Supervise(name string, f func()) {
-	for wait := time.Second; h.Guard(f, name); wait = min(2*wait, time.Minute) {
+	for wait := time.Second; h.Guard(name, f); wait = min(2*wait, time.Minute) {
 		time.Sleep(wait)
 	}
 }

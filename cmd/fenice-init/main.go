@@ -55,7 +55,7 @@ func main() {
 	say("starting " + version.String("fenice-init"))
 	// After a panic here, stage 2 runs in this process, and the health line
 	// fails the root, which is still rootfs. The stack shows the panic.
-	health.Guard(func() {
+	health.Guard("stage 1", func() {
 		// First, so that the files SwitchRoot copies and every later step
 		// see a clock that is not in the past.
 		raiseClock()
@@ -67,39 +67,33 @@ func main() {
 		// so nothing is lost.
 		err := syscall.Exec("/init", []string{"/init", stage2Arg}, os.Environ())
 		say("error: exec /init: " + err.Error())
-	}, "stage 1")
+	})
 	stage2(signals, health) // after a failure, in this process; the health line shows it
 }
 
 // stage2 runs the checks of the health line, starts the long-running steps,
-// and never returns. Each step runs under a guard of the health line, since
-// a panic in PID 1 would panic the kernel. A guard covers only the
-// goroutine it runs in.
+// and never returns. The long-running steps run under a guard of the health
+// line, since a panic in PID 1 would panic the kernel; a guard covers only
+// the goroutine it runs in.
 func stage2(signals *boot.Signals, health *boot.Health) {
 	reaper := boot.NewReaper()
-	health.Guard(func() { checkMounts(health) }, "root", "cgroup2")
-	health.Guard(func() {
-		if floor := version.Floor(); time.Now().Before(floor) {
-			health.Set("clock", "", fmt.Errorf("before the floor %s", floor.UTC().Format(time.RFC3339)))
-			return
-		}
+	checkMounts(health)
+	if floor := version.Floor(); time.Now().Before(floor) {
+		health.Set("clock", "", fmt.Errorf("before the floor %s", floor.UTC().Format(time.RFC3339)))
+	} else {
 		health.Set("clock", "ok", nil)
-	}, "clock")
-	health.Guard(func() {
-		// kvm=no is not a failure: QEMU on the Mac has no KVM.
-		kvm := "yes"
-		if err := boot.CheckKVM(); err != nil {
-			say("kvm: " + err.Error())
-			kvm = "no"
-		}
-		health.Set("kvm", kvm, nil)
-	}, "kvm")
-	health.Guard(func() {
-		// ucode=none is not a failure yet; milestone 7 compares it with
-		// the revision the image carries. A failed read also gives none.
-		cpuinfo, _ := os.ReadFile("/proc/cpuinfo")
-		health.Set("ucode", boot.UcodeRevision(string(cpuinfo)), nil)
-	}, "ucode")
+	}
+	// kvm=no is not a failure: QEMU on the Mac has no KVM.
+	kvm := "yes"
+	if err := boot.CheckKVM(); err != nil {
+		say("kvm: " + err.Error())
+		kvm = "no"
+	}
+	health.Set("kvm", kvm, nil)
+	// ucode=none is not a failure yet; milestone 7 compares it with the
+	// revision the image carries. A failed read also gives none.
+	cpuinfo, _ := os.ReadFile("/proc/cpuinfo")
+	health.Set("ucode", boot.UcodeRevision(string(cpuinfo)), nil)
 
 	if gettyPort != "" {
 		go health.Supervise("getty", func() { keepGetty(reaper, gettyPort) })

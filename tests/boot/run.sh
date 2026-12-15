@@ -46,10 +46,7 @@ ovmf_vars=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
 [ -n "$expect" ] || bad_input "BOOT_EXPECT is empty"
 case $nic in
 '') set -- -netdev user,id=net0 -device virtio-net-pci,netdev=net0,id=nic0 ;;
-none)
-	[ -z "$plug_after" ] || bad_input "BOOT_PLUG_AFTER needs a network card"
-	set -- -nic none
-	;;
+none) set -- -nic none ;;
 *) bad_input "BOOT_NIC must be empty or none" ;;
 esac
 case $timeout in

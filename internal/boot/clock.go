@@ -88,18 +88,7 @@ func syncClock(floor time.Time, denied map[netip.Addr]bool, say func(string)) er
 	)
 	for _, a := range addrs {
 		wg.Go(func() {
-			var s sntpSample
-			err := func() (err error) {
-				// A panic here would kill PID 1: the caller's guard does
-				// not reach into this goroutine.
-				defer func() {
-					if r := recover(); r != nil {
-						err = fmt.Errorf("panic: %v", r)
-					}
-				}()
-				s, err = sntpQuery(netip.AddrPortFrom(a, 123), floor, 2*time.Second)
-				return err
-			}()
+			s, err := sntpQuery(netip.AddrPortFrom(a, 123), floor, 2*time.Second)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {

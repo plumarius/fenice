@@ -20,8 +20,10 @@ throwaway Go program booted as `/init` with our kernel (`-kernel fenice.efi
 
 Status: the PR for #44 follows this note with three choices. The KVM check
 stops after `KVM_CREATE_VM`: Firecracker proves the rest in milestone 2, so
-the 14 capabilities, the `HLT` run and the `EINTR` retry are left out
-(an `EINTR` gives `kvm=no`, which is not a failure). `clock=ok` means the
+the API version check (the kernel is pinned), the 14 capabilities, the
+`HLT` run and the `EINTR` retry are left out (an `EINTR` gives `kvm=no`,
+which is not a failure). Only the long-running steps and stage 1 run under
+a guard; the short checks cannot panic in practice. `clock=ok` means the
 clock is at or after the floor, so a boot without a network fails only on
 `uplink`. `panic=10` goes on the built-in command line now; the
 `kernel.panic` sysctl and `CONFIG_PANIC_TIMEOUT` stay with #45 and #54.
