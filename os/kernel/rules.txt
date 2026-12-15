@@ -95,27 +95,29 @@ CONFIG_CGROUP_PIDS=y
 # CONFIG_DEBUG_FS is not set
 # CONFIG_BLK_DEV_IO_TRACE is not set
 # fenice and Firecracker are 64-bit programs. vsyscall is a fixed address
-# that old libc used; 32-bit syscalls are a second syscall table.
+# that old libc used; 32-bit syscalls are a second syscall table. Without
+# them COMPAT is off, so the vm.mmap_rnd_compat_bits sysctl is gone (#54).
 CONFIG_LEGACY_VSYSCALL_NONE=y
 # CONFIG_IA32_EMULATION is not set
 # Only boot loaders use these EFI entry paths; the firmware starts our EFI
 # file directly.
 # CONFIG_EFI_HANDOVER_PROTOCOL is not set
 # CONFIG_EFI_MIXED is not set
-# The EFI runtime memory map in sysfs is for a kexec kernel. It becomes
-# visible, and on by default, with CONFIG_EXPERT, which IO_URING needs.
+# The EFI runtime memory map in sysfs is for a kexec kernel. kexec in the
+# x86 default config selects it, and once CONFIG_EXPERT (see IO_URING) makes
+# it visible, it keeps that value unless we turn it off.
 # CONFIG_EFI_RUNTIME_MAP is not set
-#
+
 # The IOMMU is on from boot, and unmaps DMA at once. The laptop's network
 # adapter is on Thunderbolt, which can do DMA. The x86 default config leaves
 # the Intel IOMMU off by default. The EFI stub also stops PCI bus mastering
-# before the kernel sets up the IOMMU; the laptop check (#77) confirms that
-# the Dell still boots with it.
+# before the kernel sets up the IOMMU. Its help text warns that some hardware
+# fails to boot with it: check this the first time the Dell boots fenice.
 CONFIG_INTEL_IOMMU=y
 CONFIG_INTEL_IOMMU_DEFAULT_ON=y
 CONFIG_IOMMU_DEFAULT_DMA_STRICT=y
 CONFIG_EFI_DISABLE_PCI_DMA=y
-#
+
 # Memory: zero on allocation and on free, so data of one VM's Firecracker
 # process does not stay in freed kernel memory; no merging of slab caches;
 # a random kernel stack offset on each syscall; copies to and from user
@@ -125,7 +127,7 @@ CONFIG_INIT_ON_FREE_DEFAULT_ON=y
 # CONFIG_SLAB_MERGE_DEFAULT is not set
 CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT=y
 CONFIG_HARDENED_USERCOPY=y
-#
+
 # Lockdown in confidentiality mode, from early boot: root cannot change the
 # running kernel or read kernel memory (for example through MSR writes,
 # iopl, tracefs or unsigned modules). The image loads no modules today.
@@ -133,14 +135,14 @@ CONFIG_SECURITY_LOCKDOWN_LSM=y
 CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y
 CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY=y
 # Yama, so that #54 can set kernel.yama.ptrace_scope. Nothing on the Host
-# uses ptrace. CONFIG_LSM from the x86 default config already lists yama.
+# uses ptrace. The default CONFIG_LSM (security/Kconfig) already lists yama.
 CONFIG_SECURITY_YAMA=y
-#
+
 # Defaults that #54 would otherwise set as sysctls. In Kconfig they hold
 # from the first instruction, also when PID 1 dies before it writes them.
 # fenice does not use io_uring: Firecracker uses it only for its Async block
 # engine, which PLAN.md milestone 4 leaves out. Turning it off needs
-# CONFIG_EXPERT.
+# CONFIG_EXPERT. The io_uring_disabled sysctl goes with it (#54).
 # CONFIG_IO_URING is not set
 # A serial BREAK must not reboot the Host or dump its memory.
 CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x0
