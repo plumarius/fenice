@@ -4,3 +4,6 @@
 
 # Build output.
 /bin/
+
+# Worktrees that Claude Code makes for agents.
+/.claude/worktrees/
