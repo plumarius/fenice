@@ -96,9 +96,12 @@ func CatchSignals() *Signals {
 }
 
 // ReapForever never returns. It reaps on every SIGCHLD and every reapEvery,
-// and drops every other signal, such as the runtime's SIGURG. Later issues
-// give SIGTERM and SIGINT a shutdown.
-func (s *Signals) ReapForever(r *Reaper) {
+// and drops every other signal, such as the runtime's SIGURG. A SIGINT gets
+// a line from say first: with kernel.ctrl-alt-del=0 the kernel sends it on
+// Ctrl-Alt-Del, and the line shows a person at the keyboard that the key
+// arrived. Go cannot tell it from a kill -INT 1. Later issues give SIGTERM
+// and SIGINT a shutdown.
+func (s *Signals) ReapForever(r *Reaper, say func(string)) {
 	tick := time.NewTicker(reapEvery)
 	for {
 		select {
@@ -106,7 +109,10 @@ func (s *Signals) ReapForever(r *Reaper) {
 			r.Reap()
 		case <-tick.C:
 			r.Reap()
-		case <-s.other: // dropped
+		case sig := <-s.other:
+			if sig == syscall.SIGINT {
+				say("SIGINT (Ctrl-Alt-Del?) ignored")
+			}
 		}
 	}
 }
