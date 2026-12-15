@@ -12,13 +12,20 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"syscall"
+	"time"
 
 	"github.com/plumarius/fenice/internal/boot"
 	"github.com/plumarius/fenice/internal/version"
 )
 
 const stage2Arg = "stage2"
+
+// gettyPort is set only in debug builds (os/configs/debug.fragment), with
+// -X main.gettyPort=ttyS0. Then fenice-init runs a login prompt on that
+// port. A normal build has no getty (PLAN.md, must have 1).
+var gettyPort string
 
 func main() {
 	// Files that PID 1 and its children make are not readable by other
@@ -55,7 +62,27 @@ func stage2(signals *boot.Signals) {
 	}
 	say("root mount: " + rootLine)
 	say(state)
+	if gettyPort != "" {
+		go keepGetty(reaper, gettyPort)
+	}
 	signals.ReapForever(reaper)
+}
+
+// keepGetty runs BusyBox getty on port, and a new one each time it exits,
+// such as after a logout. The pause keeps a getty that fails at once from
+// filling the console.
+func keepGetty(reaper *boot.Reaper, port string) {
+	for {
+		// getty opens the port itself and makes it its controlling tty.
+		// "0" keeps the port's speed.
+		done, err := reaper.Start(exec.Command("/sbin/getty", "-L", port, "0", "vt100"))
+		if err != nil {
+			say("error: getty: " + err.Error())
+		} else {
+			say(fmt.Sprintf("getty exited: status %d", (<-done).ExitStatus()))
+		}
+		time.Sleep(time.Second)
+	}
 }
 
 // say prints one line on the console. A failed write is dropped: PID 1

@@ -34,5 +34,7 @@ runs the boot steps, and stays PID 1.
   starts each child with `boot.Reaper.Start`, which hands the status to the
   code that started the child, and never calls `exec.Cmd.Run`, `Output` or
   `Wait` (#40).
-- Debug builds (#41) need their own way to start a shell, because BusyBox
-  init no longer runs.
+- A normal image has no BusyBox at all, and `scripts/check-rootfs` fails
+  the build if a shell, a getty, a login or an empty password gets in.
+  Debug builds (#41) add BusyBox back, and `fenice-init` itself runs the
+  getty, because there is no other init to run it.
