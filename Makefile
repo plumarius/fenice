@@ -18,11 +18,11 @@ export CGO_ENABLED := 0
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh)
 
 # Host OS image. BOARD names a defconfig in os/configs (qemu-test ->
-# qemu_test_defconfig). DEBUG=1 builds the debug image instead: the board's
+# qemu_test_defconfig). DEBUG=1 makes a debug build instead: the board's
 # defconfig plus os/configs/debug.fragment, with a shell and a login prompt.
-# It has its own output folder and EFI file, because Buildroot never removes
-# files from output/target, so a shared folder would leave the shell in the
-# next normal build. On a Mac the build runs in an OrbStack Linux machine
+# A debug build has its own output folder and EFI file. Buildroot never
+# removes files from output/target. So a shared folder would leave the shell
+# in the next normal build. On a Mac the build runs in an OrbStack Linux machine
 # (decision 28, docs/research/buildroot-arm64-host.md). Buildroot needs a
 # case-sensitive filesystem, so its source, downloads and output live in the
 # build machine's home, not here.

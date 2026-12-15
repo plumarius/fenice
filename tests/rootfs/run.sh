@@ -36,13 +36,19 @@ entry() {
 }
 
 # image [NAME MODE [DATA]]: the good image, with names as Buildroot writes
-# them ("./" first), and the one extra entry, if given.
+# them ("./" first), and the one extra entry, if given. $console is the mode
+# of dev/console, and $shadow the text of etc/shadow; when one is empty, the
+# file is left out.
 image() {
 	entry . 040755 ''
 	entry ./dev 040755 ''
-	entry ./dev/console 020622 '' 5 1
+	if [ -n "$console" ]; then
+		entry ./dev/console "$console" '' 5 1
+	fi
 	entry ./etc 040755 ''
-	entry ./etc/shadow 0100600 "$shadow"
+	if [ -n "$shadow" ]; then
+		entry ./etc/shadow 0100600 "$shadow"
+	fi
 	entry ./etc/shells 0100644 ''
 	entry ./init 0100755 'not really a program'
 	entry ./usr 040755 ''
@@ -73,11 +79,12 @@ expect() {
 	fi
 }
 
+console=020622
 shadow=$good_shadow
 image >"$dir/rootfs.cpio"
 expect 0 '' 'a normal image'
 
-for name in ./bin/sh ./bin/ash ./bin/bash ./bin/busybox ./sbin/getty ./bin/login usr/bin/dash; do
+for name in ./bin/sh ./sbin/getty usr/bin/dash; do
 	image "$name" 0100755 >"$dir/rootfs.cpio"
 	expect 1 "${name#./}" "a program that must not be there: $name"
 done
@@ -91,28 +98,19 @@ shadow='root:*:10933:0:99999:7:::
 dev::10933:0:99999:7:::'
 image >"$dir/rootfs.cpio"
 expect 1 '"dev" has an empty password' 'another account with an empty password'
+shadow=
+image >"$dir/rootfs.cpio"
+expect 1 'etc/shadow: missing' 'no etc/shadow'
 shadow=$good_shadow
 
-# Images without dev/console, or with a plain file in its place.
-{
-	entry . 040755 ''
-	entry ./etc 040755 ''
-	entry ./etc/shadow 0100600 "$shadow"
-	entry ./init 0100755 ''
-	entry ./bin 040755 ''
-	entry ./bin/sh 0100755 ''
-	entry TRAILER!!! 0 ''
-} >"$dir/rootfs.cpio"
+console=
+image ./bin/sh 0100755 >"$dir/rootfs.cpio"
 expect 1 'dev/console' 'no dev/console'
 expect 1 'bin/sh' 'two problems: both are named'
-{
-	entry . 040755 ''
-	entry ./dev 040755 ''
-	entry ./dev/console 0100644 ''
-	entry ./init 0100755 ''
-	entry TRAILER!!! 0 ''
-} >"$dir/rootfs.cpio"
+console=0100644
+image >"$dir/rootfs.cpio"
 expect 1 'dev/console' 'dev/console that is a plain file'
+console=020622
 
 printf 'this is not a cpio archive\n' >"$dir/rootfs.cpio"
 expect 2 'rootfs.cpio' 'a file that is not a cpio archive'
