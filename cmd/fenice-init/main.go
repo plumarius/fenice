@@ -4,10 +4,11 @@
 // shell (PLAN.md, must have 1; ADR 0008) and never exits: when PID 1 exits,
 // the kernel panics. It writes its lines to the console, the serial port.
 //
-// It runs in two stages. Stage 1, started by the kernel on rootfs, moves the
-// system to a tmpfs and runs /init again with the argument "stage2". Stage 2
-// mounts the kernel file systems, brings up the uplink with DHCP, and keeps
-// running.
+// It runs in two stages. Stage 1, started by the kernel on rootfs, raises
+// the clock to the floor, moves the system to a tmpfs, and runs /init again
+// with the argument "stage2". Stage 2 mounts the kernel file systems, brings
+// up the uplink with DHCP, starts SNTP once the uplink has an address, and
+// keeps running.
 package main
 
 import (
@@ -37,6 +38,9 @@ func main() {
 		stage2(signals)
 	}
 	say("starting " + version.String("fenice-init"))
+	// First, so that the files SwitchRoot copies and every later step see
+	// a clock that is not in the past.
+	raiseClock()
 	if err := boot.SwitchRoot(say); err != nil {
 		say("error: switch root: " + err.Error())
 	} else {
@@ -66,8 +70,23 @@ func stage2(signals *boot.Signals) {
 	if gettyPort != "" {
 		go keepGetty(reaper, gettyPort)
 	}
-	go boot.KeepUplink(say)
+	go boot.KeepUplink(say, func() { go boot.KeepClock(version.Floor(), say) })
 	signals.ReapForever(reaper)
+}
+
+// raiseClock sets the clock to the floor when it is earlier, and says what
+// it found.
+func raiseClock() {
+	floor := version.Floor()
+	was, err := boot.RaiseClockToFloor(floor)
+	switch {
+	case err != nil:
+		say("error: clock: " + err.Error())
+	case was.Before(floor):
+		say("clock=raised floor=" + floor.UTC().Format(time.RFC3339) + " was=" + was.UTC().Format(time.RFC3339))
+	default:
+		say("clock=ok floor=" + floor.UTC().Format(time.RFC3339) + " now=" + was.UTC().Format(time.RFC3339))
+	}
 }
 
 // keepGetty runs BusyBox getty on port, and a new one each time it exits,

@@ -1,5 +1,7 @@
 VERSION ?= 0.0.0-dev
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null)
+# The commit time in Unix seconds: the Host's clock floor (decision 25).
+COMMIT_TIME ?= $(shell git log -1 --format=%ct 2>/dev/null)
 
 PKG     := github.com/plumarius/fenice
 LDFLAGS := -X $(PKG)/internal/version.Version=$(VERSION) -X $(PKG)/internal/version.Commit=$(COMMIT)
@@ -42,17 +44,19 @@ CONFIGS            = $(DEFCONFIG)
 endif
 BR_OUT            := $(BR_CACHE)/output/$(IMAGE)
 BR_MAKE           := BR2_DL_DIR=$(BR_CACHE)/dl $(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/os \
-                     FENICE_VERSION=$(VERSION) FENICE_COMMIT=$(COMMIT)
+                     FENICE_VERSION=$(VERSION) FENICE_COMMIT=$(COMMIT) FENICE_COMMIT_TIME=$(COMMIT_TIME)
 DEFCONFIG         := os/configs/$(subst -,_,$(BOARD))_defconfig
 KERNEL_VERSION    := $(shell sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\(.*\)"/\1/p' $(DEFCONFIG))
 
 # The boot test (tests/boot/run.sh) waits for every line of BOOT_EXPECT on
 # the serial console, for BOOT_TIMEOUT seconds (120 when not set). Until the
-# health line exists (#44), the lines are fenice-init's report on the root
-# and cgroup2, and on the uplink. The cable starts unplugged and is plugged
-# in when fenice-init waits for carrier (BOOT_PLUG_AFTER). The settings go
-# through the environment, so quotes and spaces in them are safe.
+# health line exists (#44), the lines are fenice-init's report on the clock
+# (QEMU starts it in 2000), on the root and cgroup2, and on the uplink. The
+# cable starts unplugged and is plugged in when fenice-init waits for
+# carrier (BOOT_PLUG_AFTER). The settings go through the environment, so
+# quotes and spaces in them are safe.
 define BOOT_EXPECT_HOST
+fenice-init: clock=raised
 fenice-init: root=tmpfs cgroup2=ok
 fenice-init: uplink=eth0 address=ok
 endef
@@ -104,6 +108,7 @@ else
 # The real build checks its own kernel config, and a normal build its root
 # file system, before the image is copied out.
 os: $(BR_SRC)/Makefile
+	@test -n "$(COMMIT_TIME)" || { echo "no commit time for the clock floor: build from a git checkout" >&2; exit 1; }
 	mkdir -p $(BR_OUT)
 	cat $(CONFIGS) >$(BR_OUT)/fenice_defconfig
 	$(BR_MAKE) defconfig BR2_DEFCONFIG=$(BR_OUT)/fenice_defconfig

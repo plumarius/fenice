@@ -25,6 +25,11 @@ One of the two places on the **Host** that each hold a **Host image**; an
 update goes into the slot that is not running.
 _Avoid_: bank, side, A/B partition
 
+**Clock floor**:
+The time of the commit a **Host image** was built from. The **Host**'s clock
+is never earlier than it.
+_Avoid_: build time, minimum time
+
 **Debug build**:
 A **Host image** built with `DEBUG=1` for testing in QEMU, with a shell and a
 login prompt on the serial console. It is never installed on a **Host**.
