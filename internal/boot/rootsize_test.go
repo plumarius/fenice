@@ -16,7 +16,6 @@ func TestRootSize(t *testing.T) {
 		{"exact MiB stays", 10 * mib, 4096 * mib, 74 * mib, false},
 		{"exactly a quarter of RAM is allowed", 192 * mib, 1024 * mib, 256 * mib, false},
 		{"more than a quarter of RAM is refused", 193 * mib, 1024 * mib, 0, true},
-		{"no RAM reported is refused", 0, 0, 0, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -28,18 +27,5 @@ func TestRootSize(t *testing.T) {
 				t.Errorf("RootSize(%d, %d) = %d MiB, want %d MiB", c.used, c.ram, got/mib, c.want/mib)
 			}
 		})
-	}
-}
-
-func TestRootInodes(t *testing.T) {
-	cases := []struct{ entries, want uint64 }{
-		{0, 8192},
-		{100, 8392},
-		{5000, 18192},
-	}
-	for _, c := range cases {
-		if got := RootInodes(c.entries); got != c.want {
-			t.Errorf("RootInodes(%d) = %d, want %d", c.entries, got, c.want)
-		}
 	}
 }

@@ -13,9 +13,9 @@ import (
 // It works through the os.Root handle, so it never follows a symlink out of
 // the tree, and it does not enter a folder on another device, so another
 // mount and its files stay. It goes on after a failure: what it cannot
-// remove only costs RAM. The caller must check that dir is on a RAM file
-// system: on a disk, this deletes real files. It does not use os.RemoveAll,
-// which does not stop at mounts.
+// remove only costs RAM. The caller must check that dir is on a tmpfs: on a
+// disk, this deletes real files. It does not use os.RemoveAll, which does not
+// stop at mounts.
 func emptyTree(dir *os.Root, dev uint64) (failed int) {
 	f, err := dir.Open(".")
 	if err != nil {

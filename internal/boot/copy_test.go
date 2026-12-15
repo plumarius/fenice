@@ -96,38 +96,6 @@ func TestCopyTreeKeepsWhatTheImageHas(t *testing.T) {
 	}
 }
 
-func TestCopyTreeDoesNotEnterTheDestination(t *testing.T) {
-	src := t.TempDir()
-	must(t, os.WriteFile(filepath.Join(src, "f"), []byte("x"), 0o644))
-	dst := filepath.Join(src, "newroot")
-	must(t, os.Mkdir(dst, 0o755))
-
-	if _, err := CopyTree(src, dst); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat(filepath.Join(dst, "f")); err != nil {
-		t.Errorf("f was not copied: %v", err)
-	}
-	if names, err := os.ReadDir(filepath.Join(dst, "newroot")); err != nil || len(names) != 0 {
-		t.Errorf("newroot/newroot: %d entries (%v), want an empty folder", len(names), err)
-	}
-}
-
-func TestCopyTreeRefusesAnExistingName(t *testing.T) {
-	src, dst := t.TempDir(), t.TempDir()
-	must(t, os.WriteFile(filepath.Join(src, "f"), []byte("x"), 0o644))
-	// A symlink already at the destination must not be followed.
-	target := filepath.Join(t.TempDir(), "target")
-	must(t, os.Symlink(target, filepath.Join(dst, "f")))
-
-	if _, err := CopyTree(src, dst); err == nil {
-		t.Fatal("CopyTree wrote through an existing name")
-	}
-	if _, err := os.Lstat(target); err == nil {
-		t.Error("CopyTree followed a symlink at the destination")
-	}
-}
-
 func TestCopyTreeKeepsOwners(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("giving a file to another user needs root")

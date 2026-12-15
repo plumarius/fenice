@@ -1,9 +1,6 @@
 package boot
 
-import (
-	"errors"
-	"fmt"
-)
+import "fmt"
 
 // rootHeadroom is the room on the new root for files written at run time,
 // mainly the jailer's copy of Firecracker for each VM, until the jail folder
@@ -16,9 +13,6 @@ const rootHeadroom = 64 << 20
 // memory, so the size is refused when it is more than a quarter of ram.
 func RootSize(used, ram uint64) (uint64, error) {
 	const mib = 1 << 20
-	if ram == 0 {
-		return 0, errors.New("the kernel reported no RAM")
-	}
 	size := (used + rootHeadroom + mib - 1) &^ (mib - 1)
 	if size > ram/4 {
 		return 0, fmt.Errorf("the root needs %d MiB, more than a quarter of the %d MiB of RAM", size/mib, ram/mib)

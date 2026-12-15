@@ -82,15 +82,10 @@ type CopyStats struct {
 //
 // It never follows a symlink: names are read with Lstat and written through
 // an os.Root with O_EXCL, so nothing lands outside dst, and an existing name
-// in dst is an error. A folder on another device (a mount point), and dst
-// itself when it is inside src, is made empty and not entered. It stops at
-// the first error.
+// in dst is an error. A folder on another device (a mount point, such as dst
+// itself) is made empty and not entered. It stops at the first error.
 func CopyTree(src, dst string) (CopyStats, error) {
 	top, err := os.Lstat(src)
-	if err != nil {
-		return CopyStats{}, err
-	}
-	dstInfo, err := os.Lstat(dst)
 	if err != nil {
 		return CopyStats{}, err
 	}
@@ -99,15 +94,14 @@ func CopyTree(src, dst string) (CopyStats, error) {
 		return CopyStats{}, err
 	}
 	defer func() { _ = root.Close() }() // a read-only handle; nothing to flush
-	c := copier{dst: root, dev: statOf(top).Dev, skip: dstInfo, links: map[fileID]string{}}
+	c := copier{dst: root, dev: statOf(top).Dev, links: map[fileID]string{}}
 	err = c.dir(src, ".")
 	return c.stats, err
 }
 
 type copier struct {
 	dst   *os.Root
-	dev   uint64      // the device of src; other devices are not entered
-	skip  fs.FileInfo // dst, not entered when it is inside src
+	dev   uint64 // the device of src; other devices are not entered
 	links map[fileID]string
 	stats CopyStats
 }
@@ -138,7 +132,7 @@ func (c *copier) one(src, rel string, fi fs.FileInfo) error {
 		if err := c.dst.Mkdir(rel, 0o700); err != nil {
 			return err
 		}
-		if st.Dev == c.dev && !os.SameFile(fi, c.skip) {
+		if st.Dev == c.dev {
 			if err := c.dir(src, rel); err != nil {
 				return err
 			}
@@ -147,7 +141,7 @@ func (c *copier) one(src, rel string, fi fs.FileInfo) error {
 		return c.meta(rel, fi, st)
 	}
 	key := st.id()
-	if first, ok := c.links[key]; ok && st.Nlink > 1 {
+	if first, ok := c.links[key]; ok {
 		c.stats.Copied++
 		return c.dst.Link(first, rel)
 	}
@@ -174,7 +168,7 @@ func (c *copier) one(src, rel string, fi fs.FileInfo) error {
 }
 
 func (c *copier) file(src, rel string, fi fs.FileInfo, st stat) error {
-	in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
@@ -222,9 +216,7 @@ func (c *copier) node(rel string, fi fs.FileInfo, st stat) error {
 		return err
 	}
 	err = syscall.Mknodat(int(parent.Fd()), filepath.Base(rel), st.Mode, int(st.Rdev))
-	if cerr := parent.Close(); err == nil {
-		err = cerr
-	}
+	_ = parent.Close() // read only; nothing to flush
 	if err != nil {
 		return err
 	}

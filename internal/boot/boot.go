@@ -63,9 +63,6 @@ func ReopenConsole() error {
 	if err != nil {
 		return err
 	}
-	if fd <= 2 {
-		return fmt.Errorf("/dev/console opened as fd %d: fd 0 to 2 were closed", fd)
-	}
 	defer func() { _ = syscall.Close(fd) }() // fd 0 to 2 hold the console now
 	for n := range 3 {
 		// Flags 0: fd 0 to 2 stay open across execve, for the children.

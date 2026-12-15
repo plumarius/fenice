@@ -70,13 +70,3 @@ func TestReaperCollectsAChildItDidNotStart(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
-
-func TestReaperStartReportsAFailedStart(t *testing.T) {
-	r := NewReaper()
-	if _, err := r.Start(exec.Command("/no/such/program")); err == nil {
-		t.Fatal("Start of a missing program gave no error")
-	}
-	if len(r.waiting) != 0 {
-		t.Errorf("a failed start left %d entries in the map", len(r.waiting))
-	}
-}

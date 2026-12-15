@@ -8,11 +8,9 @@ import (
 	"syscall"
 )
 
-// Magic numbers of statfs(2) that syscall does not export.
-const (
-	tmpfsMagic = 0x01021994
-	ramfsMagic = 0x858458f6
-)
+// tmpfsMagic is statfs(2)'s type of a tmpfs; syscall does not export it.
+// rootfs is a tmpfs, because os/kernel/rules.txt requires CONFIG_TMPFS.
+const tmpfsMagic = 0x01021994
 
 // newRoot is where stage 1 builds the new root.
 const newRoot = "/newroot"
@@ -32,8 +30,8 @@ func SwitchRoot(say func(string)) error {
 		return err
 	}
 	// The delete below must never run on a disk.
-	if rootFS.Type != tmpfsMagic && rootFS.Type != ramfsMagic {
-		return fmt.Errorf("/ is not a RAM file system (type %#x)", rootFS.Type)
+	if rootFS.Type != tmpfsMagic {
+		return fmt.Errorf("/ is not a tmpfs (type %#x)", rootFS.Type)
 	}
 	used, err := MeasureTree("/")
 	if err != nil {

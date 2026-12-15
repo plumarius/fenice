@@ -3,8 +3,6 @@
 package boot
 
 import (
-	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -37,22 +35,10 @@ func NewReaper() *Reaper {
 }
 
 // Start starts cmd. The channel gets the child's exit status once. Do not
-// call cmd.Wait.
-//
-// cmd's Stdin, Stdout and Stderr must each be nil or an *os.File, and cmd
-// must have no context: other values need cmd.Wait to finish copying or
-// watching.
+// call cmd.Wait. So cmd's Stdin, Stdout and Stderr must each be nil or an
+// *os.File, and cmd must have no context: other values need cmd.Wait to
+// finish copying or watching.
 func (r *Reaper) Start(cmd *exec.Cmd) (<-chan syscall.WaitStatus, error) {
-	for _, s := range []any{cmd.Stdin, cmd.Stdout, cmd.Stderr} {
-		switch s.(type) {
-		case nil, *os.File:
-		case io.Reader, io.Writer:
-			return nil, errors.New("reaper: Stdin, Stdout and Stderr must be nil or an *os.File")
-		}
-	}
-	if cmd.Cancel != nil {
-		return nil, errors.New("reaper: a command with a context needs cmd.Wait")
-	}
 	// The lock covers Start, so the child is in the map before Reap can
 	// collect it.
 	r.mu.Lock()
@@ -73,9 +59,6 @@ func (r *Reaper) Reap() {
 	for {
 		var ws syscall.WaitStatus
 		pid, err := syscall.Wait4(-1, &ws, syscall.WNOHANG, nil)
-		if errors.Is(err, syscall.EINTR) {
-			continue
-		}
 		if pid <= 0 || err != nil { // 0: none has exited; ECHILD: no children
 			return
 		}
@@ -117,7 +100,6 @@ func CatchSignals() *Signals {
 // give SIGTERM and SIGINT a shutdown.
 func (s *Signals) ReapForever(r *Reaper) {
 	tick := time.NewTicker(reapEvery)
-	r.Reap()
 	for {
 		select {
 		case <-s.chld:

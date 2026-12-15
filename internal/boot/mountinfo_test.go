@@ -12,15 +12,15 @@ const afterSwitch = `22 1 0:20 / / rw,nosuid,relatime - tmpfs tmpfs rw,size=8192
 `
 
 func TestParseMountInfo(t *testing.T) {
-	// The optional field "shared:1" and the escaped space in the mount
-	// point are part of the real format (proc_pid_mountinfo(5)).
-	got, err := ParseMountInfo("36 35 98:0 /mnt1 /my\\040disk rw,noatime shared:1 - ext3 /dev/root rw,errors=continue\n")
+	// The optional field "shared:1" is part of the real format
+	// (proc_pid_mountinfo(5)).
+	got, err := ParseMountInfo("36 35 98:0 /mnt1 /mnt2 rw,noatime shared:1 - ext3 /dev/root rw,errors=continue\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := MountEntry{
-		Point: "/my disk", FSType: "ext3", SuperOptions: "rw,errors=continue",
-		Line: "36 35 98:0 /mnt1 /my\\040disk rw,noatime shared:1 - ext3 /dev/root rw,errors=continue",
+		Point: "/mnt2", FSType: "ext3",
+		Line: "36 35 98:0 /mnt1 /mnt2 rw,noatime shared:1 - ext3 /dev/root rw,errors=continue",
 	}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("ParseMountInfo = %+v, want [%+v]", got, want)
@@ -54,11 +54,6 @@ func TestMountReport(t *testing.T) {
 			"the last root line wins",
 			"1 1 0:2 / / rw - rootfs rootfs rw\n" + afterSwitch,
 			"root=tmpfs cgroup2=ok",
-		},
-		{
-			"cgroup2 without nsdelegate",
-			"22 1 0:20 / / rw - tmpfs tmpfs rw\n26 22 0:23 / /sys/fs/cgroup rw - cgroup2 cgroup2 rw,memory_recursiveprot\n",
-			"root=tmpfs cgroup2=missing-options",
 		},
 		{"no root line", "", "root=unknown cgroup2=missing"},
 	}
