@@ -14,7 +14,7 @@ BUF     := go tool -modfile=tools/buf/go.mod buf
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check generate os kernel-config test build-machine
+.PHONY: cli agent check generate os kernel-config test test-vm build-machine
 
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh)
@@ -118,6 +118,7 @@ ifneq ($(DEBUG),1)
 endif
 	mkdir -p bin
 	cp $(BR_OUT)/images/fenice.efi bin/fenice-$(IMAGE).efi
+	cp $(BR_OUT)/images/fenice.img bin/fenice-$(IMAGE).img
 
 # The kernel config of BOARD without a build (about a minute; CI runs it).
 kernel-config:
@@ -129,12 +130,19 @@ kernel-config:
 # no network card, and must fail the uplink check after its 30 s deadline.
 # Not part of make check. Run make os first.
 test:
-	tests/boot/run.sh bin/fenice-$(IMAGE).efi bin/fenice-$(IMAGE).serial.log
+	tests/boot/run.sh bin/fenice-$(IMAGE).img bin/fenice-$(IMAGE).serial.log
 ifneq ($(DEBUG),1)
 	BOOT_NIC=none BOOT_PLUG_AFTER= BOOT_EXPECT='fenice: FAILED uplink: no address after 30s' \
-		BOOT_REJECT='fenice: HEALTHY' tests/boot/run.sh bin/fenice-$(IMAGE).efi bin/fenice-$(IMAGE).no-uplink.serial.log
+		BOOT_REJECT='fenice: HEALTHY' tests/boot/run.sh bin/fenice-$(IMAGE).img bin/fenice-$(IMAGE).no-uplink.serial.log
 endif
 endif
+
+# Boots the same disk image in the Proxmox test VM and waits for the health
+# line (tests/test-vm). Runs on the Mac, and needs the Site config
+# ~/.config/fenice/site.toml (docs/site.example.toml). Not part of make check
+# or CI. Run make os first.
+test-vm:
+	go run ./tests/test-vm bin/fenice-$(IMAGE).img bin/fenice-$(IMAGE).test-vm.serial.log
 
 $(BR_SRC)/Makefile:
 	scripts/fetch-buildroot $(BUILDROOT_VERSION) $(BUILDROOT_SHA256) $(BR_CACHE)

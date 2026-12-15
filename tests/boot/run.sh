@@ -1,11 +1,12 @@
 #!/bin/sh
-# The boot test. It boots a host image in QEMU with OVMF the way a real
-# machine starts it: the firmware finds EFI/BOOT/BOOTX64.EFI on a FAT disk,
-# with no UEFI shell step. Then it waits for lines on the serial console.
+# The boot test. It boots a host disk image in QEMU with OVMF the way a real
+# machine starts it: the firmware finds EFI/BOOT/BOOTX64.EFI on the disk's
+# EFI system partition, with no UEFI shell step. Then it waits for lines on
+# the serial console.
 #
 # Usage: BOOT_EXPECT=TEXT [BOOT_TIMEOUT=SECONDS] [BOOT_PLUG_AFTER=TEXT]
-#        [BOOT_NIC=none] [BOOT_REJECT=TEXT] run.sh EFI LOG
-#   EFI              the host image (bin/fenice-BOARD.efi)
+#        [BOOT_NIC=none] [BOOT_REJECT=TEXT] run.sh IMG LOG
+#   IMG              the host disk image (bin/fenice-BOARD.img)
 #   LOG              where the serial console is written; kept after the test
 #   BOOT_EXPECT      fixed strings, one per line; the test passes when each
 #                    one is in a line of LOG
@@ -31,8 +32,8 @@ bad_input() {
 	exit 2
 }
 
-[ "$#" -eq 2 ] || bad_input "usage: BOOT_EXPECT=TEXT [BOOT_TIMEOUT=SECONDS] run.sh EFI LOG"
-efi=$1
+[ "$#" -eq 2 ] || bad_input "usage: BOOT_EXPECT=TEXT [BOOT_TIMEOUT=SECONDS] run.sh IMG LOG"
+img=$1
 log=$2
 expect=${BOOT_EXPECT:-}
 timeout=${BOOT_TIMEOUT:-120}
@@ -53,7 +54,7 @@ case $timeout in
 '' | *[!0-9]*) bad_input "BOOT_TIMEOUT must be a whole number of seconds, not \"$timeout\"" ;;
 esac
 command -v qemu-system-x86_64 >/dev/null || bad_input "qemu-system-x86_64 not found"
-for f in "$efi" "$ovmf_code" "$ovmf_vars"; do
+for f in "$img" "$ovmf_code" "$ovmf_vars"; do
 	[ -f "$f" ] || bad_input "$f: no such file"
 done
 
@@ -71,9 +72,6 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 
-# The EFI disk: QEMU shows the folder to the guest as a read-only FAT disk.
-mkdir -p "$work/esp/EFI/BOOT"
-cp "$efi" "$work/esp/EFI/BOOT/BOOTX64.EFI"
 # OVMF writes its variables, so each run gets a fresh copy.
 cp "$ovmf_vars" "$work/vars.fd"
 mkdir -p "$(dirname "$log")"
@@ -90,7 +88,7 @@ qemu-system-x86_64 -machine q35 -accel tcg -m 1024 \
 	-nodefaults -display none -monitor none -no-reboot \
 	-drive if=pflash,format=raw,readonly=on,file="$ovmf_code" \
 	-drive if=pflash,format=raw,file="$work/vars.fd" \
-	-drive if=virtio,format=raw,readonly=on,file=fat:"$work/esp" \
+	-drive if=virtio,format=raw,readonly=on,file="$img" \
 	"$@" \
 	-qmp pipe:"$work/qmp" -S \
 	-serial file:"$log" &
