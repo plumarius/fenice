@@ -1,7 +1,7 @@
 //go:build linux
 
 // Package boot holds the steps that fenice-init, the Host's PID 1, runs at
-// boot. Later issues add the root on tmpfs, the uplink and the clock.
+// boot. Later issues add the uplink and the clock.
 //
 // Buildroot builds fenice-init with no internet and no vendor folder, so this
 // package and the program import only the standard library and the module's
@@ -11,7 +11,6 @@ package boot
 import (
 	"fmt"
 	"os"
-	"os/signal"
 	"syscall"
 )
 
@@ -22,12 +21,16 @@ type Mount struct {
 	Data                   string
 }
 
-// BaseMounts are the kernel file systems every later step needs. The kernel
-// does not mount devtmpfs by itself when it starts from an initramfs.
+// BaseMounts are the kernel file systems every later step needs, mounted in
+// stage 2, on the new root. The kernel does not mount devtmpfs by itself when
+// it starts from an initramfs.
 var BaseMounts = []Mount{
 	{"devtmpfs", "/dev", "devtmpfs", syscall.MS_NOSUID | syscall.MS_NOEXEC, "mode=0755"},
 	{"proc", "/proc", "proc", syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC, ""},
 	{"sysfs", "/sys", "sysfs", syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC, ""},
+	// The jailer finds cgroup2 through /proc/mounts. nsdelegate and
+	// memory_recursiveprot are system-wide and match systemd's choice.
+	{"cgroup2", "/sys/fs/cgroup", "cgroup2", syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC, "nsdelegate,memory_recursiveprot"},
 }
 
 // MountAll creates each mount point and mounts the file systems in order. It
@@ -44,46 +47,39 @@ func MountAll(mounts []Mount) error {
 	return nil
 }
 
-// Signals receives every signal that reaches PID 1. Make it first, so that no
-// signal can stop the boot: a Go program stops on SIGTERM, SIGINT, SIGQUIT,
-// SIGABRT and others, and when PID 1 exits, the kernel panics. The signals are
-// caught, not ignored, because an ignored signal stays ignored in every
-// program that PID 1 starts later.
-type Signals struct {
-	c chan os.Signal
-}
-
-// CatchSignals starts catching every signal.
-func CatchSignals() *Signals {
-	s := &Signals{c: make(chan os.Signal, 16)}
-	signal.Notify(s.c)
-	return s
-}
-
-// ReapForever never returns. As PID 1 it inherits every orphaned process,
-// and it collects each one that exits, so no zombie stays behind. It drops
-// every other signal.
-//
-// It collects every child, also one that a boot step started. So a step that
-// needs the exit status of its own child must wait for it before
-// ReapForever runs.
-func (s *Signals) ReapForever() {
-	for {
-		reapExited()
-		// Wait for the next SIGCHLD; one signal can stand for many exits.
-		for sig := range s.c {
-			if sig == syscall.SIGCHLD {
-				break
-			}
+// ReopenConsole points fd 0, 1 and 2 at /dev/console on the new devtmpfs.
+// The kernel opened them on the old root's console node, which keeps that
+// file alive. os.Stdout stays valid: it is fd 1.
+func ReopenConsole() error {
+	// syscall.Open does not add O_CLOEXEC by itself; without it the fd
+	// would leak into every child.
+	fd, err := syscall.Open("/dev/console", syscall.O_RDWR|syscall.O_NOCTTY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	if fd <= 2 {
+		return fmt.Errorf("/dev/console opened as fd %d: fd 0 to 2 were closed", fd)
+	}
+	defer syscall.Close(fd)
+	for n := range 3 {
+		// Flags 0: fd 0 to 2 stay open across execve, for the children.
+		if err := syscall.Dup3(fd, n, 0); err != nil {
+			return err
 		}
 	}
+	return nil
 }
 
-func reapExited() {
-	for {
-		pid, err := syscall.Wait4(-1, nil, syscall.WNOHANG, nil)
-		if pid <= 0 || err != nil {
-			return
-		}
+// MountState reads the mount table and reports the root and cgroup2, for
+// example "root=tmpfs cgroup2=ok".
+func MountState() (string, error) {
+	b, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return "", err
 	}
+	entries, err := ParseMountInfo(string(b))
+	if err != nil {
+		return "", err
+	}
+	return MountReport(entries), nil
 }

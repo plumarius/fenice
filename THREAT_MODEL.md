@@ -46,6 +46,7 @@ A VM must not reach the Host, another VM, the Mac or the home network.
 | Side channels between VMs on one CPU core | Each VM is pinned to whole cores (both threads), and two VMs never share a core; core 0 is for the Host (decision 26). Microcode built into the kernel (decision 27) | M2, M1 |
 | Attacks through nested virtualization | `kvm_intel.nested=0` (decision 27) | M1 |
 | Bugs in KVM code that a guest can reach but Firecracker never uses | SMM, Hyper-V and Xen emulation and AMD support are not built into the Host kernel; rules in `os/kernel/rules.txt` keep them out | M1 |
+| A process that escaped a VM (its own uid) writes into the Host's root | The root is a tmpfs mounted `mode=0755`, not the tmpfs default `1777`, and `nosuid`. It is not `nodev`, because the jailer creates `/dev/kvm` with `mknod` inside its jail on the root; it can be once the jail folder gets its own mount | M1 |
 | Reaching the home network or another VM | One `/30` per VM in its own network namespace; `inet` tables that drop by default; every private, link-local, CGNAT and multicast destination dropped; the Host answers only DNS on the gateway (decision 9) | M2 |
 | Faked source addresses | One source-address rule per TAP device (decision 9) | M2 |
 | IPv6 paths around the rules | IPv6 off on every VM-facing interface (decision 9) | M2 |
@@ -155,6 +156,7 @@ A VM must not take the Host down or starve the other VMs.
 |---|---|---|
 | A VM takes all memory | `memory.max` per VM in its cgroup | M2 |
 | A VM takes all CPU | Pinned whole cores; core 0 is for the Host | M2 |
+| Files on the Host's root fill its memory | The root tmpfs has a `size=` (the image plus 64 MiB, at most a quarter of RAM) and an inode limit. Without them a tmpfs may take half of RAM, and the OOM killer cannot free that memory | M1 |
 | A VM fills the disk | Create and backup refuse to run below a free-space floor | M4 |
 | A VM fills the Host's memory or disk with logs | Capped, rate-limited logs on the data partition; a DNS flood test | M2, M4 |
 | Endless serial console output | Bounded serial output | M3 |
