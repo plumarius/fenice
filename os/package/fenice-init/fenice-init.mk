@@ -17,10 +17,12 @@ FENICE_INIT_LICENSE_FILES = LICENSE
 
 FENICE_INIT_GOMOD = github.com/plumarius/fenice
 FENICE_INIT_BUILD_TARGETS = cmd/fenice-init
-# The Makefile passes FENICE_VERSION and FENICE_COMMIT, like its own -ldflags.
+# The Makefile passes FENICE_VERSION and FENICE_COMMIT, like its own -ldflags,
+# and FENICE_COMMIT_TIME, the clock floor.
 FENICE_INIT_LDFLAGS = \
 	-X github.com/plumarius/fenice/internal/version.Version=$(FENICE_VERSION) \
-	-X github.com/plumarius/fenice/internal/version.Commit=$(FENICE_COMMIT)
+	-X github.com/plumarius/fenice/internal/version.Commit=$(FENICE_COMMIT) \
+	-X github.com/plumarius/fenice/internal/version.CommitTime=$(FENICE_COMMIT_TIME)
 # Debug builds only (os/configs/debug.fragment): fenice-init runs a getty on
 # this port, since there is no other init to run one.
 ifeq ($(BR2_TARGET_GENERIC_GETTY),y)

@@ -72,7 +72,10 @@ mkdir -p "$(dirname "$log")"
 # to qmp.out. Both sides open them for reading and writing: opening a named
 # pipe that way never blocks, also when QEMU stops at once.
 mkfifo "$work/qmp.in" "$work/qmp.out"
+# The clock starts in 2000, as with an empty RTC battery: fenice-init must
+# raise it to the floor.
 qemu-system-x86_64 -machine q35 -accel tcg -m 1024 \
+	-rtc base=2000-01-01 \
 	-nodefaults -display none -monitor none -no-reboot \
 	-drive if=pflash,format=raw,readonly=on,file="$ovmf_code" \
 	-drive if=pflash,format=raw,file="$work/vars.fd" \

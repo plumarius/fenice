@@ -540,10 +540,15 @@ A seed file adds little on this hardware. Nothing to do.
   RTC at boot; with `CONFIG_RTC_SYSTOHC=y` it writes the clock back about
   every 11 minutes once userspace reports NTP sync
   ([drivers/rtc/Kconfig lines 25 and 74](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/drivers/rtc/Kconfig?h=v6.18.67#n25)).
+- Correction (#43): on x86 the kernel reads the CMOS clock at boot even with
+  `CONFIG_RTC_HCTOSYS` off. A boot with `-rtc base=2000-01-01` starts in
+  2000. See section 2 of `docs/research/clock-floor-and-sntp.md`.
 - Why it matters: TLS checks certificate times, `feniced` warns about token
   and login expiry, and backups run on a schedule. With a clock in 2000,
   every certificate is "not yet valid".
 - #43 sets a floor (the build's commit time) and then starts a time daemon.
+  Outcome: #43 chose the SNTP step in Go for M01, with
+  `docs/research/clock-floor-and-sntp.md`; chrony with NTS comes later.
   BusyBox `ntpd` goes away with BusyBox (#41). Options:
   - **chrony** (a Buildroot package): good clock control and NTS
     (authenticated time). NTS needs TLS, which needs a rough clock;
