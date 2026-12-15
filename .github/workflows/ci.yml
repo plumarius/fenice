@@ -73,12 +73,18 @@ jobs:
           AGAINST: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: go tool -modfile=tools/buf/go.mod buf breaking --against ".git#ref=${AGAINST}"
 
-  kernel-config:
-    name: kernel config
+  # One job per Board: every defconfig in os/configs. Add a new Board to the
+  # list.
+  kernel-config-board:
+    name: kernel config (${{ matrix.board }})
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [qemu-test, dell-precision-5540]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,4 +96,24 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y -qq --no-install-recommends flex bison
           fi
-      - run: make kernel-config BOARD=qemu-test
+      # The board name reaches the shell only as an environment variable.
+      - env:
+          BOARD: ${{ matrix.board }}
+        run: make kernel-config BOARD="$BOARD"
+
+  # The required check keeps its name "kernel config" in the ruleset, so a
+  # new Board needs no ruleset change. It passes only when every Board's job
+  # passed.
+  kernel-config:
+    name: kernel config
+    if: always()
+    needs: kernel-config-board
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          RESULT: ${{ needs.kernel-config-board.result }}
+        run: |
+          echo "kernel config of every Board: $RESULT"
+          test "$RESULT" = success

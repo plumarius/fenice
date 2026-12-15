@@ -57,6 +57,7 @@ make cli agent              # the programs, into bin/
 make build-machine          # once: the Linux machine that builds the host OS
 make os BOARD=qemu-test     # the host image, bin/fenice-qemu-test.efi, and a disk with it (.img)
 make kernel-config          # check the kernel config without a build
+make os BOARD=dell-precision-5540  # the Dell laptop: microcode, no drivers yet
 make test BOARD=qemu-test   # boot the host image in QEMU and wait for BOOT_EXPECT
 make test-vm                # boot it in a Proxmox test VM (Site config: docs/site.example.toml)
 make os test DEBUG=1        # the debug build, with a login prompt, for QEMU only

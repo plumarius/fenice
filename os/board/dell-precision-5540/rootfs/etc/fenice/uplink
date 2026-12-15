@@ -1,0 +1,7 @@
+# The uplink of this Board (decision 4): fenice-init takes the first
+# interface, by name, that matches this pattern and has carrier. The
+# pattern uses shell rules (Go's path.Match). The USB Ethernet adapter
+# (RTL8153, driver r8152) gets the kernel's name eth0, because nothing
+# renames interfaces on the Host. The driver comes in milestone 8, so this
+# minimal Board has no uplink yet.
+eth*
