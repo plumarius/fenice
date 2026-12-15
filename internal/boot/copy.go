@@ -98,7 +98,7 @@ func CopyTree(src, dst string) (CopyStats, error) {
 	if err != nil {
 		return CopyStats{}, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }() // a read-only handle; nothing to flush
 	c := copier{dst: root, dev: statOf(top).Dev, skip: dstInfo, links: map[fileID]string{}}
 	err = c.dir(src, ".")
 	return c.stats, err
@@ -178,7 +178,7 @@ func (c *copier) file(src, rel string, fi fs.FileInfo, st stat) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }() // read only; nothing to flush
 	out, err := c.dst.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err

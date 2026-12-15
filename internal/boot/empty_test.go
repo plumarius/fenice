@@ -29,7 +29,7 @@ func openRoot(t *testing.T, dir string) (*os.Root, uint64) {
 	t.Helper()
 	r, err := os.OpenRoot(dir)
 	must(t, err)
-	t.Cleanup(func() { r.Close() })
+	t.Cleanup(func() { _ = r.Close() })
 	fi, err := os.Lstat(dir)
 	must(t, err)
 	return r, statOf(fi).Dev

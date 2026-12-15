@@ -88,7 +88,7 @@ func SwitchRoot(say func(string)) error {
 	if err != nil {
 		return err
 	}
-	defer oldRoot.Close() // before execve; it is close-on-exec anyway
+	defer func() { _ = oldRoot.Close() }() // before execve; it is close-on-exec anyway
 	if err := syscall.Chdir(newRoot); err != nil {
 		return err
 	}
