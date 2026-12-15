@@ -1,0 +1,4 @@
+# The uplink of this Board (decision 4): fenice-init takes the first
+# interface, by name, that matches this pattern and has carrier. The
+# pattern uses shell rules (Go's path.Match). QEMU's virtio-net card is eth0.
+eth*

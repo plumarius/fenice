@@ -6,7 +6,8 @@
 //
 // It runs in two stages. Stage 1, started by the kernel on rootfs, moves the
 // system to a tmpfs and runs /init again with the argument "stage2". Stage 2
-// mounts the kernel file systems and keeps running.
+// mounts the kernel file systems, brings up the uplink with DHCP, and keeps
+// running.
 package main
 
 import (
@@ -65,6 +66,7 @@ func stage2(signals *boot.Signals) {
 	if gettyPort != "" {
 		go keepGetty(reaper, gettyPort)
 	}
+	go boot.KeepUplink(say)
 	signals.ReapForever(reaper)
 }
 

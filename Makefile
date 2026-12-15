@@ -46,16 +46,23 @@ BR_MAKE           := BR2_DL_DIR=$(BR_CACHE)/dl $(MAKE) -C $(BR_SRC) O=$(BR_OUT) 
 DEFCONFIG         := os/configs/$(subst -,_,$(BOARD))_defconfig
 KERNEL_VERSION    := $(shell sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\(.*\)"/\1/p' $(DEFCONFIG))
 
-# The boot test (tests/boot/run.sh) waits for BOOT_EXPECT on the serial
-# console, for BOOT_TIMEOUT seconds (120 when not set). Until the health line
-# exists (#44), the line is fenice-init's report on the root and cgroup2; in
-# a debug build it is the login prompt, which comes later. Both go through
-# the environment, so quotes and spaces in them are safe.
+# The boot test (tests/boot/run.sh) waits for every line of BOOT_EXPECT on
+# the serial console, for BOOT_TIMEOUT seconds (120 when not set). Until the
+# health line exists (#44), the lines are fenice-init's report on the root
+# and cgroup2, and on the uplink; in a debug build it is the login prompt.
+# The cable starts unplugged and is plugged in when fenice-init waits for
+# carrier (BOOT_PLUG_AFTER). The settings go through the environment, so
+# quotes and spaces in them are safe.
+define BOOT_EXPECT_HOST
+fenice-init: root=tmpfs cgroup2=ok
+fenice-init: uplink=eth0 address=ok
+endef
 ifeq ($(DEBUG),1)
 BOOT_EXPECT ?= login:
 endif
-BOOT_EXPECT ?= fenice-init: root=tmpfs cgroup2=ok
-export BOOT_EXPECT BOOT_TIMEOUT
+BOOT_EXPECT ?= $(BOOT_EXPECT_HOST)
+BOOT_PLUG_AFTER ?= fenice-init: uplink: waiting for carrier
+export BOOT_EXPECT BOOT_TIMEOUT BOOT_PLUG_AFTER
 
 cli:
 	GOOS=darwin GOARCH=arm64 $(GOBUILD) -o bin/fenice-darwin-arm64 ./cmd/fenice
@@ -90,6 +97,7 @@ ifeq ($(shell uname -s),Darwin)
 # On the Mac, run the same target in the Linux build machine (scripts/build-machine).
 os kernel-config test:
 	orb -m $(BUILD_MACHINE) env BOOT_EXPECT="$$BOOT_EXPECT" BOOT_TIMEOUT="$$BOOT_TIMEOUT" \
+		BOOT_PLUG_AFTER="$$BOOT_PLUG_AFTER" \
 		make -C $(CURDIR) $@ BOARD=$(BOARD) DEBUG=$(DEBUG)
 else
 # The real build checks its own kernel config, and a normal build its root
