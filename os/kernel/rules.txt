@@ -15,6 +15,9 @@ CONFIG_EFI_STUB=y
 CONFIG_BLK_DEV_INITRD=y
 # fenice-init mounts devtmpfs on /dev (ADR 0008).
 CONFIG_DEVTMPFS=y
+# fenice-init copies the initramfs to a tmpfs and switches to it, because the
+# jailer's pivot_root fails on rootfs (decision 3).
+CONFIG_TMPFS=y
 
 # Stack protection. Buildroot turns it off by itself when its compiler
 # lacks support (linux/linux.mk), with no fragment change on our side.

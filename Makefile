@@ -36,9 +36,9 @@ KERNEL_VERSION    := $(shell sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\
 
 # The boot test (tests/boot/run.sh) waits for BOOT_EXPECT on the serial
 # console, for BOOT_TIMEOUT seconds (120 when not set). Until the health line
-# exists (#44), the line is the start line of fenice-init. Both go through
-# the environment, so quotes and spaces in them are safe.
-BOOT_EXPECT ?= fenice-init: started
+# exists (#44), the line is fenice-init's report on the root and cgroup2. Both
+# go through the environment, so quotes and spaces in them are safe.
+BOOT_EXPECT ?= fenice-init: root=tmpfs cgroup2=ok
 export BOOT_EXPECT BOOT_TIMEOUT
 
 cli:

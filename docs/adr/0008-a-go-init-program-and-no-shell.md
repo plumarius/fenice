@@ -21,7 +21,7 @@ runs the boot steps, and stays PID 1.
 ## Consequences
 
 - Every boot step is Go code in `internal/boot`, tested by `make test` in
-  QEMU. Later steps (root on tmpfs, the uplink, the clock) add to it.
+  QEMU. Later steps (the uplink, the clock) add to it.
 - Buildroot builds the program offline (`GOPROXY=off`) without a vendor
   folder, so `cmd/fenice-init` and `internal/boot` import only the standard
   library and the module's leaf packages. The layer test keeps them away from
@@ -29,7 +29,10 @@ runs the boot steps, and stays PID 1.
 - If PID 1 exits, the kernel panics. `fenice-init` never returns, catches
   every signal (catching, not ignoring, so the programs it starts get the
   default actions back), and collects orphaned processes. It collects every
-  child, so a boot step that needs its child's exit status waits for it
-  before that.
+  child with one wait for any child, which takes the exit status that
+  `exec.Cmd.Wait` needs (`Wait` then fails with `ECHILD`). So `fenice-init`
+  starts each child with `boot.Reaper.Start`, which hands the status to the
+  code that started the child, and never calls `exec.Cmd.Run`, `Output` or
+  `Wait` (#40).
 - Debug builds (#41) need their own way to start a shell, because BusyBox
   init no longer runs.
