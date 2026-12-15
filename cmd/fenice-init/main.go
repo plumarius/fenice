@@ -175,7 +175,9 @@ func writeSysctls(health *boot.Health) {
 // built-in command line has ipv6.disable_ipv6=1, and the sysctl table adds
 // a second layer.
 func checkIPv6(health *boot.Health) {
-	n, err := boot.IPv6Addresses("/proc/net/if_inet6")
+	// One line per address.
+	b, err := os.ReadFile("/proc/net/if_inet6")
+	n := strings.Count(string(b), "\n")
 	switch {
 	case err != nil:
 		health.Set("ipv6", "", err)

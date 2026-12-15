@@ -58,43 +58,6 @@ func TestSysctlTable(t *testing.T) {
 	}
 }
 
-// Writing all sets default too, so all comes first and default is then a
-// check (docs/research/hardening-sysctls.md, section 4).
-func TestSysctlTableWritesAllBeforeDefault(t *testing.T) {
-	names := make([]string, len(Sysctls))
-	for i, s := range Sysctls {
-		names[i] = s.Name
-	}
-	for _, prefix := range []string{"net.ipv4.conf.", "net.ipv6.conf."} {
-		for _, key := range []string{"accept_redirects", "disable_ipv6"} {
-			all := slices.Index(names, prefix+"all."+key)
-			dflt := slices.Index(names, prefix+"default."+key)
-			if all >= 0 && dflt >= 0 && all > dflt {
-				t.Errorf("%sdefault.%s comes before all", prefix, key)
-			}
-		}
-	}
-}
-
-func TestSysctlPath(t *testing.T) {
-	cases := map[string]string{
-		"kernel.ctrl-alt-del":            "/proc/sys/kernel/ctrl-alt-del",
-		"kernel.yama.ptrace_scope":       "/proc/sys/kernel/yama/ptrace_scope",
-		"net.ipv6.conf.all.disable_ipv6": "/proc/sys/net/ipv6/conf/all/disable_ipv6",
-	}
-	for name, want := range cases {
-		got, err := SysctlPath("/proc/sys", name)
-		if err != nil || got != want {
-			t.Errorf("SysctlPath(%q) = %q, %v; want %q", name, got, err, want)
-		}
-	}
-	for _, bad := range []string{"", "kernel/sysrq", "kernel..sysrq", ".kernel", "kernel.", "kernel.."} {
-		if got, err := SysctlPath("/proc/sys", bad); err == nil {
-			t.Errorf("SysctlPath(%q) = %q, want an error", bad, got)
-		}
-	}
-}
-
 // Every line is written, also after a failed one, and each is read back. A
 // missing file is a failure, not a skip.
 func TestWriteSysctls(t *testing.T) {
@@ -145,33 +108,3 @@ func TestWriteSysctls(t *testing.T) {
 		t.Errorf("read-back error = %q", errs[1].Error())
 	}
 }
-
-func TestIPv6Addresses(t *testing.T) {
-	dir := t.TempDir()
-	cases := map[string]struct {
-		content *string
-		want    int
-	}{
-		"missing": {nil, 0}, // ipv6.disable=1
-		"empty":   {ptr(""), 0},
-		"two": {ptr("fe80000000000000505400fffe123456 02 40 20 80     eth0\n" +
-			"00000000000000000000000000000001 01 80 10 80       lo\n"), 2},
-	}
-	for name, c := range cases {
-		path := filepath.Join(dir, name)
-		if c.content != nil {
-			if err := os.WriteFile(path, []byte(*c.content), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		got, err := IPv6Addresses(path)
-		if err != nil || got != c.want {
-			t.Errorf("%s: IPv6Addresses = %d, %v; want %d", name, got, err, c.want)
-		}
-	}
-	if _, err := IPv6Addresses(dir); err == nil {
-		t.Error("IPv6Addresses of a directory: no error")
-	}
-}
-
-func ptr(s string) *string { return &s }

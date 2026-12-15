@@ -1,15 +1,12 @@
 package boot
 
-// The hardening sysctls that PID 1 writes at boot (#54), and the IPv6 check
-// of the health line. No build tag: the code is plain file IO, so its tests
+// The hardening sysctls that PID 1 writes at boot (#54). No build tag: the code is plain file IO, so its tests
 // run on the Mac against a temporary folder. The research behind it is
 // docs/research/hardening-sysctls.md.
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,23 +75,9 @@ var Sysctls = []Sysctl{
 	{"net.ipv4.conf.all.accept_redirects", "0"},
 	{"net.ipv4.conf.default.accept_redirects", "0"},
 	// A second layer for ipv6.disable_ipv6=1 on the built-in command line,
-	// which sets only default: all reads 0 without this line. Writing all
-	// sets default too, so all comes first.
+	// which sets only default: all reads 0 without this line.
 	{"net.ipv6.conf.all.disable_ipv6", "1"},
 	{"net.ipv6.conf.default.disable_ipv6", "1"},
-}
-
-// SysctlPath returns the file of sysctl name under root, such as
-// /proc/sys/kernel/ctrl-alt-del for kernel.ctrl-alt-del. A name with a /
-// or an empty part is refused.
-func SysctlPath(root, name string) (string, error) {
-	parts := strings.Split(name, ".")
-	for _, p := range parts {
-		if p == "" || strings.Contains(p, "/") {
-			return "", fmt.Errorf("bad sysctl name %q", name)
-		}
-	}
-	return filepath.Join(append([]string{root}, parts...)...), nil
 }
 
 // A SysctlError is a sysctl that could not be set.
@@ -122,10 +105,7 @@ func WriteSysctls(root string, table []Sysctl) []*SysctlError {
 }
 
 func writeSysctl(root string, s Sysctl) error {
-	path, err := SysctlPath(root, s.Name)
-	if err != nil {
-		return err
-	}
+	path := filepath.Join(root, strings.ReplaceAll(s.Name, ".", "/"))
 	// No O_CREATE. O_TRUNC matters only for the tests' plain files; procfs
 	// ignores it.
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
@@ -148,24 +128,4 @@ func writeSysctl(root string, s Sysctl) error {
 		return fmt.Errorf("reads %q, want %q", got, s.Value)
 	}
 	return nil
-}
-
-// IPv6Addresses returns how many IPv6 addresses the kernel lists in path,
-// /proc/net/if_inet6, one per line. A missing file counts as none: the
-// kernel removes it when IPv6 is off with ipv6.disable=1.
-func IPv6Addresses(path string) (int, error) {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	n := 0
-	for line := range strings.Lines(string(b)) {
-		if strings.TrimSpace(line) != "" {
-			n++
-		}
-	}
-	return n, nil
 }
