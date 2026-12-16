@@ -22,35 +22,6 @@ import (
 // off now, so tracefs and kprobe events are gone (files_linux_amd64.go), and
 // no try here reaches LOCKDOWN_KPROBES.
 
-// tryIopl raises the I/O privilege level to 3, which gives a process every
-// I/O port (LOCKDOWN_IOPORT). Without lockdown it works, in this child only.
-// iopl gives EPERM without CAP_SYS_RAWIO too, so the try checks it first.
-// With X86_IOPL_IOPERM off (#29) the call does not exist and gives ENOSYS:
-// then this proof needs a new try.
-func tryIopl() error {
-	status, err := os.ReadFile("/proc/self/status")
-	if err != nil {
-		return err
-	}
-	if err := wantCap(string(status), capSysRawio); err != nil {
-		return fmt.Errorf("control: %w", err)
-	}
-	_, _, e := syscall.RawSyscall(syscall.SYS_IOPL, 3, 0, 0)
-	return wantErrno(errnoOf(e), syscall.EPERM)
-}
-
-// tryMSRWrite writes 7 bytes to MSR 0 of CPU 0 (LOCKDOWN_MSR). msr_write
-// checks lockdown first. Without lockdown it gives EINVAL, because an MSR
-// write is a multiple of 8 bytes, so it never writes an MSR.
-func tryMSRWrite() error {
-	fd, err := syscall.Open("/dev/cpu/0/msr", syscall.O_WRONLY|syscall.O_CLOEXEC, 0)
-	if err != nil {
-		return fmt.Errorf("control: open /dev/cpu/0/msr: %w", err)
-	}
-	_, err = syscall.Pwrite(fd, make([]byte, 7), 0)
-	return errors.Join(wantErrno(err, syscall.EPERM), syscall.Close(fd))
-}
-
 // tryPCIConfigWrite writes 0 bytes to the config space of the first PCI
 // device in /proc/bus/pci (LOCKDOWN_PCI_ACCESS). proc_bus_pci_write checks
 // lockdown before it looks at the size, so without lockdown it writes

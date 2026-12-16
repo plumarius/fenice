@@ -195,18 +195,19 @@ func TestJudgeASLR(t *testing.T) {
 func TestJudgeFilesystems(t *testing.T) {
 	// Parts of /proc/filesystems from a fenice kernel and an Ubuntu kernel.
 	const fenice = "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tcgroup2\n"
-	const ubuntu = "nodev\tsysfs\nnodev\tproc\nnodev\ttracefs\n\text4\n"
+	const ubuntu = "nodev\tsysfs\nnodev\tproc\nnodev\ttracefs\n\text4\nnodev\tbinfmt_misc\n"
 	tests := []struct {
-		name, data, want string
+		name, data, fs, want string
 	}{
-		{"fenice", fenice, ""},
-		{"ubuntu", ubuntu, "got tracefs"},
-		{"no proc", "nodev\tsysfs\n", "control: proc is not in /proc/filesystems"},
+		{"fenice", fenice, "tracefs", ""},
+		{"ubuntu", ubuntu, "tracefs", "got tracefs"},
+		{"ubuntu binfmt_misc", ubuntu, "binfmt_misc", "got binfmt_misc"},
+		{"no proc", "nodev\tsysfs\n", "tracefs", "control: proc is not in /proc/filesystems"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := ""
-			if err := judgeFilesystems([]byte(tt.data)); err != nil {
+			if err := judgeFilesystems([]byte(tt.data), tt.fs); err != nil {
 				got = err.Error()
 			}
 			if got != tt.want {
@@ -249,6 +250,7 @@ func TestWantCap(t *testing.T) {
 	const root = "Name:\tfenice-proof\nCapEff:\t000001ffffffffff\n"
 	const noRawio = "Name:\tfenice-proof\nCapEff:\t000001fffffdffff\n"
 	const user = "Name:\tfenice-proof\nCapEff:\t0000000000000000\n"
+	capSysRawio := capability{17, "CAP_SYS_RAWIO"}
 	tests := []struct {
 		name, status string
 		c            capability

@@ -175,8 +175,8 @@ CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT=y
 CONFIG_HARDENED_USERCOPY=y
 
 # Lockdown in confidentiality mode, from early boot: root cannot change the
-# running kernel or read kernel memory (for example through MSR writes,
-# iopl or perf). The kernel has no module loader at all (see MODULES).
+# running kernel or read kernel memory (for example through PCI config
+# writes or perf). The kernel has no module loader at all (see MODULES).
 CONFIG_SECURITY_LOCKDOWN_LSM=y
 CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y
 CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY=y
@@ -222,6 +222,30 @@ CONFIG_PANIC_ON_OOPS=y
 # terminal with TIOCSTI.
 # CONFIG_LDISC_AUTOLOAD is not set
 # CONFIG_LEGACY_TIOCSTI is not set
+
+# Interfaces that nothing on the Host uses, from the kernel-hardening-checker
+# review (#29, docs/research/kernel-hardening-check.md). Most need EXPERT.
+# Linux AIO: Firecracker's block device uses sync I/O or io_uring (off).
+# CONFIG_AIO is not set
+# rseq: Go and Firecracker (musl) never register one.
+# CONFIG_RSEQ is not set
+# CONFIG_CACHESTAT_SYSCALL is not set
+# No LDT, so no 16-bit segments either; Go uses no LDT.
+# CONFIG_MODIFY_LDT_SYSCALL is not set
+# CONFIG_X86_16BIT is not set
+# No port I/O from user space; lockdown refused it, now the calls are gone.
+# CONFIG_X86_IOPL_IOPERM is not set
+# /dev/cpu/*/msr and /dev/cpu/*/cpuid. KVM handles the MSRs of a guest
+# without them.
+# CONFIG_X86_MSR is not set
+# CONFIG_X86_CPUID is not set
+# CONFIG_BINFMT_MISC is not set
+# The sit driver adds a tunnel device, sit0, to every network namespace.
+# CONFIG_IPV6_SIT is not set
+# No core dumps: one of Firecracker would hold guest memory.
+# CONFIG_COREDUMP is not set
+# Writes through /proc/pid/mem keep the page protections, also for root.
+CONFIG_PROC_MEM_NO_FORCE=y
 
 # Microcode (decision 27). The early loader must be there. A Board for real
 # hardware names its CPU's file in CONFIG_EXTRA_FIRMWARE in its own

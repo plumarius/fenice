@@ -56,11 +56,8 @@ var stock = map[string]string{
 	// Ubuntu builds devices, freezer, net_cls and net_prio in.
 	"/proc/cgroups lists no v1-only controller": "fails",
 	// The runner has no lockdown: the /dev/mem proof shows that root opens
-	// it. So root gets: iopl works, the MSR write gives EINVAL (7 bytes; CI
-	// loads the msr module), the PCI write gives 0, the perf event opens,
-	// and the parameter write works.
-	"iopl(3) as root -> EPERM":                         "fails",
-	"MSR write as root -> EPERM":                       "fails",
+	// it. So root gets: the PCI write gives 0, the perf event opens, and the
+	// parameter write works.
 	"PCI config write as root -> EPERM":                "fails",
 	"perf REGS_INTR as root -> EPERM":                  "fails",
 	"hardware module parameter write as root -> EPERM": "fails",
@@ -100,6 +97,22 @@ var stock = map[string]string{
 	// The runner is a VM with no IOMMU.
 	"every PCI device is in an IOMMU group of type DMA": "fails",
 	"kernel log says DMAR-IR: Enabled IRQ remapping":    "fails",
+	// Ubuntu has these calls: io_setup gives EFAULT (NULL), rseq EINVAL
+	// (length 0), cachestat EBADF (fd -1), modify_ldt 0 (reads no bytes),
+	// and iopl works in the child. CI loads msr, cpuid, binfmt_misc and sit,
+	// which Ubuntu builds as modules; Ubuntu has core dumps and the
+	// traditional /proc/pid/mem.
+	"io_setup -> ENOSYS":                                      "fails",
+	"rseq -> ENOSYS":                                          "fails",
+	"cachestat -> ENOSYS":                                     "fails",
+	"modify_ldt -> ENOSYS":                                    "fails",
+	"iopl(3) as root -> ENOSYS":                               "fails",
+	"/sys/class/msr -> ENOENT":                                "fails",
+	"/sys/class/cpuid -> ENOENT":                              "fails",
+	"/proc/filesystems lists no binfmt_misc":                  "fails",
+	"/sys/class/net/sit0 -> ENOENT":                           "fails",
+	"/proc/sys/kernel/core_pattern -> ENOENT":                 "fails",
+	"write through /proc/self/mem to a read-only page -> EIO": "fails",
 	// Ubuntu clears memory on alloc but not on free.
 	"kernel log says heap alloc:on, heap free:on": "fails",
 	"spectre_v1 file says Mitigation":             "same: Ubuntu has the mitigations on too",
