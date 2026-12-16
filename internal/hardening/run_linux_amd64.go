@@ -34,12 +34,13 @@ var run = map[string]try{
 	// loader in a virtual machine. Real on the laptop.
 	"microcode reload file -> ENOENT": {inInit,
 		tryGone("/sys/devices/system/cpu/microcode/reload", "/sys/devices/system/cpu")},
-	"/proc/cgroups lists no v1-only controller": {inInit, tryCgroups},
-	"iopl(3) as root -> EPERM":                  {asRoot, tryIopl},
-	"MSR write as root -> EPERM":                {asRoot, tryMSRWrite},
-	"PCI config write as root -> EPERM":         {asRoot, tryPCIConfigWrite},
-	"perf REGS_INTR as root -> EPERM":           {asRoot, tryPerfRegsIntr},
-	"tracefs open as root -> EPERM":             {asRoot, tryTracefs},
+	"/proc/cgroups lists no v1-only controller":        {inInit, tryCgroups},
+	"iopl(3) as root -> EPERM":                         {asRoot, tryIopl},
+	"MSR write as root -> EPERM":                       {asRoot, tryMSRWrite},
+	"PCI config write as root -> EPERM":                {asRoot, tryPCIConfigWrite},
+	"perf REGS_INTR as root -> EPERM":                  {asRoot, tryPerfRegsIntr},
+	"perf kprobe as root -> EPERM":                     {asRoot, tryPerfKprobe},
+	"hardware module parameter write as root -> EPERM": {asRoot, tryHWParam},
 }
 
 // System call numbers that the syscall package lacks, from the kernel's

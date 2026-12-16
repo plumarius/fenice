@@ -61,7 +61,8 @@ var Proofs = []Proof{
 	{Name: "MSR write as root -> EPERM", Covers: []string{"CONFIG_SECURITY_LOCKDOWN_LSM"}},
 	{Name: "PCI config write as root -> EPERM", Covers: []string{"CONFIG_SECURITY_LOCKDOWN_LSM"}},
 	{Name: "perf REGS_INTR as root -> EPERM", Covers: []string{"CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY"}},
-	{Name: "tracefs open as root -> EPERM", Covers: []string{"CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY"}},
+	{Name: "perf kprobe as root -> EPERM", Covers: []string{"CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY"}},
+	{Name: "hardware module parameter write as root -> EPERM", Covers: []string{"CONFIG_SECURITY_LOCKDOWN_LSM"}},
 }
 
 // Exceptions holds every item without a proof. Hardening starts as
@@ -112,7 +113,7 @@ var Exceptions = map[string]Exception{
 	"CONFIG_SLAB_MERGE_DEFAULT":              Pending(87),
 	"CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT": Pending(87),
 	"CONFIG_HARDENED_USERCOPY":               Pending(87),
-	"CONFIG_SECURITY_LOCKDOWN_LSM_EARLY":     NoProof("it only starts lockdown earlier in the boot, and nothing in the running kernel shows when it started; check-kernel-config holds it"),
+	"CONFIG_SECURITY_LOCKDOWN_LSM_EARLY":     NoProof("it starts lockdown earlier in the boot and keeps lsm= from dropping it; nothing in the running kernel shows either, so check-kernel-config holds it"),
 	"CONFIG_SECURITY_YAMA":                   Pending(87),
 	"CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE":      Pending(87),
 	"CONFIG_MAGIC_SYSRQ_SERIAL":              Pending(87),

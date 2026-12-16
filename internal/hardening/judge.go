@@ -123,11 +123,11 @@ func judgeCgroups(data []byte) error {
 // capSysRawio is the bit of CAP_SYS_RAWIO in a capability set.
 const capSysRawio = 17
 
-// wantCap is nil when the CapEff line of a /proc/self/status text has the
-// bit. A try that a missing capability refuses with the same error as the
-// hardening, such as iopl, checks it first: else the proof would hold for
-// the wrong reason.
-func wantCap(status string, bit uint, name string) error {
+// wantRawio is nil when the CapEff line of a /proc/self/status text has
+// CAP_SYS_RAWIO. iopl refuses a process without it with EPERM, the same
+// error as lockdown, so that try checks it first: else the proof would hold
+// for the wrong reason.
+func wantRawio(status string) error {
 	for line := range strings.Lines(status) {
 		value, ok := strings.CutPrefix(line, "CapEff:")
 		if !ok {
@@ -136,12 +136,12 @@ func wantCap(status string, bit uint, name string) error {
 		value = strings.TrimSpace(value)
 		caps, err := strconv.ParseUint(value, 16, 64)
 		if err != nil {
-			return fmt.Errorf("need %s, CapEff is %q: %w", name, value, err)
+			return fmt.Errorf("need CAP_SYS_RAWIO, CapEff is %q: %w", value, err)
 		}
-		if caps&(1<<bit) == 0 {
-			return fmt.Errorf("need %s, CapEff is %s", name, value)
+		if caps&(1<<capSysRawio) == 0 {
+			return fmt.Errorf("need CAP_SYS_RAWIO, CapEff is %s", value)
 		}
 		return nil
 	}
-	return fmt.Errorf("need %s, no CapEff line", name)
+	return errors.New("need CAP_SYS_RAWIO, no CapEff line")
 }
