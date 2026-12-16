@@ -519,6 +519,39 @@ Never let the VM choose how the secret is formatted: Fly tokenizer's `fmt`
 parameter let a client learn the secret bit by bit
 ([GHSA-f28g-86hc-823q](https://github.com/superfly/tokenizer/security/advisories/GHSA-f28g-86hc-823q)) [docs].
 
+**Match the whole value, never replace text inside it.** A find-and-replace
+of the placeholder inside the header lets the VM choose every byte around
+the token, which is the same mistake as Fly's `fmt`:
+
+```
+Authorization: Bearer <p> <p>                -> the token sent twice
+Authorization: Bearer x<p>y                  -> the token inside bytes the VM chose
+Authorization: Basic base64("<p>:<p>")       -> the token in the username field too
+```
+
+So each secret has a short fixed list of exact forms. The VM's value must
+equal one of them, and then the proxy writes the whole new value itself:
+
+```go
+v := r.Header.Values("Authorization")
+switch {
+case len(v) != 1:
+    return refuse(400) // zero or several Authorization headers
+case v[0] == "Bearer "+s.Placeholder || v[0] == "token "+s.Placeholder:
+    out.Header.Set("Authorization", "Bearer "+s.Token)
+case isBasic(v[0], s.BasicUser, s.Placeholder): // exactly user:placeholder
+    out.Header.Set("Authorization", basic(s.BasicUser, s.Token))
+case strings.Contains(v[0], s.Placeholder) || basicContains(v[0], s.Placeholder):
+    return refuse(400) // the placeholder in a form not on the list
+default:
+    out.Header.Del("Authorization") // a credential the VM made up: removed
+}
+```
+
+The proxy checks the decoded value only for the one encoding the form
+itself uses (Basic's base64). It does not look for other encodings: those
+cannot match a listed form, so they never get the token.
+
 ### 6.4 Names and addresses
 
 Rule: **the proxy resolves the SNI itself, checks every address, and dials
@@ -818,6 +851,7 @@ marked "test VM" run in the M02 test VM.
 | 24 | A secret goes only to its own hosts | in allowlist mode, SNI and `Host` both `attacker.example`, with `Authorization: Bearer <placeholder>` and with `Authorization: Basic base64(x:<placeholder>)`: the fake upstream receives the placeholder unchanged, never the token; the same for `evil.github.com`, which Name Constraints allow but the host list does not |
 | 25 | Credential-creating paths are refused | `POST /user/keys`, `POST /repos/o/r/keys` and `POST /gists` to `api.github.com`, also spelled `/USER/keys`, `//user/keys`, `/user/keys/` and `/user%2Fkeys`: 403 from the proxy, and the fake upstream is never called |
 | 26 | Tokens are scoped | CI or `fenice create`: the token minted for a VM has no administration, keys or gists permission; a test with a real token in the test VM gets 403 or 404 from GitHub for `POST /user/keys` |
+| 27 | The token goes only into a listed form | `Bearer <p> <p>`, `Bearer x<p>y`, lowercase `bearer <p>`, `Basic base64(<p>:<p>)`, `Basic` with another user name, two `Authorization` headers: 400, and the fake upstream is never called; `Bearer <p>`, `token <p>` and the exact Basic form: upstream receives byte for byte the value the proxy built, and no other header holds the token |
 
 ## 11. Proposed issues (not filed)
 
@@ -829,7 +863,7 @@ None of these is in PLAN.md today. Milestones are my suggestion.
    before the M05 token flow is built, or M10 next to the allowlist ADR if
    credentials stay in the VM.
 2. **Prototype the proxy on the Go standard library**, with rules 1 to 14
-   and 16, 17, 20, 21, 23, 24, 25 of section 10 as CI tests. Milestone: after the
+   and 16, 17, 20, 21, 23, 24, 25, 27 of section 10 as CI tests. Milestone: after the
    ADR; "later" if the ADR says no.
 3. **nftables: refuse UDP 443 and TCP 853 from VMs, and accept the proxy
    port only for redirected connections** (rules 18 and 19). Part of the
@@ -859,6 +893,9 @@ None of these is in PLAN.md today. Milestones are my suggestion.
   and `POST /gists` with a fine-grained token (section 6.8): from memory of
   GitHub's REST documentation, not checked against it and not run. Rule 26
   checks them before anything depends on them.
+- The exact `Authorization` forms `gh` and `git` send (section 6.3), in
+  particular the user name in git's Basic form. The code sketch has a
+  `BasicUser` field for it; the rule 22 run would show the real value.
 - Which GitHub paths `gh` and `git` need (decision 8): not measured. The
   proxy's request log from the rule 22 run would list them.
 - The test scripts and raw outputs are in the session scratchpad
