@@ -31,8 +31,13 @@ func NoProof(reason string) Exception { return Exception{reason} }
 // Pending and then deletes this function.
 func Pending(issue int) Exception { return Exception{fmt.Sprintf("pending #%d", issue)} }
 
-// Proofs is empty until #87 adds them.
-var Proofs []Proof
+// Proofs is the table of proofs. Each name says the try and the expected
+// failure; the code is in run_linux_amd64.go.
+var Proofs = []Proof{
+	{Name: "finit_module -> ENOSYS", Covers: []string{"CONFIG_MODULES"}},
+	{Name: "int 0x80 -> SIGSEGV", Covers: []string{"CONFIG_IA32_EMULATION"}},
+	{Name: "syslog as non-root -> EPERM", Covers: []string{"kernel.dmesg_restrict"}},
+}
 
 // Exceptions holds every item without a proof. Hardening starts as
 // Pending(87); a reason for NotHardening repeats rules.txt in short.
@@ -75,7 +80,6 @@ var Exceptions = map[string]Exception{
 	"CONFIG_CGROUP_NET_PRIO":                        Pending(87),
 	"CONFIG_NET_CLS_CGROUP":                         Pending(87),
 	"CONFIG_BPF_SYSCALL":                            Pending(87),
-	"CONFIG_MODULES":                                Pending(87),
 	"CONFIG_IP_NF_IPTABLES":                         Pending(87),
 	"CONFIG_IP6_NF_IPTABLES":                        Pending(87),
 	"CONFIG_NETFILTER_XTABLES":                      Pending(87),
@@ -91,7 +95,6 @@ var Exceptions = map[string]Exception{
 	"CONFIG_DEBUG_FS":                               Pending(87),
 	"CONFIG_BLK_DEV_IO_TRACE":                       Pending(87),
 	"CONFIG_LEGACY_VSYSCALL_NONE":                   Pending(87),
-	"CONFIG_IA32_EMULATION":                         Pending(87),
 	"CONFIG_EFI_HANDOVER_PROTOCOL":                  Pending(87),
 	"CONFIG_EFI_MIXED":                              Pending(87),
 	"CONFIG_EFI_RUNTIME_MAP":                        Pending(87),
@@ -122,7 +125,6 @@ var Exceptions = map[string]Exception{
 	"cmdline:noinitrd":                              Pending(87),
 	"cmdline:ipv6.disable_ipv6=1":                   Pending(87),
 	"kernel.kptr_restrict":                          Pending(87),
-	"kernel.dmesg_restrict":                         Pending(87),
 	"kernel.perf_event_paranoid":                    Pending(87),
 	"kernel.sysrq":                                  Pending(87),
 	"kernel.panic_on_oops":                          Pending(87),
