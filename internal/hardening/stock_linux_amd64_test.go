@@ -50,6 +50,16 @@ var stock = map[string]string{
 	"/sys/firmware/efi/runtime-map -> ENOENT": "fails",
 	// Ubuntu builds devices, freezer, net_cls and net_prio in.
 	"/proc/cgroups lists no v1-only controller": "fails",
+	// The runner has no lockdown: the /dev/mem proof shows that root opens
+	// it. So root gets: iopl works, the MSR write gives EINVAL (7 bytes; CI
+	// loads the msr module), the PCI write gives 0, the perf event opens,
+	// the kprobe gives EINVAL (address 0), and the parameter write works.
+	"iopl(3) as root -> EPERM":                         "fails",
+	"MSR write as root -> EPERM":                       "fails",
+	"PCI config write as root -> EPERM":                "fails",
+	"perf REGS_INTR as root -> EPERM":                  "fails",
+	"perf kprobe as root -> EPERM":                     "fails",
+	"hardware module parameter write as root -> EPERM": "fails",
 	"/sys/module/kvm_amd -> ENOENT": "same: Ubuntu builds kvm_amd as a module, " +
 		"which the runner loads only on an AMD CPU",
 	"microcode reload file -> ENOENT": "same: the kernel turns off the microcode " +
@@ -72,9 +82,11 @@ func TestEveryProofFailsOnAStockKernel(t *testing.T) {
 			}
 			err := runOne(p.Name, run, startChild(r))
 			switch {
-			case err != nil && strings.HasPrefix(err.Error(), "control: ") && os.Getenv("CI") != "":
+			case err != nil && strings.HasPrefix(err.Error(), "control: ") &&
+				os.Getenv("CI") != "" && os.Geteuid() == 0:
 				// The try never ran, so a typing mistake in its path would
-				// go unseen.
+				// go unseen. Only as root: as a user that is not root, many
+				// tries stop early, as they must.
 				t.Errorf("a control failed, not the try: %v", err)
 				return
 			case err != nil:
