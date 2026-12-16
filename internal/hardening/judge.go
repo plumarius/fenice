@@ -120,6 +120,26 @@ func judgeCgroups(data []byte) error {
 	return nil
 }
 
+// judgeFilesystems reads /proc/filesystems, which lists every file system
+// type the kernel knows, one per line: "nodev", a tab, and the name. With
+// TRACING off, tracefs is not built, so it is not there. proc is the
+// control.
+func judgeFilesystems(data []byte) error {
+	listed := map[string]bool{}
+	lines := bufio.NewScanner(bytes.NewReader(data))
+	for lines.Scan() {
+		_, name, _ := bytes.Cut(lines.Bytes(), []byte("\t"))
+		listed[string(name)] = true
+	}
+	if !listed["proc"] {
+		return errors.New("control: proc is not in /proc/filesystems")
+	}
+	if listed["tracefs"] {
+		return errors.New("got tracefs")
+	}
+	return nil
+}
+
 // capSysRawio is the bit of CAP_SYS_RAWIO in a capability set.
 const capSysRawio = 17
 

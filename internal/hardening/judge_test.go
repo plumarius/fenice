@@ -123,6 +123,30 @@ func TestJudgeCgroups(t *testing.T) {
 	}
 }
 
+func TestJudgeFilesystems(t *testing.T) {
+	// Parts of /proc/filesystems from a fenice kernel and an Ubuntu kernel.
+	const fenice = "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tcgroup2\n"
+	const ubuntu = "nodev\tsysfs\nnodev\tproc\nnodev\ttracefs\n\text4\n"
+	tests := []struct {
+		name, data, want string
+	}{
+		{"fenice", fenice, ""},
+		{"ubuntu", ubuntu, "got tracefs"},
+		{"no proc", "nodev\tsysfs\n", "control: proc is not in /proc/filesystems"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ""
+			if err := judgeFilesystems([]byte(tt.data)); err != nil {
+				got = err.Error()
+			}
+			if got != tt.want {
+				t.Errorf("judgeFilesystems = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestWantRawio(t *testing.T) {
 	// CapEff lines from /proc/self/status: root, and root without
 	// CAP_SYS_RAWIO (bit 17).

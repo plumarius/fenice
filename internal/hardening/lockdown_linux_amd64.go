@@ -1,13 +1,11 @@
 package hardening
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"syscall"
 	"unsafe"
 )
@@ -20,7 +18,9 @@ import (
 //
 // No try mounts tracefs: under lockdown the kernel never pins tracefs, and
 // unmounting it frees its root inode as a tracefs inode, which it is not.
-// That oopses the kernel in tracefs_destroy_inode (Linux 6.18).
+// That oopses the kernel in tracefs_destroy_inode (Linux 6.18). TRACING is
+// off now, so tracefs and kprobe events are gone (files_linux_amd64.go), and
+// no try here reaches LOCKDOWN_KPROBES.
 
 // tryIopl raises the I/O privilege level to 3, which gives a process every
 // I/O port (LOCKDOWN_IOPORT). Without lockdown it works, in this child only.
@@ -113,23 +113,6 @@ func tryPerfRegsIntr() error {
 	binary.LittleEndian.PutUint64(attr[24:], perfSampleRegsInt)
 	binary.LittleEndian.PutUint64(attr[96:], 1) // sample_regs_intr: AX; perf_reg_validate refuses 0
 	return perfOpen(attr)
-}
-
-// tryPerfKprobe opens a perf kprobe event (LOCKDOWN_KPROBES, refused only in
-// confidentiality mode). This is the way to kprobes that does not go
-// through tracefs. __register_trace_kprobe checks lockdown first. The
-// kprobe has no function and address 0 (config1 and config2 are 0), so
-// without lockdown register_kprobe gives EINVAL and nothing is probed.
-func tryPerfKprobe() error {
-	data, err := os.ReadFile("/sys/bus/event_source/devices/kprobe/type")
-	if err != nil {
-		return fmt.Errorf("control: %w", err)
-	}
-	typ, err := strconv.ParseUint(string(bytes.TrimSpace(data)), 10, 32)
-	if err != nil {
-		return fmt.Errorf("control: kprobe type: %w", err)
-	}
-	return perfOpen(perfAttr(uint32(typ)))
 }
 
 // hwParam is a module parameter marked as a hardware setting
