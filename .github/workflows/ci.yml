@@ -36,6 +36,8 @@ jobs:
       - run: |
           CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/hardening.test" ./internal/hardening
           cd internal/hardening
+          # The reason each proof fails on the stock kernel, in the log.
+          "$RUNNER_TEMP/hardening.test" -test.run Stock -test.v
           sudo "$RUNNER_TEMP/hardening.test" -test.run DropsEveryPrivilege -test.v
 
   lint:

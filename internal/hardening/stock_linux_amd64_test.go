@@ -12,7 +12,7 @@ import (
 // such as the Ubuntu kernel of the CI runner, as a user that is not root:
 //
 //	fails        the try runs and the proof fails, as it must
-//	same: why    the stock kernel has the same hardening, so the proof holds
+//	same: why    the proof holds on the stock kernel too, for the reason why
 //
 // A proof that cannot fail proves nothing. This test runs every "fails"
 // proof on the stock kernel and wants it to fail. It also catches a wrong
@@ -34,6 +34,23 @@ var stock = map[string]string{
 	"swapon -> ENOSYS":          "fails",
 	// Ubuntu keeps the vsyscall page in mode XONLY, so the call returns.
 	"call vsyscall page -> SIGSEGV": "fails",
+	// As a user that is not root, mknod gives EPERM.
+	"open char 1:1 (mem) -> ENXIO":  "fails",
+	"open char 1:4 (port) -> ENXIO": "fails",
+	// Ubuntu has these files.
+	"/proc/kcore -> ENOENT":                   "fails",
+	"/proc/bootconfig -> ENOENT":              "fails",
+	"/sys/kernel/kexec_loaded -> ENOENT":      "fails",
+	"/sys/power/disk -> ENOENT":               "fails",
+	"/sys/firmware/efi/runtime-map -> ENOENT": "fails",
+	// As a user that is not root, mount gives EPERM.
+	"mount debugfs -> ENODEV": "fails",
+	// Ubuntu builds devices, freezer, net_cls and net_prio in.
+	"/proc/cgroups lists no v1-only controller": "fails",
+	"/sys/module/kvm_amd -> ENOENT": "same: Ubuntu builds kvm_amd as a module, " +
+		"which the runner loads only on an AMD CPU",
+	"microcode reload file -> ENOENT": "same: the kernel turns off the microcode " +
+		"loader in a virtual machine, such as the runner",
 }
 
 func TestEveryProofFailsOnAStockKernel(t *testing.T) {
@@ -50,7 +67,14 @@ func TestEveryProofFailsOnAStockKernel(t *testing.T) {
 			case what != "fails":
 				t.Fatalf("stock entry %q: want fails, or same: and a reason", what)
 			}
-			if err := runOne(p.Name, run, startChild(r)); err != nil {
+			err := runOne(p.Name, run, startChild(r))
+			switch {
+			case err != nil && strings.HasPrefix(err.Error(), "control: ") && os.Getenv("CI") != "":
+				// The try never ran, so a typing mistake in its path would
+				// go unseen.
+				t.Errorf("a control failed, not the try: %v", err)
+				return
+			case err != nil:
 				t.Logf("fails as it must: %v", err)
 				return
 			}

@@ -8,15 +8,32 @@ import (
 // run holds the code of each proof in Proofs, by name, and where it runs.
 // x86-64 only: some tries are system call numbers and assembly.
 var run = map[string]try{
-	"finit_module -> ENOSYS":        {inInit, tryFinitModule},
-	"int 0x80 -> SIGSEGV":           {mustCrash, func() error { int80(); return nil }},
-	"syslog as non-root -> EPERM":   {asNobody, trySyslog},
-	"kexec_load -> ENOSYS":          {inInit, tryKexecLoad},
-	"kexec_file_load -> ENOSYS":     {inInit, tryKexecFileLoad},
-	"io_uring_setup -> ENOSYS":      {inInit, tryIOUringSetup},
-	"bpf -> ENOSYS":                 {inInit, tryBPF},
-	"swapon -> ENOSYS":              {inInit, trySwapon},
-	"call vsyscall page -> SIGSEGV": {mustCrash, func() error { callVsyscall(); return nil }},
+	"finit_module -> ENOSYS":             {inInit, tryFinitModule},
+	"int 0x80 -> SIGSEGV":                {mustCrash, func() error { int80(); return nil }},
+	"syslog as non-root -> EPERM":        {asNobody, trySyslog},
+	"kexec_load -> ENOSYS":               {inInit, tryKexecLoad},
+	"kexec_file_load -> ENOSYS":          {inInit, tryKexecFileLoad},
+	"io_uring_setup -> ENOSYS":           {inInit, tryIOUringSetup},
+	"bpf -> ENOSYS":                      {inInit, tryBPF},
+	"swapon -> ENOSYS":                   {inInit, trySwapon},
+	"call vsyscall page -> SIGSEGV":      {mustCrash, func() error { callVsyscall(); return nil }},
+	"open char 1:1 (mem) -> ENXIO":       {inInit, tryCharDevice(1, 1)},
+	"open char 1:4 (port) -> ENXIO":      {inInit, tryCharDevice(1, 4)},
+	"/proc/kcore -> ENOENT":              {inInit, tryGone("/proc/kcore", "/proc/version")},
+	"/proc/bootconfig -> ENOENT":         {inInit, tryGone("/proc/bootconfig", "/proc/version")},
+	"mount debugfs -> ENODEV":            {inInit, tryDebugfs},
+	"/sys/kernel/kexec_loaded -> ENOENT": {inInit, tryGone("/sys/kernel/kexec_loaded", "/sys/kernel")},
+	"/sys/power/disk -> ENOENT":          {inInit, tryGone("/sys/power/disk", "/sys/power/state")},
+	"/sys/firmware/efi/runtime-map -> ENOENT": {inInit,
+		tryGone("/sys/firmware/efi/runtime-map", "/sys/firmware/efi")},
+	// kvm_amd is built in on a kernel that has it, so its parameters show
+	// in /sys/module even on an Intel CPU.
+	"/sys/module/kvm_amd -> ENOENT": {inInit, tryGone("/sys/module/kvm_amd", "/sys/module/kvm_intel")},
+	// Weak in QEMU and on the CI runner: the kernel turns off the microcode
+	// loader in a virtual machine. Real on the laptop.
+	"microcode reload file -> ENOENT": {inInit,
+		tryGone("/sys/devices/system/cpu/microcode/reload", "/sys/devices/system/cpu")},
+	"/proc/cgroups lists no v1-only controller": {inInit, tryCgroups},
 }
 
 // System call numbers that the syscall package lacks, from the kernel's
