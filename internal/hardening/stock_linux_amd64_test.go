@@ -97,6 +97,12 @@ var stock = map[string]string{
 		"which the runner loads only on an AMD CPU",
 	"microcode reload file -> ENOENT": "same: the kernel turns off the microcode " +
 		"loader in a virtual machine, such as the runner",
+	// Ubuntu builds KVM with SMM, Xen and Hyper-V emulation, and kvm_intel
+	// and kvm_amd with nested on, and the runner has /dev/kvm.
+	"KVM_SMI on a vCPU -> ENOTTY":               "fails",
+	"KVM_XEN_HVM_CONFIG on a VM -> ENOTTY":      "fails",
+	"KVM_GET_SUPPORTED_HV_CPUID -> EINVAL":      "fails",
+	"KVM_GET_SUPPORTED_CPUID has no VMX or SVM": "fails",
 }
 
 func TestEveryProofFailsOnAStockKernel(t *testing.T) {

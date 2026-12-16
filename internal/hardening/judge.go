@@ -6,6 +6,7 @@ package hardening
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"strconv"
@@ -250,4 +251,38 @@ func wantCap(status string, c capability) error {
 		return nil
 	}
 	return fmt.Errorf("need %s, no CapEff line", c.name)
+}
+
+// struct kvm_cpuid_entry2 from arch/x86/include/uapi/asm/kvm.h: function,
+// index, flags, eax, ebx, ecx, edx and 3 words of padding.
+const (
+	kvmCPUIDEntrySize = 40
+	kvmCPUIDEntryECX  = 20     // the offset of ecx
+	cpuidECXVMX       = 1 << 5 // leaf 1: Intel's VMX
+	cpuidECXSVM       = 1 << 2 // leaf 0x80000001: AMD's SVM
+)
+
+// judgeNoNested reads the entries of KVM_GET_SUPPORTED_CPUID and wants
+// neither VMX (leaf 1) nor SVM (leaf 0x80000001) in ECX: a guest with one
+// of them could run VMs of its own. Leaf 1 must be there.
+func judgeNoNested(entries []byte) error {
+	sawLeaf1 := false
+	for e := entries; len(e) >= kvmCPUIDEntrySize; e = e[kvmCPUIDEntrySize:] {
+		ecx := binary.LittleEndian.Uint32(e[kvmCPUIDEntryECX:])
+		switch binary.LittleEndian.Uint32(e) {
+		case 1:
+			sawLeaf1 = true
+			if ecx&cpuidECXVMX != 0 {
+				return errors.New("a guest can have VMX")
+			}
+		case 0x80000001:
+			if ecx&cpuidECXSVM != 0 {
+				return errors.New("a guest can have SVM")
+			}
+		}
+	}
+	if !sawLeaf1 {
+		return errors.New("control: no CPUID leaf 1")
+	}
+	return nil
 }

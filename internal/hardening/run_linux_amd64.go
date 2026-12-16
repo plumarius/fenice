@@ -64,6 +64,12 @@ var run = map[string]try{
 	"O_CREAT open of a FIFO of another user in a sticky group folder -> EACCES": {asRoot, withFixture("check: fifo")},
 	"setuid from root -> not dumpable":                                          {asRoot, trySuidDumpable},
 	"clone(CLONE_NEWUSER) as non-root -> EINVAL":                                {asNobody, tryUserNamespace},
+	// With no /dev/kvm, as in QEMU on the Mac, the KVM proofs hold: nothing
+	// can reach KVM. The health line says kvm=no then.
+	"KVM_SMI on a vCPU -> ENOTTY":               {asRoot, trySMI},
+	"KVM_XEN_HVM_CONFIG on a VM -> ENOTTY":      {asRoot, tryXenConfig},
+	"KVM_GET_SUPPORTED_HV_CPUID -> EINVAL":      {asRoot, tryHypervCPUID},
+	"KVM_GET_SUPPORTED_CPUID has no VMX or SVM": {asRoot, tryNestedCPUID},
 }
 
 // System call numbers that the syscall package lacks, from the kernel's
