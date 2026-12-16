@@ -34,14 +34,23 @@ Facts were checked in these sources, all at the pinned versions:
 - Firecracker and the jailer: the `v1.18.0` tag (source tarball) and the
   `firecracker-v1.18.0-x86_64.tgz` release (published 2026-11-09, SHA-256
   `1ac8eec8...623cd`, the same as the release's own sum file).
-- Linux: the 6.18.67 stable tree (the Host kernel). Some files came from the
-  `gregkh/linux` GitHub mirror at tag `v6.18.67` when git.kernel.org did
-  not answer; the links below point at git.kernel.org.
+- Linux: the 6.18.67 stable tree (the Host kernel). Some files were first
+  read from the `gregkh/linux` GitHub mirror at tag `v6.18.67`. Later
+  (#175) every cited file was downloaded again from git.kernel.org at
+  `v6.18.67`, and all 55 files were the same, byte for byte. Five line
+  ranges were then corrected.
 - Buildroot 2026.11 (tarball hash `55ca95e9...d616`, the one in the
   Makefile), with dnsmasq 2.93 and nftables 1.1.7 (hashes match Buildroot's
   `.hash` files).
-- Debian 13 packages: openssh `1:10.0p1-7+deb13u4`, systemd `257.13`.
-- e2fsprogs 1.47.2 man pages, the Go GC guide.
+- Debian 13 (13.8) packages: openssh `1:10.0p1-7+deb13u4`, systemd
+  `257.13-1~deb13u1`, e2fsprogs `1.47.2-3+b12`, ifupdown `0.8.44+deb13u1`,
+  dhcpcd `1:10.1.0-11+deb13u5`, mmdebstrap `1.5.7-1+deb13u1`. Versions and
+  priorities come from the trixie `main/binary-amd64/Packages` file, and
+  each downloaded file matched its SHA-256 in that file or in its `.dsc`.
+- e2fsprogs 1.47.2, the upstream version in Debian 13. Line numbers are
+  for the upstream tarball. Debian's patches change `mke2fs.c` only for
+  `-O verity` and `-E desc_size`, not the code read here.
+- The Go GC guide.
 
 Numbers marked "estimate" are not measured. Nothing in this note was
 measured on the laptop.
@@ -74,8 +83,11 @@ The main findings:
 - **A fresh ext4 can write hundreds of MiB after its first boot.** With
   lazy inode table init, the guest kernel zeroes the inode tables in the
   background. Firecracker has no write-zeroes command, so the guest writes
-  real zero blocks, and XFS allocates real blocks for each clone. Build the
-  base image with `lazy_itable_init=0` and check it with `dumpe2fs`.
+  real zero blocks, and XFS allocates real blocks for each clone. Lazy init
+  is the `mke2fs` default, and `resize2fs` on the Host is lazy too, because
+  the Host kernel has ext4. Build the base image with `lazy_itable_init=0`,
+  run `resize2fs` with `RESIZE2FS_FORCE_ITABLE_INIT=1`, and check both with
+  `dumpe2fs`.
 - **The Host zeroes all of its RAM at boot**, because `init_on_free` is on.
   Without `CONFIG_DEFERRED_STRUCT_PAGE_INIT`, one CPU does it for all 31 GB.
   With the option, the kernel does it on every CPU of the node in parallel,
@@ -266,6 +278,47 @@ kernel writes the DNS server to `/proc/net/pnp` in `resolv.conf` format
 (`ipconfig.c` lines 1335 to 1358), so a base image can have
 `/etc/resolv.conf -> /proc/net/pnp` and need no per-VM `resolv.conf`.
 
+**Does the Debian 13 image fight the `ip=` address?** No, not as Debian
+installs it. fenice does not name an `mmdebstrap` variant yet (PLAN.md
+only says "mmdebstrap script", and decision 31 lists packages). The
+default variant is `debootstrap`, which is the same as `important`: all
+`Essential: yes` packages plus every package with `Priority: required` or
+`important` (mmdebstrap(1), "VARIANTS"). In Debian 13 that set has these
+network packages:
+
+| Package | Priority | What it does to `eth0` |
+|---|---|---|
+| `ifupdown` | important | Nothing. `networking.service` is enabled and runs `ifup -a`, but the `/etc/network/interfaces` that the package writes has only `source /etc/network/interfaces.d/*`, and that directory is empty. The udev rule acts only on `allow-hotplug` interfaces. |
+| `dhcpcd-base` | important | Nothing. It ships the `dhcpcd` program and no systemd unit. |
+| `systemd` (with `systemd-networkd`) | important | Nothing. Debian's install script enables only `getty@tty1`, `remote-fs.target` and `systemd-pstore`, not `systemd-networkd`. |
+| `network-manager`, `systemd-resolved`, `netplan.io`, `isc-dhcp-client` | optional | Not installed. |
+
+The `minbase` variant (`required` only) has none of these, not even
+systemd, so its script must add `systemd-sysv` itself. With either
+variant, the address that the kernel set from `ip=` stays as it is.
+
+One case changes this: a first boot. On a first boot, systemd 257 enables
+every unit that its preset files allow (`src/core/manager.c` lines 1988 to
+2012, enable-only mode). Units with no preset rule are enabled too
+(`src/shared/install.c` lines 3486 to 3488). Debian ships upstream's
+`90-systemd.preset`, which says `enable systemd-networkd.service`,
+`enable systemd-networkd-wait-online.service` and
+`enable systemd-network-generator.service` (lines 26 to 28). The generator
+turns the kernel's `ip=` into a `.network` file, so `systemd-networkd`
+would set the same address, not a different one. But it is more work on
+the way to sshd, and `systemd-networkd-wait-online` may wait for a link
+that it does not manage. A boot is a first boot only when
+`/etc/machine-id` is missing or says `uninitialized`; an empty file is not
+a first boot (machine-id(5), "First Boot Semantics";
+`src/core/main.c` lines 2359 to 2368). `mmdebstrap` leaves an empty
+`/etc/machine-id` (`/usr/bin/mmdebstrap` lines 4216 to 4233), and the
+pre-boot step writes a real one, so neither is a first boot.
+
+Not checked: whether udev renames `eth0` after the kernel has set its
+address. A rename would keep the address, but a config file that names
+`eth0` would no longer match. Measure: `ip -br addr` and
+`systemctl is-enabled systemd-networkd networking` in a fresh VM.
+
 Do not add `cryptomgr.notests`. It skips the crypto self-tests
 (`kernel-parameters.txt` line 1136), which the CI config runs
 (`CONFIG_CRYPTO_SELFTESTS=y`, line 3172). The gain is small and the test is
@@ -316,13 +369,66 @@ How much? With the default `inode_ratio = 16384` and `inode_size = 256`
 (`misc/mke2fs.conf.in` lines 6 and 7), a 12 GiB file system has 786,432
 inodes, so 192 MiB of inode tables. If the guest zeroes them, each clone
 gets about 192 MiB of new blocks and the IO right after its first boot
-(estimate from the defaults). The fix is to make the Base image with
-`mkfs.ext4 -E lazy_itable_init=0,lazy_journal_init=0`, and to grow each
-clone to its disk size before the first boot. Measure: `dumpe2fs -h` and
-`dumpe2fs | grep -c ITABLE_ZEROED` on a fresh clone, and `du` of the clone
-file before and one minute after the first boot. It is not verified whether
-`resize2fs` zeroes the inode tables of the groups it adds; the same `dumpe2fs`
-check answers it.
+(estimate from the defaults).
+
+What `mke2fs` does when the option is absent (e2fsprogs 1.47.2,
+`misc/mke2fs.c`):
+
+- The default is lazy: `lazy_itable_init = 1` on any kernel from 2.6.37,
+  or when `/sys/fs/ext4/features/lazy_itable_init` exists. Then
+  `mke2fs.conf` may change it (lines 2489 to 2503). Debian's
+  `mke2fs.conf` does not set it. The journal default is the other way:
+  `lazy_journal_init` is 0 unless set (lines 2505 to 2507).
+- There is one exception. If the target is a regular file of known size,
+  `mke2fs` first "discards" it with `fallocate(PUNCH_HOLE)`, and for a
+  regular file it trusts that the holes read as zeros
+  (`lib/ext2fs/unix_io.c` lines 752 to 771 and 1340 to 1349). Then it
+  sets `itable_zeroed` and marks every group `ITABLE_ZEROED`
+  (`mke2fs.c` lines 3219 to 3231, and lines 439 to 443). The guest
+  kernel then has nothing to zero. This does not happen when `mke2fs`
+  creates the file itself (the size is then 0, lines 2083 to 2101), or
+  with `-E nodiscard`.
+- With `lazy_itable_init=0`, `mke2fs` zeroes the inode tables with
+  `ext2fs_zero_blocks2()`, which on a regular file tries
+  `fallocate(ZERO_RANGE)` and then `fallocate(PUNCH_HOLE)` before it
+  writes zeros (`lib/ext2fs/mkjournal.c` lines 187 to 190;
+  `unix_io.c` lines 1372 to 1389). So the build stays fast and the file
+  stays sparse.
+
+What `resize2fs` does with the groups it adds (`resize/resize2fs.c`):
+
+- It is lazy when `/sys/fs/ext4/features/lazy_itable_init` exists on the
+  machine that runs it, unless the environment has
+  `RESIZE2FS_FORCE_ITABLE_INIT` (lines 940 to 943).
+  `RESIZE2FS_FORCE_LAZY_ITABLE_INIT` forces lazy.
+- When lazy, it marks the new groups `INODE_UNINIT` but not
+  `ITABLE_ZEROED` (lines 964 to 971), and skips the zeroing (lines 1171
+  to 1179). The guest kernel then zeroes those groups after its first
+  boot.
+- When not lazy, it zeroes each new inode table with
+  `ext2fs_zero_blocks2()` (lines 1199 to 1206), so with `fallocate` on a
+  regular file.
+- The Host kernel has ext4: `CONFIG_EXT4_FS=y` is in `x86_64_defconfig`
+  (line 233), which both Boards use, and fenice's fragments do not turn
+  it off. ext4 creates `/sys/fs/ext4/features/lazy_itable_init` at init
+  (`fs/ext4/sysfs.c` lines 317, 337 and 616 to 632). So `resize2fs` on
+  the Host is lazy by default.
+
+**This changes the recommendation.** Growing a clone on the Host with a
+plain `resize2fs` leaves the new groups to the guest, so most of the 192
+MiB comes back. The fix:
+
+```
+mkfs.ext4 -E lazy_itable_init=0,lazy_journal_init=0 base.img   # Base image
+RESIZE2FS_FORCE_ITABLE_INIT=1 resize2fs clone.img 12G           # each clone
+```
+
+`feniced` runs `resize2fs` with a fixed environment, so it can set the
+variable. Measure: `dumpe2fs -h` and `dumpe2fs | grep -c ITABLE_ZEROED` on
+a fresh clone (it must equal the group count), and `du` of the clone file
+before and one minute after the first boot. Not checked: how much space
+XFS gives a reflinked file for `fallocate(ZERO_RANGE)`; the `du` check
+shows it.
 
 ### Guest userspace: systemd and sshd
 
@@ -348,17 +454,26 @@ Facts from Debian 13's `openssh` package (`1:10.0p1-7+deb13u4`):
 Facts from systemd 257:
 
 - A first boot is a boot where `/etc/machine-id` is missing or contains
-  `uninitialized` (machine-id(5), "First Boot Semantics").
+  `uninitialized` (machine-id(5), "First Boot Semantics"). An empty file
+  is not a first boot: systemd then mounts a random transient id over it
+  and writes that id to disk later (same section; `src/core/main.c` lines
+  2359 to 2368).
 - On a first boot, systemd initializes the machine id and "preset[s] all
   units, enabling or disabling them according to the systemd.preset(5)
   settings" (systemd.unit(5), `ConditionFirstBoot=`).
 
-So the plan to empty `/etc/machine-id` in each clone (from
-`docs/research/similar-projects.md`) turns every VM's first boot into a
-"first boot": presets run, and `sshd-keygen.service` makes an RSA key before
-sshd may start. Better: write a fresh random machine id (32 hex characters)
-in the pre-boot step. Each VM still gets its own id, and the first boot is a
-normal boot. In the Base image, also mask `sshd-keygen.service` and set
+So a clone with a missing `/etc/machine-id`, or one that says
+`uninitialized`, has a "first boot": presets run (which also enables
+`systemd-networkd`, see "Guest kernel command line"), and
+`sshd-keygen.service` makes an RSA key before sshd may start. An empty
+`/etc/machine-id` does not do this. `mmdebstrap` leaves exactly that empty
+file in the image (`/usr/bin/mmdebstrap` lines 4216 to 4233), so the plan
+from `docs/research/similar-projects.md` to empty the file would give each
+VM its own id without a first boot. (An earlier version of this note said
+the opposite; that was wrong.) Writing a fresh random machine id (32 hex
+characters) in the pre-boot step is still better: the Host knows the id,
+the first boot is a normal boot, and no transient id must be written back
+to disk. In the Base image, also mask `sshd-keygen.service` and set
 `HostKey /etc/ssh/ssh_host_ed25519_key` in an `sshd_config.d` file, so sshd
 looks for no other key. The Host makes the Ed25519 key in Go
 (`crypto/ed25519`), which takes microseconds.
@@ -376,9 +491,25 @@ do not block boot; they only add load after it.
 ### Entropy
 
 - The guest kernel trusts RDRAND by default (`trust_cpu = true`,
-  `drivers/char/random.c` line 813). Firecracker's x86 CPUID code does not
-  remove RDRAND (no match for `rdrand` in `src/vmm/src/cpu_config/`;
-  inference). So the guest's random number generator should be ready early
+  `drivers/char/random.c` line 813). In `random_init_early()` it fills the
+  pool from RDSEED or RDRAND and credits those bits when `trust_cpu` is set
+  (lines 857 to 892).
+- Firecracker passes RDRAND to the guest. It starts from KVM's
+  `KVM_GET_SUPPORTED_CPUID` (`src/vmm/src/arch/x86_64/kvm.rs` lines 55 to
+  57; `arch/x86_64/mod.rs` lines 206 and 207), and KVM reports RDRAND
+  (leaf 1 ECX bit 30) and RDSEED (leaf 7 EBX bit 18) when the host CPU has
+  them (`arch/x86/kvm/cpuid.c` lines 833, 868, 904 and 921). Firecracker's
+  CPUID normalization changes leaf 1 ECX bits 15, 24 and 31 only, and leaf
+  7 EBX bits 6 and 13 only (`src/vmm/src/cpu_config/x86_64/cpuid/normalize.rs`
+  lines 244 to 252; `cpuid/intel/normalize.rs` lines 194 and 195;
+  `cpuid/amd/normalize.rs` changes neither). So without a CPU template the
+  guest gets both RDRAND and RDSEED from the i7-9850H.
+- The static CPU templates (C3, T2, T2S, T2CL, T2A) keep RDRAND (bit 30
+  is outside their leaf 1 ECX filter) but clear RDSEED (bit 18 is in
+  their leaf 7 EBX filter with value 0), for example
+  `static_cpu_templates/t2s.rs` lines 55 to 58 and 109 to 112. fenice
+  plans no CPU template. With a template, RDRAND alone still credits the
+  pool. So the guest's random number generator should be ready early
   without help.
 - Firecracker's boot time test still adds the virtio-rng device "to keep
   the guest from blocking on crng init" (`test_boottime.py` lines 127 and
@@ -398,7 +529,10 @@ do not block boot; they only add load after it.
 - Give the guest a complete `ip=` with `eth0` and `off`, `quiet`, and the
   i8042 arguments. Keep `console=ttyS0`.
 - Build the Base image with `lazy_itable_init=0,lazy_journal_init=0`, and
-  grow the clone before its first boot.
+  grow the clone before its first boot with
+  `RESIZE2FS_FORCE_ITABLE_INIT=1 resize2fs`.
+- Check in a fresh VM that nothing in the Base image changes the address
+  that `ip=` set.
 - Add the virtio-rng device with a rate limiter.
 - Start Firecracker with `--config-file`.
 
@@ -406,7 +540,7 @@ do not block boot; they only add load after it.
 
 - Do not remove the serial console to save time; use `quiet` and the rate
   limiter instead.
-- Do not empty `/etc/machine-id` in clones.
+- Do not delete `/etc/machine-id` in clones or write `uninitialized` to it.
 - Do not run `debugfs`, `e2fsck` or `resize2fs` on a disk a guest has used.
 - Do not add `cryptomgr.notests`, `favordynmods` or
   `kvm.nx_huge_pages=never` for boot time without a measurement that shows
@@ -440,11 +574,11 @@ do not block boot; they only add load after it.
   `linux/linux.mk` lines 416 to 422).
 - In the kernel, the "Built-in initramfs compression mode" choice has no
   `default` line, so Kconfig takes the first entry, gzip, although the help
-  says "If in doubt, select 'None'" (`usr/Kconfig` lines 110 to 132). For a
+  says "If in doubt, select 'None'" (`usr/Kconfig` lines 111 to 133). For a
   file ending in `.cpio`, the kernel compresses it with that choice
   (`usr/Makefile` lines 6 to 13, 30 to 34, 80 and 81). Then the whole kernel
   image, with the compressed initramfs inside, is compressed again
-  (`arch/x86/boot/compressed/Makefile` lines 136 to 156). The help for
+  (`arch/x86/boot/compressed/Makefile` lines 136 to 157). The help for
   "None" says the initramfs "will be compressed at a later stage anyways
   along with the rest of the kernel" (`usr/Kconfig`, `INITRAMFS_COMPRESSION_NONE`).
 - The kernel's own help on the methods: gzip is "a good balance"; zstd
@@ -454,7 +588,7 @@ do not block boot; they only add load after it.
   numbers in ms.
 - The initramfs is unpacked in the background while drivers probe
   (`initramfs_async=1` by default, `kernel-parameters.txt` lines 2417 to
-  2427; `init/initramfs.c` lines 594 to 599 and 780 to 787). It still has
+  2427; `init/initramfs.c` lines 594 to 599 and 782 to 788). It still has
   to finish before `/init` runs.
 
 So: `CONFIG_INITRAMFS_COMPRESSION_NONE=y` and `BR2_LINUX_KERNEL_ZSTD=y`.
@@ -500,7 +634,7 @@ memory early and "the rest in parallel" (`mm/Kconfig` lines 1063 to 1077).
 The `pgdatinit` thread splits the work with `padata_do_multithreaded()`
 over as many threads as the node has CPUs, and it frees, so zeroes, the
 pages there (`mm/mm_init.c` lines 2139 to 2192). The kernel waits for it
-before it starts `/init` (`page_alloc_init_late()`, lines 2342 to 2353), and
+before it starts `/init` (`page_alloc_init_late()`, lines 2342 to 2356), and
 prints "node 0 deferred pages initialised in N ms" (line 2192).
 
 This keeps `init_on_free` exactly as it is; only the work is spread over
@@ -514,9 +648,33 @@ to `os/kernel/rules.txt` as a required `y`.
 
 - The 8250 serial console in 6.18 is a legacy console, not an nbcon console
   (no `nbcon` or `write_atomic` in `drivers/tty/serial/8250/8250_core.c`
-  or `8250_port.c`). A legacy console prints in the context of the code
-  that calls `printk()` (inference from the absence of a printing thread).
-  At 115200 baud a real UART sends about 11.5 KB/s, so 50 KB of boot
+  or `8250_port.c`). In 6.18, without `CONFIG_PREEMPT_RT`, a legacy
+  console prints in the context of the code that calls `printk()`
+  (`kernel/printk/`):
+  - `vprintk_emit()` stores the message, and then, when the flush type is
+    `legacy_direct`, disables preemption, takes the console lock with
+    `console_trylock_spinning()` and prints all pending records in
+    `console_unlock()` (`printk.c` lines 2391 to 2432 and 3360 to 3368).
+  - `legacy_direct` is the normal case. The flush type is `legacy_offload`
+    only when `is_printk_legacy_deferred()` is true: in an NMI, in a printk
+    safe section, while holding the printk CPU lock, or always under
+    PREEMPT_RT (`internal.h` lines 239 to 259; `printk_safe.c` lines 59 to
+    73). Messages from the scheduler (`LOGLEVEL_SCHED`) are offloaded too
+    (`printk.c` lines 2393 to 2398).
+  - An offloaded flush runs from an irq_work, so in interrupt context on
+    the same CPU, not in a thread (`printk.c` lines 4587 to 4601).
+  - If another context holds the console lock, that context prints the
+    message when it unlocks, or the new caller spins and takes over the
+    printing (`console_trylock_spinning()`, from line 1978).
+  - A legacy printing kthread (`pr/legacy`) exists only when
+    `force_legacy_kthread()` is true, and that is only under
+    `CONFIG_PREEMPT_RT` (`internal.h` lines 24 to 35; `printk.c` lines
+    3770 to 3789). Neither the Host config (`x86_64_defconfig` has
+    `CONFIG_PREEMPT_VOLUNTARY=y`, line 7) nor Firecracker's guest CI config
+    (`# CONFIG_PREEMPT_RT is not set`, line 131) has it.
+
+  So the task that calls `printk()` (or the interrupt right after it) pays
+  for every byte on the serial port. At 115200 baud a real UART sends about 11.5 KB/s, so 50 KB of boot
   messages would take about 4 s (arithmetic). QEMU does not slow its
   emulated UART like that, so `make test` will not show this cost.
 - Firecracker recommends `quiet loglevel=1` on the host command line,
@@ -679,10 +837,27 @@ Facts:
   (`docs/network-performance.md` lines 10 to 14 and 38 to 39).
 - The PCI transport "typically achieves higher throughput and lower latency
   for VirtIO devices" (`docs/kernel-policy.md` lines 158 to 163), with
-  `--enable-pci` (added in 1.13.0, `CHANGELOG.md` lines 421 to 426). Whether
-  it is still a developer preview in 1.18 is not in the source tree (the
-  release policy points at the GitHub roadmap). It also adds PCI emulation
-  that a guest can reach.
+  `--enable-pci` (added in 1.13.0, `CHANGELOG.md` lines 421 to 426). It
+  also adds PCI emulation that a guest can reach.
+- In 1.18 the PCI transport is not marked as a developer preview. The
+  release policy says a feature is in developer preview when the roadmap
+  or the release notes mark it (`docs/RELEASE_POLICY.md` lines 136 to 141).
+  The 1.13.0 entry that adds PCI has no such mark (`CHANGELOG.md` lines
+  421 to 426, and the same text in the GitHub release notes for v1.13.0).
+  Only PCI hotplug, added in 1.16.0, is a developer preview (`CHANGELOG.md`
+  lines 174 to 179; `README.md` lines 119 and 120;
+  `docs/device-hotplug.md` line 1). In the code, Firecracker logs a
+  `[DevPreview]` warning for hotplug and hot-unplug
+  (`src/vmm/src/lib.rs` lines 735 and 747) but not for `--enable-pci`
+  (`src/firecracker/src/main.rs` lines 278 to 280 and 398). The getting
+  started guide even suggests the PCI transport "as it yields higher
+  throughput and lower latency" (`docs/getting-started.md` lines 213 to
+  218). The roadmap itself (GitHub project 42) was not readable with the
+  token used.
+
+The recommendation below does not change: the reason not to switch is the
+uplink speed and the extra emulated device surface, not the preview
+status.
 
 What this means for fenice: the uplink is a USB adapter at 1 Gbit/s at
 best, behind a home internet line. Firecracker's network path is about 20
@@ -1050,10 +1225,13 @@ unless it says otherwise.
      "Freeing initrd memory" and "Run /init".
 6. **Base image without lazy init.** `mkfs.ext4 -E
    lazy_itable_init=0,lazy_journal_init=0`; grow each clone before its first
-   boot.
+   boot with `RESIZE2FS_FORCE_ITABLE_INIT=1 resize2fs`. Without that
+   variable, `resize2fs` on the Host is lazy (the Host kernel has ext4),
+   and the guest zeroes the new groups.
    - Gain: no background zeroing and no per-group `fsync` after first boot.
      Estimate for 12 GiB: up to 192 MiB less disk per VM.
-   - Cost: a slower Base image build, once.
+   - Cost: a slightly slower Base image build and clone step; on a regular
+     file both use `fallocate`, not real writes.
    - Measure: `dumpe2fs` group flags, `du` of a clone before and after its
      first boot, Firecracker's block `write_bytes`.
 7. **Jails on the data partition.** `--chroot-base-dir` on XFS, hard links
@@ -1142,7 +1320,9 @@ unless it says otherwise.
   Host kernel has no io_uring. The pre-boot list can add `/etc/machine-id`.
 - **`docs/research/similar-projects.md`:** its advice to empty
   `/etc/machine-id` in clones should become "write a fresh one" (section 1
-  above).
+  above). Its reason, "an empty machine-id makes Debian 13 run
+  `ssh-keygen -A` at first boot", is wrong: an empty file is not a first
+  boot. A missing file is.
 - **THREAT_MODEL.md section 7:** "Endless serial console output" can name
   Firecracker's serial rate limiter as the first layer, and a new row can
   cover a VM that fills the shared conntrack table.
@@ -1156,10 +1336,12 @@ unless it says otherwise.
    has only 3 GB.)
 3. How fast does the Dell firmware read the EFI file, and is zstd or lz4
    better for it? (FPDT on the laptop.)
-4. Does `resize2fs` zero the inode tables of the groups it adds, or does the
-   guest do it on first boot? (`dumpe2fs` on a grown clone.)
-5. Is the PCI transport still a developer preview in Firecracker 1.18?
-   (Ask upstream or read the roadmap.)
+4. Answered in the source (#175): `resize2fs` is lazy when the machine
+   that runs it has ext4, and the Host has it, so the guest zeroes the new
+   groups unless `RESIZE2FS_FORCE_ITABLE_INIT=1` is set (section 1, "First
+   boot of ext4"). The `dumpe2fs` check on a grown clone still confirms it.
+5. Answered (#175): the PCI transport is not marked as a developer preview
+   in 1.18; only PCI hotplug is (section 3, "Network device").
 6. Is the i7-9850H affected by iTLB multihit under the fenice kernel, and
    does the Host kernel have THP? (Health line or Hardware report.)
 7. What do halt polling and the energy hint cost in idle power and heat on
@@ -1175,20 +1357,47 @@ unless it says otherwise.
 
 - No number in this note was measured on the laptop or the test VM. Every
   "estimate" is arithmetic or judgement, and is marked.
-- The claim that a legacy 8250 console prints in the context of the
-  `printk()` caller is an inference from the missing nbcon code, not read
-  in `kernel/printk/`.
 - Whether the Dell's console is a framebuffer, and what it costs.
-- Whether Debian 13 built with `mmdebstrap` (the variant fenice uses)
-  installs a network manager that would fight the kernel's `ip=` address.
-- The default of `lazy_itable_init` when the option is absent:
-  `mke2fs.8` only says what an option without a value means.
-- That Firecracker passes RDRAND to the guest (no code that removes it was
-  found).
+- Whether Firecracker's roadmap (GitHub project 42) lists the PCI
+  transport as a developer preview. The token used cannot read GitHub
+  projects. The repository, the changelog and the release notes do not.
+- Whether udev renames `eth0` in the guest after the kernel has set its
+  address, and how much space XFS gives a reflinked file for
+  `fallocate(ZERO_RANGE)`. Both are measured in a VM, not read.
 - That moving `kvm-pit` works on 6.18 is read from the code and from
   Firecracker's docs; it was not tried.
 - Whether Rust's `std::io::copy` in the jailer uses `copy_file_range`; it
   does not matter for the size, only for the copy time.
+
+## Checked later (#175)
+
+These were in "Could not verify" and are now read in the source:
+
+- A legacy 8250 console prints in the context of the `printk()` caller,
+  unless the caller is in NMI, in a printk safe section, holds the printk
+  CPU lock, or logs from the scheduler; then an irq_work prints it. Only
+  `CONFIG_PREEMPT_RT` moves legacy printing into a kthread (section 2,
+  "Console output").
+- The default Debian 13 `mmdebstrap` variant installs `ifupdown` and
+  `systemd`, but nothing in it changes the `ip=` address. A first boot
+  would enable `systemd-networkd`, which would set the same address
+  (section 1, "Guest kernel command line").
+- `mke2fs` defaults to `lazy_itable_init=1`, except that it marks all
+  groups zeroed when it can punch holes in an existing image file. This
+  changes the recommendation for `resize2fs` (section 1, "First boot of
+  ext4").
+- Firecracker passes RDRAND, and without a CPU template also RDSEED, to
+  the guest (section 1, "Entropy").
+- The PCI transport is not a developer preview in 1.18 (section 3,
+  "Network device").
+- The kernel files first read from the `gregkh/linux` mirror are the same
+  as git.kernel.org at `v6.18.67`. Five line ranges were wrong and are
+  fixed: `mm/mm_init.c` 2342 to 2356, `usr/Kconfig` 111 to 133 and 111 to
+  229, `arch/x86/boot/compressed/Makefile` 133 to 157 (body 136 to 157),
+  `init/initramfs.c` 782 to 788.
+- While checking the network question, one more fact turned out wrong: an
+  empty `/etc/machine-id` is not a first boot in systemd 257 (section 1,
+  "Guest userspace").
 
 ## Sources
 
@@ -1233,6 +1442,20 @@ Firecracker v1.18.0 (base
 - `resources/seccomp/x86_64-unknown-linux-musl.json`: https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/resources/seccomp/x86_64-unknown-linux-musl.json
 - `tests/integration_tests/performance/test_boottime.py` lines 18 to 21, 127 to 128, 236 to 263: https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/tests/integration_tests/performance/test_boottime.py#L18-L21
 - Release `firecracker-v1.18.0-x86_64.tgz` (binary sizes): https://github.com/firecracker-microvm/firecracker/releases/tag/v1.18.0
+- `CHANGELOG.md` lines 174 to 179 (PCI hotplug is a developer preview): https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/CHANGELOG.md#L174-L179
+- `README.md` lines 119 and 120: https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/README.md#L119-L120
+- `docs/device-hotplug.md` line 1: https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/docs/device-hotplug.md#L1
+- `docs/getting-started.md` lines 213 to 218: https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/docs/getting-started.md#L213-L218
+- `src/firecracker/src/main.rs` lines 278 to 280 and 398: https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/src/firecracker/src/main.rs#L278-L280
+- `src/vmm/src/lib.rs` lines 735 and 747: https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/src/vmm/src/lib.rs#L735
+- `src/vmm/src/logger/mod.rs` lines 36 to 50 (`log_dev_preview_warning`): https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/src/vmm/src/logger/mod.rs#L36-L50
+- `src/vmm/src/arch/x86_64/kvm.rs` lines 55 to 57: https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/src/vmm/src/arch/x86_64/kvm.rs#L55-L57
+- `src/vmm/src/arch/x86_64/mod.rs` lines 206 and 207: https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/src/vmm/src/arch/x86_64/mod.rs#L206-L207
+- `src/vmm/src/cpu_config/x86_64/cpuid/normalize.rs` lines 244 to 252: https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/src/vmm/src/cpu_config/x86_64/cpuid/normalize.rs#L244-L252
+- `src/vmm/src/cpu_config/x86_64/cpuid/intel/normalize.rs` lines 194 and 195: https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/src/vmm/src/cpu_config/x86_64/cpuid/intel/normalize.rs#L194-L195
+- `src/vmm/src/cpu_config/x86_64/cpuid/amd/normalize.rs` lines 193 and 207: https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/src/vmm/src/cpu_config/x86_64/cpuid/amd/normalize.rs
+- `src/vmm/src/cpu_config/x86_64/static_cpu_templates/t2s.rs` lines 55 to 58 and 109 to 112 (the same filters in `c3.rs`, `t2.rs`, `t2cl.rs`, `t2a.rs`): https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/src/vmm/src/cpu_config/x86_64/static_cpu_templates/t2s.rs#L55-L58
+- GitHub release notes for v1.13.0 (PCI support, no preview mark): https://github.com/firecracker-microvm/firecracker/releases/tag/v1.13.0
 
 Linux 6.18.67 (all `?h=v6.18.67`, base URL
 `https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/`):
@@ -1248,7 +1471,7 @@ Linux 6.18.67 (all `?h=v6.18.67`, base URL
 - `Documentation/virt/kvm/halt-polling.rst` lines 7 to 20 and 138 to 154: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/Documentation/virt/kvm/halt-polling.rst?h=v6.18.67#n138
 - `arch/x86/Kconfig` lines 1056 to 1062: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/arch/x86/Kconfig?h=v6.18.67#n1056
 - `arch/x86/configs/x86_64_defconfig` lines 5, 43, 49, 262: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/arch/x86/configs/x86_64_defconfig?h=v6.18.67
-- `arch/x86/boot/compressed/Makefile` lines 133 to 154: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/arch/x86/boot/compressed/Makefile?h=v6.18.67#n133
+- `arch/x86/boot/compressed/Makefile` lines 133 to 157: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/arch/x86/boot/compressed/Makefile?h=v6.18.67#n133
 - `arch/x86/include/asm/kvm_host.h` line 73: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/arch/x86/include/asm/kvm_host.h?h=v6.18.67#n73
 - `arch/x86/kvm/i8254.c` line 753: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/arch/x86/kvm/i8254.c?h=v6.18.67#n753
 - `arch/x86/kvm/mmu/mmu.c` lines 7828 to 7855: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/arch/x86/kvm/mmu/mmu.c?h=v6.18.67#n7828
@@ -1262,18 +1485,25 @@ Linux 6.18.67 (all `?h=v6.18.67`, base URL
 - `fs/ext4/ialloc.c` lines 1608 to 1616: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/fs/ext4/ialloc.c?h=v6.18.67#n1608
 - `include/linux/blkdev.h` lines 1270 to 1278: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/include/linux/blkdev.h?h=v6.18.67#n1270
 - `init/Kconfig` lines 323 to 420 (kernel compression): https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/init/Kconfig?h=v6.18.67#n323
-- `init/initramfs.c` lines 594 to 599 and 780 to 787: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/init/initramfs.c?h=v6.18.67#n780
+- `init/initramfs.c` lines 594 to 599 and 782 to 788: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/init/initramfs.c?h=v6.18.67#n782
 - `kernel/cgroup/cgroup.c` lines 3021 to 3030: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/kernel/cgroup/cgroup.c?h=v6.18.67#n3021
 - `kernel/seccomp.c` lines 367 to 377: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/kernel/seccomp.c?h=v6.18.67#n367
 - `mm/Kconfig` lines 817 to 831 and 1063 to 1077: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/mm/Kconfig?h=v6.18.67#n1063
-- `mm/mm_init.c` lines 2139 to 2192, 2342 to 2353, 2637 to 2641: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/mm/mm_init.c?h=v6.18.67#n2139
+- `mm/mm_init.c` lines 2139 to 2192, 2342 to 2356, 2637 to 2641: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/mm/mm_init.c?h=v6.18.67#n2139
 - `mm/page_alloc.c` lines 1372, 1486 to 1487, 1647 to 1695: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/mm/page_alloc.c?h=v6.18.67#n1647
 - `net/ipv4/ipconfig.c` lines 86, 1335 to 1358, 1440 to 1535, 1756 to 1810: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/net/ipv4/ipconfig.c?h=v6.18.67#n1519
 - `net/netfilter/Kconfig` lines 62 to 68 and 522 to 528: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/net/netfilter/Kconfig?h=v6.18.67#n62
 - `net/netfilter/nf_conntrack_proto.c` line 585: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/net/netfilter/nf_conntrack_proto.c?h=v6.18.67#n585
 - `net/netfilter/nft_ct.c` line 520: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/net/netfilter/nft_ct.c?h=v6.18.67#n520
 - `net/netfilter/nft_log.c` lines 150 to 180: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/net/netfilter/nft_log.c?h=v6.18.67#n150
-- `usr/Kconfig` lines 110 to 215: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/usr/Kconfig?h=v6.18.67#n110
+- `usr/Kconfig` lines 111 to 229: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/usr/Kconfig?h=v6.18.67#n111
+- `kernel/printk/printk.c` lines 1978, 2391 to 2432, 3360 to 3368, 3770 to 3789, 4587 to 4601: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/kernel/printk/printk.c?h=v6.18.67#n2391
+- `kernel/printk/internal.h` lines 24 to 35 and 239 to 259: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/kernel/printk/internal.h?h=v6.18.67#n239
+- `kernel/printk/printk_safe.c` lines 59 to 73: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/kernel/printk/printk_safe.c?h=v6.18.67#n59
+- `arch/x86/kvm/cpuid.c` lines 833, 868, 904, 921: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/arch/x86/kvm/cpuid.c?h=v6.18.67#n833
+- `drivers/char/random.c` lines 857 to 892: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/drivers/char/random.c?h=v6.18.67#n857
+- `fs/ext4/sysfs.c` lines 317, 337, 616 to 632: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/fs/ext4/sysfs.c?h=v6.18.67#n616
+- `arch/x86/configs/x86_64_defconfig` lines 7 and 233: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/arch/x86/configs/x86_64_defconfig?h=v6.18.67
 - `usr/Makefile` lines 6 to 41 and 80 to 81: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/usr/Makefile?h=v6.18.67#n6
 
 Buildroot 2026.11 (base `https://gitlab.com/buildroot.org/buildroot/-/blob/2026.11/`):
@@ -1296,7 +1526,13 @@ Other projects:
   `doc/payload-expression.txt` line 937; `doc/nft.txt` lines 872 to 901.
 - e2fsprogs v1.47.2: `misc/mke2fs.8.in` lines 323 to 337, `misc/mke2fs.conf.in`
   lines 5 to 7, `debugfs/debugfs.8.in` lines 113 to 120, 616, 661, 726,
-  823: https://github.com/tytso/e2fsprogs/tree/v1.47.2
+  823: https://github.com/tytso/e2fsprogs/tree/v1.47.2. Code read in
+  Debian's `e2fsprogs_1.47.2.orig.tar.gz` (SHA-256 `6dcd67ff...6371f`, as in
+  `e2fsprogs_1.47.2-3.dsc`): `misc/mke2fs.c` lines 439 to 443, 2083 to
+  2101, 2489 to 2507, 3219 to 3231; `lib/ext2fs/unix_io.c` lines 752 to
+  771, 1340 to 1349, 1372 to 1389; `lib/ext2fs/mkjournal.c` lines 187 to
+  190; `resize/resize2fs.c` lines 940 to 943, 964 to 971, 1171 to 1179,
+  1199 to 1206: https://github.com/tytso/e2fsprogs/blob/v1.47.2/misc/mke2fs.c
 - Debian openssh `1:10.0p1-7+deb13u4`: `debian/rules` lines 209 to 213,
   `debian/systemd/ssh.service`, `debian/systemd/sshd-keygen.service`,
   `debian/openssh-server.postinst` lines 27 to 55 and 99:
@@ -1305,6 +1541,28 @@ Other projects:
   Semantics": https://www.freedesktop.org/software/systemd/man/257/machine-id.html;
   systemd.unit(5), `ConditionFirstBoot=`:
   https://www.freedesktop.org/software/systemd/man/257/systemd.unit.html
+- systemd 257.13 source (Debian's `systemd_257.13.orig.tar.gz`, SHA-256
+  `1eb7d5f9...dabe7`, as in the `.dsc`; Debian adds no patches):
+  `src/core/manager.c` lines 1988 to 2012, `src/core/main.c` lines 2359 to
+  2368, `src/shared/install.c` lines 3486 to 3488, `meson_options.txt`
+  lines 38 and 39, `man/machine-id.xml` lines 122 to 153:
+  https://github.com/systemd/systemd/blob/v257.13/src/core/manager.c
+- Debian `systemd_257.13-1~deb13u1_amd64.deb`:
+  `/usr/lib/systemd/system-preset/90-systemd.preset` lines 26 to 28;
+  `debian/systemd.postinst` lines 61 to 66:
+  https://sources.debian.org/src/systemd/257.13-1~deb13u1/debian/systemd.postinst
+- Debian 13.8 package index (`Priority` and `Version` fields):
+  https://deb.debian.org/debian/dists/trixie/main/binary-amd64/Packages.xz
+  (SHA-256 `be3d7d96...57412`, as in that `Release` file)
+- mmdebstrap `1.5.7-1+deb13u1`: mmdebstrap(1) "VARIANTS" and `--variant`;
+  `/usr/bin/mmdebstrap` lines 4216 to 4233:
+  https://sources.debian.org/src/mmdebstrap/1.5.7-1+deb13u1/
+- ifupdown `0.8.44+deb13u1`: `debian/postinst` lines 18 to 27,
+  `debian/rules` lines 26 to 30, `networking.service`, `80-ifupdown.rules`,
+  `ifupdown-hotplug` line 59:
+  https://sources.debian.org/src/ifupdown/0.8.44+deb13u1/debian/
+- dhcpcd-base `1:10.1.0-11+deb13u5`: the package's file list (no systemd
+  unit): https://packages.debian.org/trixie/amd64/dhcpcd-base/filelist
 - Go GC guide, "Suggested uses": https://go.dev/doc/gc-guide
 
 fenice (this repository, `origin/main` at `8bcdf1b`):
