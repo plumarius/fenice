@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && amd64
 
 // Command fenice-init is the Host's /init, PID 1. It runs the boot without a
 // shell (PLAN.md, must have 1; ADR 0008) and never exits: when PID 1 exits,
@@ -7,10 +7,11 @@
 // It runs in two stages. Stage 1, started by the kernel on rootfs, raises
 // the clock to the floor, moves the system to a tmpfs, and runs /init again
 // with the argument "stage2". Stage 2 mounts the kernel file systems, writes
-// the hardening sysctls, brings up the uplink with DHCP, starts SNTP once
-// the uplink has an address, and keeps running. When every check has a
-// result, it prints the health line, such as "fenice: HEALTHY root=tmpfs
-// ...", or "fenice: FAILED ..." with the checks that failed.
+// the hardening sysctls, tries what the hardening forbids (internal/
+// hardening), brings up the uplink with DHCP, starts SNTP once the uplink
+// has an address, and keeps running. When every check has a result, it
+// prints the health line, such as "fenice: HEALTHY root=tmpfs ...", or
+// "fenice: FAILED ..." with the checks that failed.
 package main
 
 import (
@@ -25,6 +26,7 @@ import (
 	"time"
 
 	"github.com/plumarius/fenice/internal/boot"
+	"github.com/plumarius/fenice/internal/hardening"
 	"github.com/plumarius/fenice/internal/version"
 )
 
@@ -39,7 +41,16 @@ var gettyPort string
 // health line fails it. fenice-init keeps trying after it.
 const uplinkDeadline = 30 * time.Second
 
+// hardeningDeadline makes sure the health line prints even when a proof
+// hangs. Each proof child has its own, shorter timeout.
+const hardeningDeadline = 60 * time.Second
+
 func main() {
+	// A proof child is fenice-init started again by PID 1 (internal/hardening).
+	// It runs one try and exits, before any step of PID 1.
+	if hardening.IsChild(os.Getpid(), os.Args) {
+		os.Exit(hardening.ChildMain(os.Args[2:]))
+	}
 	// A crash prints every goroutine on the console, not only the one that
 	// failed.
 	debug.SetTraceback("all")
@@ -49,7 +60,7 @@ func main() {
 	signals := boot.CatchSignals()
 	// The checks of the health line, in its order.
 	health := boot.NewHealth(func(line string) { _, _ = fmt.Fprintln(os.Stdout, line) },
-		"root", "cgroup2", "sysctl", "uplink", "ipv6", "clock", "kvm", "ucode")
+		"root", "cgroup2", "sysctl", "hardening", "uplink", "ipv6", "clock", "kvm", "ucode")
 	if len(os.Args) > 1 && os.Args[1] == stage2Arg {
 		stage2(signals, health)
 	}
@@ -95,6 +106,13 @@ func stage2(signals *boot.Signals, health *boot.Health) {
 	// revision the image carries. A failed read also gives none.
 	cpuinfo, _ := os.ReadFile("/proc/cpuinfo")
 	health.Set("ucode", boot.UcodeRevision(string(cpuinfo)), nil)
+
+	// After the sysctls, which some proofs test. In a goroutine: a proof
+	// child gives its exit status only to ReapForever, at the end.
+	go health.Guard("hardening", func() { proveHardening(health, reaper) })
+	time.AfterFunc(hardeningDeadline, func() {
+		health.FailIfPending("hardening", fmt.Errorf("no result after %v", hardeningDeadline))
+	})
 
 	if gettyPort != "" {
 		go health.Supervise("getty", func() { keepGetty(reaper, gettyPort) })
@@ -169,6 +187,26 @@ func writeSysctls(health *boot.Health) {
 		msgs[i] = err.Error()
 	}
 	health.Set("sysctl", "", errors.New(strings.Join(msgs, ", ")))
+}
+
+// proveHardening runs every proof of internal/hardening. Each failure gets
+// its own line, and the health line names every failed proof.
+func proveHardening(health *boot.Health, reaper *boot.Reaper) {
+	// The kernel prints a line for each crash try that it kills, such as
+	// "traps: exe[61] general protection fault".
+	say(fmt.Sprintf("hardening: %d proofs; kernel lines about a fault in exe are expected", len(hardening.Proofs)))
+	failures := hardening.Run(reaper)
+	if len(failures) == 0 {
+		say("hardening: every proof holds")
+		health.Set("hardening", "ok", nil)
+		return
+	}
+	msgs := make([]string, len(failures))
+	for i, f := range failures {
+		say("error: hardening: " + f.Error())
+		msgs[i] = f.Error()
+	}
+	health.Set("hardening", "", errors.New(strings.Join(msgs, ", ")))
 }
 
 // checkIPv6 reports ipv6=off when no interface has an IPv6 address. The
