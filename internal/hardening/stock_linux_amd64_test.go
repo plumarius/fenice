@@ -102,15 +102,20 @@ var stock = map[string]string{
 	// and iopl works in the child. CI loads msr, cpuid, binfmt_misc and sit,
 	// which Ubuntu builds as modules; Ubuntu has core dumps and the
 	// traditional /proc/pid/mem.
-	"io_setup -> ENOSYS":                                      "fails",
-	"rseq -> ENOSYS":                                          "fails",
-	"cachestat -> ENOSYS":                                     "fails",
-	"modify_ldt -> ENOSYS":                                    "fails",
-	"iopl(3) as root -> ENOSYS":                               "fails",
-	"/sys/class/msr -> ENOENT":                                "fails",
-	"/sys/class/cpuid -> ENOENT":                              "fails",
-	"/proc/filesystems lists no binfmt_misc":                  "fails",
-	"/sys/class/net/sit0 -> ENOENT":                           "fails",
+	"io_setup -> ENOSYS":                     "fails",
+	"rseq -> ENOSYS":                         "fails",
+	"cachestat -> ENOSYS":                    "fails",
+	"modify_ldt -> ENOSYS":                   "fails",
+	"iopl(3) as root -> ENOSYS":              "fails",
+	"/sys/class/msr -> ENOENT":               "fails",
+	"/sys/class/cpuid -> ENOENT":             "fails",
+	"/proc/filesystems lists no binfmt_misc": "fails",
+	"/sys/class/net/sit0 -> ENOENT":          "fails",
+	// Ubuntu has kprobes, and CI loads pcmcia_core, the PC Card core.
+	"/proc/sys/debug/kprobes-optimization -> ENOENT": "fails",
+	"/sys/class/pcmcia_socket -> ENOENT":             "fails",
+	// Ubuntu keeps the default, so root opens the mounted device.
+	"open a mounted loop device for writing as root -> EBUSY": "fails",
 	"/proc/sys/kernel/core_pattern -> ENOENT":                 "fails",
 	"write through /proc/self/mem to a read-only page -> EIO": "fails",
 	// Ubuntu clears memory on alloc but not on free.

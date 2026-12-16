@@ -32,7 +32,7 @@ jobs:
             tools/*/go.sum
       # Ubuntu builds these as modules. The stock kernel test, in make check
       # and as root below, needs them loaded: the proofs say they are gone.
-      - run: sudo modprobe -a msr cpuid binfmt_misc sit ip_tables
+      - run: sudo modprobe -a msr cpuid binfmt_misc sit ip_tables pcmcia_core msdos
       - run: make check
       # The privilege drop of a proof child needs root (internal/hardening),
       # and the stock kernel test runs as root, so that each try gets to its

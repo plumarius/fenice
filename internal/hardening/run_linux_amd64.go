@@ -53,13 +53,21 @@ var run = map[string]try{
 	"iopl(3) as root -> ENOSYS": {asRoot, tryNoSyscall(syscall.SYS_IOPL, 3)},
 	// class msr and cpuid are the drivers of /dev/cpu/*/msr and cpuid; mem
 	// (/dev/null and others) is always there.
-	"/sys/class/msr -> ENOENT":                                  {inInit, tryGone("/sys/class/msr", "/sys/class/mem")},
-	"/sys/class/cpuid -> ENOENT":                                {inInit, tryGone("/sys/class/cpuid", "/sys/class/mem")},
-	"/proc/filesystems lists no binfmt_misc":                    {inInit, tryFilesystems("binfmt_misc")},
-	"/sys/class/net/sit0 -> ENOENT":                             {inInit, tryGone("/sys/class/net/sit0", "/sys/class/net/lo")},
-	"/proc/sys/kernel/core_pattern -> ENOENT":                   {inInit, tryGone("/proc/sys/kernel/core_pattern", "/proc/sys/kernel/panic")},
-	"write through /proc/self/mem to a read-only page -> EIO":   {asRoot, tryProcMemForce},
-	"kernel log says heap alloc:on, heap free:on":               {inInit, tryMemAutoInit},
+	"/sys/class/msr -> ENOENT":                                {inInit, tryGone("/sys/class/msr", "/sys/class/mem")},
+	"/sys/class/cpuid -> ENOENT":                              {inInit, tryGone("/sys/class/cpuid", "/sys/class/mem")},
+	"/proc/filesystems lists no binfmt_misc":                  {inInit, tryFilesystems("binfmt_misc")},
+	"/sys/class/net/sit0 -> ENOENT":                           {inInit, tryGone("/sys/class/net/sit0", "/sys/class/net/lo")},
+	"/proc/sys/kernel/core_pattern -> ENOENT":                 {inInit, tryGone("/proc/sys/kernel/core_pattern", "/proc/sys/kernel/panic")},
+	"write through /proc/self/mem to a read-only page -> EIO": {asRoot, tryProcMemForce},
+	"kernel log says heap alloc:on, heap free:on":             {inInit, tryMemAutoInit},
+	// The sysctl comes with OPTPROBES, which every x86 kernel with KPROBES
+	// has (kernel/kprobes.c).
+	"/proc/sys/debug/kprobes-optimization -> ENOENT": {inInit,
+		tryGone("/proc/sys/debug/kprobes-optimization", "/proc/sys/kernel/panic")},
+	// The class of PC Card sockets, which pcmcia_core registers at boot, with
+	// or without a socket (drivers/pcmcia/cs.c).
+	"/sys/class/pcmcia_socket -> ENOENT":                        {inInit, tryGone("/sys/class/pcmcia_socket", "/sys/class/mem")},
+	"open a mounted loop device for writing as root -> EBUSY":   {asRoot, tryWriteMounted},
 	"active security modules are capability, lockdown and yama": {inInit, tryLSMs},
 	// The perf PMU for kprobes, which KPROBE_EVENTS in the FTRACE menu adds.
 	// software is the PMU of the software events, always there.
