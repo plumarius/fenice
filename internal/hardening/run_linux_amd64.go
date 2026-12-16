@@ -8,15 +8,26 @@ import (
 // run holds the code of each proof in Proofs, by name, and where it runs.
 // x86-64 only: some tries are system call numbers and assembly.
 var run = map[string]try{
-	"finit_module -> ENOSYS":      {inInit, tryFinitModule},
-	"int 0x80 -> SIGSEGV":         {mustCrash, func() error { int80(); return nil }},
-	"syslog as non-root -> EPERM": {asNobody, trySyslog},
+	"finit_module -> ENOSYS":        {inInit, tryFinitModule},
+	"int 0x80 -> SIGSEGV":           {mustCrash, func() error { int80(); return nil }},
+	"syslog as non-root -> EPERM":   {asNobody, trySyslog},
+	"kexec_load -> ENOSYS":          {inInit, tryKexecLoad},
+	"kexec_file_load -> ENOSYS":     {inInit, tryKexecFileLoad},
+	"io_uring_setup -> ENOSYS":      {inInit, tryIOUringSetup},
+	"bpf -> ENOSYS":                 {inInit, tryBPF},
+	"swapon -> ENOSYS":              {inInit, trySwapon},
+	"call vsyscall page -> SIGSEGV": {mustCrash, func() error { callVsyscall(); return nil }},
 }
 
 // System call numbers that the syscall package lacks, from the kernel's
 // arch/x86/entry/syscalls/syscall_64.tbl. A wrong number gives ENOSYS and
 // would look like a pass; the stock kernel test catches that.
-const sysFinitModule = 313
+const (
+	sysFinitModule   = 313
+	sysKexecFileLoad = 320
+	sysBPF           = 321
+	sysIOUringSetup  = 425
+)
 
 // errnoOf is nil for 0, so wantErrno sees a success as one.
 func errnoOf(e syscall.Errno) error {
@@ -49,3 +60,58 @@ func trySyslog() error {
 	_, err := syscall.Klogctl(sysSyslogReadAll, make([]byte, 64))
 	return wantErrno(err, syscall.EPERM)
 }
+
+// kexecUnknownFlag is a flag bit that no kernel knows. A kernel with KEXEC
+// answers root with EINVAL for it. With flags 0 the call would unload the
+// kexec image that is loaded.
+const kexecUnknownFlag = 0x8000
+
+// tryKexecLoad calls kexec_load with no segments and a flag that no kernel
+// knows. With KEXEC off the call does not exist. A kernel with it answers
+// root with EINVAL, or EPERM to a user that is not root.
+func tryKexecLoad() error {
+	_, _, e := syscall.RawSyscall6(syscall.SYS_KEXEC_LOAD, 0, 0, 0, kexecUnknownFlag, 0, 0)
+	return wantErrno(errnoOf(e), syscall.ENOSYS)
+}
+
+// tryKexecFileLoad loads a kernel from fd -1, with no command line. With
+// KEXEC_FILE off the call does not exist. A kernel with it answers root
+// with EBADF, or EPERM to a user that is not root.
+func tryKexecFileLoad() error {
+	_, _, e := syscall.RawSyscall6(sysKexecFileLoad, ^uintptr(0), ^uintptr(0), 0, 0, 0, 0)
+	return wantErrno(errnoOf(e), syscall.ENOSYS)
+}
+
+// tryIOUringSetup makes a ring with no parameters. With IO_URING off the
+// call does not exist. A kernel with it answers EFAULT, or EPERM when the
+// sysctl kernel.io_uring_disabled says so.
+func tryIOUringSetup() error {
+	_, _, e := syscall.RawSyscall(sysIOUringSetup, 1, 0, 0)
+	return wantErrno(errnoOf(e), syscall.ENOSYS)
+}
+
+// bpfProgLoad is BPF_PROG_LOAD.
+const bpfProgLoad = 5
+
+// tryBPF loads a BPF program with no attributes. With BPF_SYSCALL off the
+// call does not exist. A kernel with it answers root with EINVAL, or EPERM
+// to a user that is not root when kernel.unprivileged_bpf_disabled is set.
+func tryBPF() error {
+	_, _, e := syscall.RawSyscall(sysBPF, bpfProgLoad, 0, 0)
+	return wantErrno(errnoOf(e), syscall.ENOSYS)
+}
+
+// trySwapon turns on swap on /dev/null. With SWAP off the call does not
+// exist. A kernel with it answers root with EINVAL, because /dev/null
+// cannot be read page by page, or EPERM to a user that is not root.
+func trySwapon() error {
+	path := []byte("/dev/null\x00")
+	_, _, e := syscall.RawSyscall(syscall.SYS_SWAPON, uintptr(unsafe.Pointer(&path[0])), 0, 0)
+	return wantErrno(errnoOf(e), syscall.ENOSYS)
+}
+
+// callVsyscall calls time(NULL) in the vsyscall page at 0xffffffffff600400.
+// With LEGACY_VSYSCALL_NONE the page is not mapped and the kernel sends
+// SIGSEGV. A read of the page is not enough: in mode XONLY a read fails
+// too, but the call works. In crash_linux_amd64.s.
+func callVsyscall()
