@@ -11,7 +11,8 @@
 // hardening), brings up the uplink with DHCP, starts SNTP once the uplink
 // has an address, and keeps running. When every check has a result, it
 // prints the health line, such as "fenice: HEALTHY root=tmpfs ...", or
-// "fenice: FAILED ..." with the checks that failed.
+// "fenice: FAILED ..." with the checks that failed. Each line ends with the
+// time since the kernel started, such as "up=2.41s" (#156).
 package main
 
 import (
@@ -59,7 +60,7 @@ func main() {
 	syscall.Umask(0o027)
 	signals := boot.CatchSignals()
 	// The checks of the health line, in its order.
-	health := boot.NewHealth(func(line string) { _, _ = fmt.Fprintln(os.Stdout, line) },
+	health := boot.NewHealth(func(line string) { _, _ = fmt.Fprintln(os.Stdout, boot.WithUptime(line, boot.Uptime())) },
 		"root", "cgroup2", "sysctl", "hardening", "uplink", "ipv6", "clock", "kvm", "ucode")
 	if len(os.Args) > 1 && os.Args[1] == stage2Arg {
 		stage2(signals, health)
@@ -154,6 +155,7 @@ func checkMounts(health *boot.Health) {
 	if err := boot.ReopenConsole(); err != nil {
 		say("error: console: " + err.Error())
 	}
+	sayFirmwareTimes()
 	root, cgroup2, rootLine, err := boot.MountState()
 	if err != nil {
 		health.Set("root", "", fmt.Errorf("mount table: %w", err))
@@ -226,6 +228,18 @@ func checkIPv6(health *boot.Health) {
 	}
 }
 
+// sayFirmwareTimes prints the firmware's own record of the boot, when the
+// firmware has one (CONFIG_ACPI_FPDT). It needs /sys.
+func sayFirmwareTimes() {
+	line, err := boot.FirmwareTimes(os.DirFS(boot.FPDTBootDir))
+	switch {
+	case err != nil:
+		say("error: fpdt: " + err.Error())
+	case line != "":
+		say(line)
+	}
+}
+
 // raiseClock sets the clock to the floor when it is earlier, and says what
 // it found.
 func raiseClock() {
@@ -258,8 +272,9 @@ func keepGetty(reaper *boot.Reaper, port string) {
 	}
 }
 
-// say prints one line on the console. A failed write is dropped: PID 1
-// has no other place to report it.
+// say prints one line on the console, with the time since the kernel
+// started (#156). A failed write is dropped: PID 1 has no other place to
+// report it.
 func say(line string) {
-	_, _ = fmt.Fprintln(os.Stdout, "fenice-init: "+line)
+	_, _ = fmt.Fprintln(os.Stdout, boot.WithUptime("fenice-init: "+line, boot.Uptime()))
 }
