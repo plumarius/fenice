@@ -14,3 +14,5 @@ BR2_TOOLCHAIN_EXTERNAL_CUSTOM_GLIBC=y
 # passes BR2_CCACHE_DIR). A new folder then gets most of the kernel from the
 # cache: about 25 s instead of about 140 s.
 BR2_CCACHE=y
+# The external toolchain also copies ldd and libnsl; this removes them.
+BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_FENICE_PATH)/board/common/post-build.sh"

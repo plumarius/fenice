@@ -4,7 +4,9 @@
 # getty and no login (PLAN.md, must have 1; ADR 0008). So the check fails on
 # a shell, getty or login program (the names are in the awk line below), in
 # any folder. It also fails on an account with an empty password, and when
-# etc/shadow is missing.
+# etc/shadow is missing. It also fails on a script: a file that starts with
+# "#!", such as glibc's ldd. With no shell there is nothing to run it, and a
+# normal image is meant to hold no interpreters and no scripts.
 # It also requires dev/console as a character device. Without it, the kernel
 # starts /init with no stdin, stdout and stderr. Then the Go runtime stops
 # before main.
@@ -28,9 +30,11 @@ if ! cpio -it --quiet <"$archive" >"$work/names" 2>"$work/err" ||
 	echo "check-rootfs: cannot read $archive: $(cat "$work/err")" >&2
 	exit 2
 fi
-# Extract etc/shadow alone. Buildroot writes names with "./" first. A
-# failure shows below, as a missing file.
-(cd "$work" && cpio -id --quiet etc/shadow ./etc/shadow 2>/dev/null) <"$archive" || true
+# Extract all files. Device nodes such as dev/console need root and fail;
+# the long listing checks them instead. A failure shows below, as a missing
+# file.
+mkdir "$work/root"
+(cd "$work/root" && cpio -id --quiet 2>/dev/null) <"$archive" || true
 
 problems=$(
 	sed 's|^\./||' "$work/names" |
@@ -41,11 +45,16 @@ problems=$(
 		awk '/^lib\/modules\// && $0 ~ /\.ko(\.[a-z]+)?$/ {
 			print $0 ": a kernel module; the Host kernel has no module loader"
 		}'
-	if [ -f "$work/etc/shadow" ]; then
-		awk -F: '$2 == "" { print "etc/shadow: the account \"" $1 "\" has an empty password" }' "$work/etc/shadow"
+	if [ -f "$work/root/etc/shadow" ]; then
+		awk -F: '$2 == "" { print "etc/shadow: the account \"" $1 "\" has an empty password" }' "$work/root/etc/shadow"
 	else
 		echo "etc/shadow: missing, so the passwords cannot be checked"
 	fi
+	(cd "$work/root" && find . -type f) | sed 's|^\./||' | sort | while IFS= read -r name; do
+		if [ "$(head -c 2 "$work/root/$name")" = '#!' ]; then
+			echo "$name: a script; a normal build has none"
+		fi
+	done
 	# In the long listing, a character device starts with "c" and the line
 	# ends with the name.
 	grep -qE '^c.* (\./)?dev/console$' "$work/long" ||
@@ -56,4 +65,4 @@ if [ -n "$problems" ]; then
 	printf '%s\n' "$problems" | sed "s|^|check-rootfs: $archive: |" >&2
 	exit 1
 fi
-echo "check-rootfs: $archive: no shell, getty or login; dev/console is there"
+echo "check-rootfs: $archive: no shell, getty, login or script; dev/console is there"
