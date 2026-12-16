@@ -82,6 +82,15 @@ var stock = map[string]string{
 	"follow a symlink of another user in a sticky folder -> EACCES":             "same: Ubuntu sets fs.protected_symlinks=1 too",
 	"hard link to a file of another user that is not writable -> EPERM":         "same: Ubuntu sets fs.protected_hardlinks=1 too",
 	"O_CREAT open of a file of another user in a sticky group folder -> EACCES": "same: Ubuntu sets fs.protected_regular=2 too",
+	// Ubuntu builds memory and cpuset with their v1 files, sets
+	// kptr_restrict=1, which shows root the addresses, and has iptables
+	// (CI loads the module).
+	"/proc/cgroups lists no memory or cpuset":    "fails",
+	"/proc/kallsyms as root shows no address":    "fails",
+	"iptables getsockopt as root -> ENOPROTOOPT": "fails",
+	"ip6tables getsockopt as root -> ENOPROTOOPT": "same: the runner's kernel (Ubuntu 7.0) " +
+		"has no legacy ip6tables interface; modprobe ip6_tables loads nothing",
+	"brk and mmap differ between processes": "same: Ubuntu sets kernel.randomize_va_space=2 too",
 	"/sys/module/kvm_amd -> ENOENT": "same: Ubuntu builds kvm_amd as a module, " +
 		"which the runner loads only on an AMD CPU",
 	"microcode reload file -> ENOENT": "same: the kernel turns off the microcode " +

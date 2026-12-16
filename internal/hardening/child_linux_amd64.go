@@ -22,8 +22,11 @@ func ChildMain(args []string) int {
 	if len(args) != 1 {
 		return setupError("want one proof name, got %q", args)
 	}
-	if args[0] == ptraceTarget {
+	switch args[0] {
+	case ptraceTarget:
 		return targetMain()
+	case addressProbe:
+		return probeMain()
 	}
 	t, ok := run[args[0]]
 	if !ok {

@@ -94,11 +94,16 @@ func describe(end boot.ChildEnd) error {
 // v1. NET_CLS_CGROUP turns on net_cls.
 var v1OnlyControllers = []string{"debug", "devices", "freezer", "net_cls", "net_prio"}
 
-// judgeCgroups reads /proc/cgroups. In Linux 6.18 it lists each controller
-// that has cgroup v1 files, so a v1-only controller that is built in shows
-// up there. pids is the control: it has v1 files and the jailer needs it.
-// memory is no control: with MEMCG_V1 off it has no v1 files.
-func judgeCgroups(data []byte) error {
+// v1FileControllers are the controllers that the jailer needs, which list
+// in /proc/cgroups only with their cgroup v1 files: MEMCG_V1 and
+// CPUSETS_V1.
+var v1FileControllers = []string{"memory", "cpuset"}
+
+// judgeCgroups reads /proc/cgroups and wants none of the controllers
+// unwanted there. In Linux 6.18 it lists each controller that has cgroup v1
+// files (cgroup1_subsys_absent). pids is the control: it has v1 files and
+// the jailer needs it.
+func judgeCgroups(data []byte, unwanted []string) error {
 	listed := map[string]bool{}
 	lines := bufio.NewScanner(bytes.NewReader(data))
 	for lines.Scan() {
@@ -109,13 +114,55 @@ func judgeCgroups(data []byte) error {
 		return errors.New("control: pids is not in /proc/cgroups")
 	}
 	var found []string
-	for _, c := range v1OnlyControllers {
+	for _, c := range unwanted {
 		if listed[c] {
 			found = append(found, c)
 		}
 	}
 	if len(found) > 0 {
 		return fmt.Errorf("got %v", found)
+	}
+	return nil
+}
+
+// judgeKallsyms reads the start of /proc/kallsyms, as root. With
+// kernel.kptr_restrict=2 every address is zero, also for CAP_SYSLOG.
+func judgeKallsyms(data []byte) error {
+	lines := bufio.NewScanner(bytes.NewReader(data))
+	n := 0
+	for lines.Scan() {
+		addr, _, _ := strings.Cut(lines.Text(), " ")
+		if strings.Trim(addr, "0") != "" {
+			return errors.New("got " + lines.Text())
+		}
+		n++
+	}
+	if n == 0 {
+		return errors.New("control: no symbol in /proc/kallsyms")
+	}
+	return nil
+}
+
+// judgeASLR reads the lines of the address probes, "brk X mmap Y", one
+// per process. kernel.randomize_va_space=2 moves brk too; at 1 only mmap
+// and the stack move. brk moves within 1 GiB, so two processes get the same
+// brk once in 2^18 boots; three processes all the same, never.
+func judgeASLR(lines []string) error {
+	brks := map[string]bool{}
+	mmaps := map[string]bool{}
+	var brk, mmap string
+	for _, line := range lines {
+		if _, err := fmt.Sscanf(line, "brk %s mmap %s", &brk, &mmap); err != nil {
+			return fmt.Errorf("control: probe said %q", line)
+		}
+		brks[brk] = true
+		mmaps[mmap] = true
+	}
+	switch {
+	case len(brks) == 1:
+		return errors.New("got the same brk in every process: " + brk)
+	case len(mmaps) == 1:
+		return errors.New("got the same mmap in every process: " + mmap)
 	}
 	return nil
 }
@@ -171,14 +218,22 @@ func judgeLSMs(ids []uint64) error {
 	return nil
 }
 
-// capSysRawio is the bit of CAP_SYS_RAWIO in a capability set.
-const capSysRawio = 17
+// A capability is a bit of a capability set, and its name.
+type capability struct {
+	bit  uint
+	name string
+}
 
-// wantRawio is nil when the CapEff line of a /proc/self/status text has
-// CAP_SYS_RAWIO. iopl refuses a process without it with EPERM, the same
-// error as lockdown, so that try checks it first: else the proof would hold
-// for the wrong reason.
-func wantRawio(status string) error {
+var (
+	capSysRawio = capability{17, "CAP_SYS_RAWIO"}
+	capSyslog   = capability{34, "CAP_SYSLOG"}
+)
+
+// wantCap is nil when the CapEff line of a /proc/self/status text has c. A
+// try checks it first when the hardening refuses only processes without
+// c, or gives the same error as a missing c: else the proof would hold for
+// the wrong reason, such as in make check, which does not run as root.
+func wantCap(status string, c capability) error {
 	for line := range strings.Lines(status) {
 		value, ok := strings.CutPrefix(line, "CapEff:")
 		if !ok {
@@ -187,12 +242,12 @@ func wantRawio(status string) error {
 		value = strings.TrimSpace(value)
 		caps, err := strconv.ParseUint(value, 16, 64)
 		if err != nil {
-			return fmt.Errorf("need CAP_SYS_RAWIO, CapEff is %q: %w", value, err)
+			return fmt.Errorf("need %s, CapEff is %q: %w", c.name, value, err)
 		}
-		if caps&(1<<capSysRawio) == 0 {
-			return fmt.Errorf("need CAP_SYS_RAWIO, CapEff is %s", value)
+		if caps&(1<<c.bit) == 0 {
+			return fmt.Errorf("need %s, CapEff is %s", c.name, value)
 		}
 		return nil
 	}
-	return errors.New("need CAP_SYS_RAWIO, no CapEff line")
+	return fmt.Errorf("need %s, no CapEff line", c.name)
 }
