@@ -44,7 +44,8 @@ CONFIGS            = $(DEFCONFIG)
 endif
 BR_OUT            := $(BR_CACHE)/output/$(IMAGE)
 BR_MAKE           := BR2_DL_DIR=$(BR_CACHE)/dl $(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/os \
-                     FENICE_VERSION=$(VERSION) FENICE_COMMIT=$(COMMIT) FENICE_COMMIT_TIME=$(COMMIT_TIME)
+                     FENICE_VERSION=$(VERSION) FENICE_COMMIT=$(COMMIT) FENICE_COMMIT_TIME=$(COMMIT_TIME) \
+                     SOURCE_DATE_EPOCH=$(COMMIT_TIME)
 DEFCONFIG         := os/configs/$(subst -,_,$(BOARD))_defconfig
 KERNEL_VERSION    := $(shell sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\(.*\)"/\1/p' $(DEFCONFIG))
 
@@ -82,6 +83,7 @@ check:
 	tests/commits/run.sh
 	tests/kernel-config/run.sh
 	tests/rootfs/run.sh
+	tests/build-id/run.sh
 	$(BUF) lint
 	$(BUF) format -d --exit-code
 	$(MAKE) generate
@@ -103,8 +105,8 @@ os kernel-config test:
 		BOOT_PLUG_AFTER="$$BOOT_PLUG_AFTER" \
 		make -C $(CURDIR) $@ BOARD=$(BOARD) DEBUG=$(DEBUG)
 else
-# The real build checks its own kernel config, and a normal build its root
-# file system, before the image is copied out.
+# The real build checks its own kernel config and the kernel's version string
+# (no builder name, the commit time), and a normal build its root file system, before the image is copied out.
 os: $(BR_SRC)/Makefile
 	@test -n "$(COMMIT_TIME)" || { echo "no commit time for the clock floor: build from a git checkout" >&2; exit 1; }
 	mkdir -p $(BR_OUT)
@@ -117,6 +119,7 @@ os: $(BR_SRC)/Makefile
 	$(BR_MAKE) fenice-init-dirclean
 	$(BR_MAKE)
 	scripts/check-kernel-config $(DEFCONFIG) $(BR_OUT)/build/linux-$(KERNEL_VERSION)/.config
+	scripts/check-build-id $(BR_OUT)/images/fenice.efi $(COMMIT_TIME)
 ifneq ($(DEBUG),1)
 	scripts/check-rootfs $(BR_OUT)/images/rootfs.cpio
 endif
