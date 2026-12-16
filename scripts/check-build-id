@@ -1,0 +1,60 @@
+#!/bin/sh
+# Checks the version string of a Host kernel (fenice.efi, a bzImage): the
+# string `file` and `uname -v` show. Kbuild writes the build user, the build
+# machine's name and the build time into it, such as
+#   6.18.67 (goose@fenice-build) #3 SMP PREEMPT_DYNAMIC Mon Dec 14 21:58:21 CET 2026
+# A release image must not carry a person's or a machine's name, and the time
+# must not change between two builds of one commit (#35). BR2_REPRODUCIBLE
+# sets user and host to "buildroot", the build number to 1, and the time to
+# SOURCE_DATE_EPOCH, which the Makefile sets to the commit time. So the check
+# wants exactly
+#   (buildroot@buildroot) #1 <flags> <the commit time, in UTC>
+#
+# Usage: check-build-id EFI COMMIT_TIME
+# COMMIT_TIME is in Unix seconds. Exit status: 0 when the string is right, 1
+# when it is not (it is printed), 2 when the file has no version string.
+set -eu
+
+if [ "$#" -ne 2 ]; then
+	echo "usage: check-build-id EFI COMMIT_TIME" >&2
+	exit 2
+fi
+efi=$1
+epoch=$2
+
+# The boot protocol's setup header: the 2 bytes at 0x20E hold the offset of
+# the version string, counted from 0x200 (Documentation/arch/x86/boot.rst,
+# kernel_version). A bzImage also has "HdrS" at 0x202.
+if [ "$(dd if="$efi" bs=1 skip=514 count=4 2>/dev/null)" != HdrS ]; then
+	echo "check-build-id: $efi: not a bzImage (no HdrS in the setup header)" >&2
+	exit 2
+fi
+# shellcheck disable=SC2046 # od prints two numbers, the low byte first.
+set -- $(od -An -tu1 -j 526 -N 2 "$efi")
+offset=$(($1 + 256 * $2 + 512))
+# The string ends at a NUL byte.
+version=$(dd if="$efi" bs=1 skip="$offset" count=256 2>/dev/null | LC_ALL=C tr '\000' '\n' | sed -n 1p)
+if [ -z "$version" ]; then
+	echo "check-build-id: $efi: empty version string at byte $offset" >&2
+	exit 2
+fi
+
+# Kbuild's time is the output of `date` with LC_ALL=C and TZ=UTC. GNU date
+# (the build machine, CI) takes -d @SECONDS, BSD date (the Mac) -r SECONDS.
+want_time=$(LC_ALL=C TZ=UTC date -d "@$epoch" 2>/dev/null || LC_ALL=C TZ=UTC date -r "$epoch")
+
+problems=
+if [ "${version#* (buildroot@buildroot) #1 }" = "$version" ]; then
+	problems="the builder is not (buildroot@buildroot) #1: is BR2_REPRODUCIBLE on?
+"
+fi
+if [ "${version% "$want_time"}" = "$version" ]; then
+	problems="${problems}the build time is not the commit time, $want_time: is SOURCE_DATE_EPOCH set?
+"
+fi
+if [ -n "$problems" ]; then
+	printf '%s' "$problems" | sed "s|^|check-build-id: $efi: |" >&2
+	echo "check-build-id: $efi: the version string is: $version" >&2
+	exit 1
+fi
+echo "check-build-id: $efi: $version"

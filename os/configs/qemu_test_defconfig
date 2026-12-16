@@ -5,6 +5,10 @@ BR2_KERNEL_HEADERS_AS_KERNEL=y
 BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_18=y
 BR2_TARGET_GENERIC_HOSTNAME="fenice"
 BR2_TARGET_GENERIC_ISSUE="fenice"
+# No builder name and no build time in the image (#35): the kernel says
+# "buildroot@buildroot", and every time is SOURCE_DATE_EPOCH, the commit
+# time the Makefile passes. scripts/check-build-id checks the kernel.
+BR2_REPRODUCIBLE=y
 # No shell, no getty and no login (PLAN.md, must have 1; ADR 0008):
 # fenice-init is /init, so there is no init system and no BusyBox, and root
 # cannot log in (etc/shadow has "root:*:"). scripts/check-rootfs checks the
