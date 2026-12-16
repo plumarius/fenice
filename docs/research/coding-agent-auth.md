@@ -75,7 +75,9 @@ to `learn.chatgpt.com/docs/...` [tested].
    Claude Code sends requests with no cloud credential at all, for "gateways
    that sign requests themselves" [docs]. The proxy then adds a SigV4
    signature (Bedrock) or a Google access token it minted (Vertex AI). The
-   VM holds no placeholder and no secret.
+   VM holds no placeholder and no secret. A request log confirms that no
+   credential and no signature leave the VM in these modes ([`auth-header-capture.md`](auth-header-capture.md),
+   #111) [tested].
 3. **Subscription logins do not fit, and for Claude and Gemini the terms
    forbid the workaround.** Claude Code and Codex logins use refresh tokens
    that rotate and travel in JSON bodies. Anthropic writes that "developers
@@ -366,7 +368,10 @@ manager, or machine image for use by the customer's own authorized users"
 `ANTHROPIC_AUTH_TOKEN` is a "Custom value for the `Authorization` header (the
 value you set here will be prefixed with `Bearer `)"
 ([env-vars](https://code.claude.com/docs/en/env-vars)) [docs]. It goes to
-`ANTHROPIC_BASE_URL` if set, else to `api.anthropic.com`. A company LLM
+`ANTHROPIC_BASE_URL` if set, else to `api.anthropic.com`. A request log
+confirms `Authorization: Bearer {p}` to the gateway, with no `x-api-key`;
+`api.anthropic.com` still got event logs, but without the token
+([`auth-header-capture.md`](auth-header-capture.md)) [tested]. A company LLM
 gateway (LiteLLM or a company's own) usually issues such a token. Gateways
 must forward `anthropic-beta` and `anthropic-version` unchanged
 ([gateway protocol](https://code.claude.com/docs/en/llm-gateway-protocol)) [docs].
@@ -400,7 +405,10 @@ Requests to `bedrock-runtime.{region}.amazonaws.com` carry a SigV4 signature
 over the headers and the body hash, so a header swap breaks the signature.
 
 Claude Code supports a proxy that signs. With `CLAUDE_CODE_SKIP_BEDROCK_AUTH=1`
-it sends unsigned requests, and `ANTHROPIC_BEDROCK_BASE_URL` can point them at
+it sends unsigned requests (verified in [`auth-header-capture.md`](auth-header-capture.md): no
+`Authorization` and no `X-Amz-*` signature, to
+`bedrock-runtime.{region}` and to `GET bedrock.{region} /inference-profiles`)
+[tested], and `ANTHROPIC_BEDROCK_BASE_URL` can point them at
 a gateway [docs]. The docs describe the related
 `CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH` as "for gateways that sign requests
 themselves" [docs]. In the VM:
@@ -428,7 +436,9 @@ Vertex AI uses ADC (`gcloud auth application-default login` or
 `GOOGLE_APPLICATION_CREDENTIALS`) and `ANTHROPIC_VERTEX_PROJECT_ID`
 ([Vertex AI](https://code.claude.com/docs/en/google-vertex-ai#3-configure-gcp-credentials)) [docs].
 The access token is a short-lived `Bearer ya29...` value. With
-`CLAUDE_CODE_SKIP_VERTEX_AUTH=1` Claude Code sends no Google credential [docs].
+`CLAUDE_CODE_SKIP_VERTEX_AUTH=1` Claude Code sends no Google credential [docs]
+(verified for `POST {region}-aiplatform.googleapis.com .../:streamRawPredict`
+in [`auth-header-capture.md`](auth-header-capture.md) [tested]).
 **Verdict: proxy mints**: the Host holds the service account or ADC, mints
 access tokens, and adds `Authorization: Bearer {token}` to requests to
 `aiplatform.googleapis.com`.
@@ -911,7 +921,15 @@ Keys also come from the usual environment variables. Its Copilot provider
 sends the long-lived `gho_` token as `Authorization: Bearer` to the
 account's Copilot API host, with no exchange
 (`github-copilot.ts` L520-536) [code]. **Verdict: header swap** for keys and
-for Copilot. Anthropic subscriptions go through the real `claude` binary
+for Copilot. A request log of v2.5.1 confirms `x-api-key` for Anthropic,
+`Bearer` for OpenAI, and the `gho_` token as `Bearer` to
+`api.githubcopilot.com` after `api.github.com/copilot_internal/user`, with
+no exchange ([`auth-header-capture.md`](auth-header-capture.md)) [tested]. It also showed two things the
+code reading missed: opencode uses WebSocket for OpenAI by default (the
+`transport` setting `http` turns it off), and a stored Copilot login with
+no saved endpoint sends model requests to the public
+`api.githubcopilot.com`, not the account's host. The only other host it
+contacts is `models.opencode.ai`, with no credential. Anthropic subscriptions go through the real `claude` binary
 (section 3.9).
 
 **Aider** (v0.86.0). Provider keys through LiteLLM, from the environment,
@@ -1014,7 +1032,8 @@ provider block from 4.2 with `ACCESS_TOKEN=fenice-placeholder-openai-1`.
   refused automated reading); Microsoft's earlier Copilot counts (20 million,
   26 million, 4.7 million paid) were seen only in search summaries.
 - Only fake credentials were sent. [`auth-header-capture.md`](auth-header-capture.md) measured the
-  header forms of Copilot CLI, Claude Code with a key and Codex with a key;
+  header forms of Copilot CLI, Claude Code with a key, a gateway token,
+  Bedrock and Vertex AI skip modes, Codex with a key, and opencode;
   every other header form above still needs a request log from a test VM
   (rule 22 of the TLS note) before fenice depends on it.
 

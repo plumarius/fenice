@@ -1,4 +1,4 @@
-# The real auth headers and paths of gh, git, Copilot CLI, Claude Code and Codex
+# The real auth headers and paths of gh, git, Copilot CLI, Claude Code, Codex and opencode
 
 Date: 2026-12-16. Issue #111. Measures what
 [`tls-interception-proxy.md`](tls-interception-proxy.md) (#103) and
@@ -12,7 +12,10 @@ code and strings in a binary. Related parts of the TLS note: section 6.3
 When each client sends a credential, which header does it use, in which
 exact form, to which hosts and paths? Does Copilot CLI exchange the GitHub
 token for another token? Does Codex send its key on a WebSocket upgrade, and
-can WebSocket be turned off?
+can WebSocket be turned off? Do the clients still work when the proxy offers
+only HTTP/1.1? Does Claude Code with Bedrock or Vertex AI really send no
+cloud credential when told to skip auth, and what does it send to an LLM
+gateway? How does opencode send each provider's key?
 
 ## How each claim is known
 
@@ -23,7 +26,8 @@ can WebSocket be turned off?
   fake credential, so each client stopped early. I had no real token.
 - **[tested, mocked]**: the same, but mitmproxy itself answered one request
   with a fake account (see the Copilot CLI section). That request never
-  reached GitHub.
+  reached GitHub. The same mechanism answered every request to
+  `llm-gateway.test`, a name that exists only in the test setup.
 - **[code]**: read in the source at the version that ran.
 
 The log has the method, host, path, the query parameter names (not their
@@ -42,6 +46,7 @@ the value unchanged.
 | GitHub Copilot CLI | 1.0.128 (npm `@github/copilot`) |
 | Claude Code | 2.1.348 (npm `@anthropic-ai/claude-code`) |
 | Codex CLI | 0.178.0 (npm `@openai/codex`; source tag `rust-v0.178.0`, commit `1009efd`) |
+| opencode | v2.5.1 (GitHub release `opencode-linux-arm64.tar.gz`, commit `d98c6c1`; npm `opencode-ai` is behind, at 1.19.6) |
 
 ## Result
 
@@ -68,8 +73,27 @@ the value unchanged.
    with `supports_websockets = false` turns WebSocket off and keeps the key
    on `api.openai.com` [tested]. The same setting on the built-in `openai`
    provider has no effect [tested] [code].
-6. **The full GitHub path list for a normal day is still missing.** It needs
-   a real token, because each fake one stops at the first 401.
+6. **An HTTP/1.1-only proxy changes nothing that was measured** [tested].
+   With HTTP/2 off toward the client, every client above and opencode sent
+   the same requests, to the same paths, with the same header forms. Codex
+   still sent its WebSocket upgrade, as an HTTP/1.1 `GET`.
+7. **Claude Code's skip-auth modes send no cloud credential** [tested].
+   With `CLAUDE_CODE_SKIP_BEDROCK_AUTH=1` the Bedrock requests carry no
+   `Authorization`, no `X-Amz-Date` and no signature. With
+   `CLAUDE_CODE_SKIP_VERTEX_AUTH=1` the Vertex AI requests carry no
+   `Authorization` and no `x-goog-*` header. Without the skip variables,
+   Claude Code looks for credentials (files, then the cloud metadata
+   address `169.254.169.254`) and stops before any model request.
+8. **With `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL`, Claude Code sends
+   `Authorization: Bearer {p}` to the gateway only, and no `x-api-key`**
+   [tested]. `api.anthropic.com` still gets event logs, with no credential.
+9. **opencode sends each key in the provider's own form** [tested]:
+   `x-api-key` to Anthropic, `Bearer` to OpenAI (on a WebSocket upgrade
+   too, unless its transport is set to `http`), and the `gho_` token itself
+   as `Bearer` to the Copilot API, with no exchange. The only other host it
+   contacts by itself is `models.opencode.ai`, with no credential.
+10. **The full GitHub path list for a normal day is still missing.** It
+   needs a real token, because each fake one stops at the first 401.
 
 ## gh
 
@@ -241,6 +265,103 @@ with `Authorization: Bearer {p}` over HTTP/2, and sent nothing to
 `chatgpt.com`. Whether the model answer and tool calls work the same way
 with a real key I could not test.
 
+## HTTP/1.1 only toward the client
+
+mitmproxy ran with `--set http2=false`, so it offered only `http/1.1` in
+ALPN to the client; this is what rule 8 of the TLS note wants. All runs
+above were repeated, with the same fake credentials [tested]:
+
+| Client | With HTTP/2 offered | With HTTP/1.1 only |
+|---|---|---|
+| gh | HTTP/2; same requests as in its table | HTTP/1.1; the same requests and `token {p}` |
+| git | HTTP/2 | HTTP/1.1; the same paths, the same two Basic user names |
+| Copilot CLI | HTTP/1.1 already | the same requests and forms, per token prefix and with the mocked account |
+| Claude Code | HTTP/1.1 already | the same eight paths with `x-api-key: {p}` |
+| Codex | HTTP/2 for HTTPS, HTTP/1.1 for the upgrade | HTTP/1.1 for all; the WebSocket upgrade, the fallback `POST`, `chatgpt.com` and the custom provider behave the same |
+| opencode | HTTP/1.1 already | the same requests and forms (below) |
+
+The Codex upgrade got 401 from the server in both cases, because the key
+was fake. So this shows that the upgrade goes through an HTTP/1.1-only proxy
+with its header, not that a WebSocket session works after a `101`.
+
+## Claude Code with Bedrock, Vertex AI and an LLM gateway
+
+No AWS or Google credential existed anywhere in the container: no files, no
+environment variables. Each run was `claude -p hi` under `strace`, to see
+which credential files it opens [tested].
+
+| Mode | Variables (fake values) | What happened |
+|---|---|---|
+| Bedrock, skip | `CLAUDE_CODE_USE_BEDROCK=1`, `CLAUDE_CODE_SKIP_BEDROCK_AUTH=1`, `AWS_REGION=us-east-1` | Started; sent the requests below with no credential; kept retrying on 403 until my 120-second timeout |
+| Bedrock, no skip | the same without `SKIP` | Opened `~/.aws/config` and `~/.aws/credentials` (absent), tried `PUT 169.254.169.254 /latest/api/token` and `GET /latest/meta-data/iam/security-credentials/` 5 times each, then stopped: "Could not load AWS credentials". No Bedrock request |
+| Vertex AI, skip | `CLAUDE_CODE_USE_VERTEX=1`, `CLAUDE_CODE_SKIP_VERTEX_AUTH=1`, `CLOUD_ML_REGION=us-east5`, `ANTHROPIC_VERTEX_PROJECT_ID=fake-project-000` | Started; sent the requests below with no credential; Google answered 401 |
+| Vertex AI, no skip | the same without `SKIP` | Opened `~/.config/gcloud/application_default_credentials.json`, `active_config` and `configurations/config_default` (absent), tried `GET 169.254.169.254 /computeMetadata/v1/instance`, then stopped: "Could not load Google Cloud credentials". No Vertex request |
+| Gateway | `ANTHROPIC_BASE_URL=https://llm-gateway.test`, `ANTHROPIC_AUTH_TOKEN` fake | Started; sent the requests below; kept retrying on the mocked 401 until my timeout |
+
+In skip mode, Bedrock still opened `~/.aws/config` and `~/.aws/credentials`,
+but sent nothing from them; Vertex AI opened no Google file.
+
+Requests in the skip modes and the gateway mode:
+
+| Mode | Request | Auth-related headers |
+|---|---|---|
+| Bedrock, skip | `GET bedrock.us-east-1.amazonaws.com /inference-profiles` | none; only the SDK's `x-amz-user-agent`, `amz-sdk-invocation-id`, `amz-sdk-request` |
+| Bedrock, skip | `POST bedrock-runtime.us-east-1.amazonaws.com /model/us.anthropic.claude-opus-5-5/invoke-with-response-stream` | none |
+| Bedrock, skip | `POST bedrock-runtime... /model/{id}/invoke` for seven older model IDs, one after another | none |
+| Vertex AI, skip | `POST us-east5-aiplatform.googleapis.com /v1/projects/fake-project-000/locations/us-east5/publishers/anthropic/models/claude-opus-5-5:streamRawPredict` | none |
+| Gateway | `HEAD llm-gateway.test /api/hello` | none |
+| Gateway | `POST llm-gateway.test /v1/messages?beta=...` | `Authorization: Bearer gw-<72>`, no `x-api-key` |
+| Gateway | `GET api.anthropic.com /api/directory/server-urls`, `POST api.anthropic.com /api/event_logging/v2/batch` | none |
+| Gateway | `POST http-intake.logs.us5.datadoghq.com /api/v2/logs` | the built-in `DD-API-KEY` only |
+
+So no credential and no signature leave the VM in the skip modes: no
+`Authorization`, no `X-Amz-Date`, `X-Amz-Security-Token` or
+`X-Amz-Content-Sha256`, no `x-goog-*` header. The header names of these
+requests are the same as for the Anthropic API, minus `x-api-key`. A proxy
+that signs for Bedrock must sign two hosts, `bedrock-runtime.{region}` and
+`bedrock.{region}` (the inference profile list). The gateway token never
+went to `api.anthropic.com`.
+
+Without the skip variables, the AWS and Google SDKs ask the cloud metadata
+address. In a fenice VM that address must stay unreachable, as rule 12 of
+the TLS note already says for the proxy.
+
+## opencode
+
+opencode v2.5.1, `opencode run --standalone -m {model} "hi"`, each run with
+empty opencode data, cache, config and state directories [tested]. All
+requests went over HTTP/1.1, also when HTTP/2 was offered.
+
+| Case | Credential | Requests with the credential |
+|---|---|---|
+| a. Anthropic, `anthropic/claude-sonnet-4-6` | `ANTHROPIC_API_KEY` | `POST api.anthropic.com /v1/messages?beta=...`, `x-api-key: {p}` |
+| b. OpenAI, `openai/gpt-5.6` | `OPENAI_API_KEY` | `GET api.openai.com /v1/responses` with `Upgrade: websocket`, then `POST api.openai.com /v1/responses`, both `Authorization: Bearer {p}` |
+| b2. the same, with `{"providers":{"openai":{"settings":{"transport":"http"}}}}` in `~/.config/opencode/opencode.json` | `OPENAI_API_KEY` | only `POST api.openai.com /v1/responses`, `Authorization: Bearer {p}`; no upgrade |
+| c. Copilot, `github-copilot/claude-sonnet-4.6`, token stored in the legacy `auth.json` as `{"github-copilot": {"type": "oauth", "refresh": gho_..., "access": gho_..., "expires": 0}}` | `gho_` token | `GET api.github.com /copilot_internal/user`; `POST api.githubcopilot.com /responses` and `/v1/messages`; `GET api.githubcopilot.com /meta` and `/models`; all `Authorization: Bearer gho_<36>` |
+| c2. the same with `COPILOT_GITHUB_TOKEN` instead of the file | `gho_` token | the same requests and form |
+| c3. the file, with the mocked account lookup | `gho_` token | `GET api.individual.githubcopilot.com /meta` and `/models`, but `POST api.githubcopilot.com /responses` and `/v1/messages`; all `Bearer gho_<36>` |
+
+opencode imported the legacy `auth.json` into its SQLite store on the first
+start, as the migration in the source says; I did not run the device login.
+The Copilot token itself goes to the Copilot API; no request asked for
+another token. In c3, the model requests still went to the public
+`api.githubcopilot.com`. The code says why: "The endpoint saved at login
+serves requests until the first refresh reads the account's current one"
+(`packages/core/src/plugin/provider/github-copilot.ts` L179-180) [code], and
+my stored login had no saved endpoint. With a real Business or Enterprise
+login the saved endpoint would differ.
+
+opencode's default transport for OpenAI is WebSocket:
+`transport: provider.settings?.transport ?? "websocket"`
+(`packages/core/src/plugin/provider/openai.ts` L280) [code]. In case b it
+tried one upgrade and then used `POST`.
+
+Every request also carried `x-opencode-session`, `x-opencode-session-id`
+and `x-session-affinity`, all with a `ses_` session ID; none is a credential.
+The only host opencode contacted by itself was
+`GET models.opencode.ai /experimental/v2.0/api.json`, with no credential.
+I saw no share, telemetry or `opencode.ai` request.
+
 ## What fake tokens show of the GitHub path list, and what is missing
 
 Seen [tested]: `GET /user`, `POST /graphql`,
@@ -340,6 +461,13 @@ headers, and the values of a few headers that hold no secret
 `GET api.github.com /copilot_internal/user` with a fake account when the
 file `/addon/mock-copilot` exists.
 
+For the later cases the setup changed in four small ways. mitmproxy got
+`--set http2=false` for the HTTP/1.1 runs, and `--set
+connection_strategy=lazy` for the gateway runs, so it can answer
+`llm-gateway.test` without dialing it. The client got
+`extra_hosts: ["llm-gateway.test:10.232.0.2"]` and `strace`. opencode came
+from its GitHub release tarball, copied into the running client.
+
 Each fake value had a real prefix and length, and the rest was an obviously
 fake filler. The scripts and the full shape log stayed in
 the session scratchpad, not in this repository.
@@ -362,8 +490,13 @@ the session scratchpad, not in this repository.
   through the proxy.
 - All runs on arm64. Header forms and paths should not depend on the CPU;
   #115 repeats the client checks on amd64.
-- Whether these clients work with an HTTP/1.1-only proxy, as the TLS note's
-  rule 8 wants: mitmproxy offered HTTP/2, and gh, git and Codex used it.
+- Whether a WebSocket session works through an HTTP/1.1-only proxy after a
+  real `101`: the fake key got 401 before that.
+- Whether Bedrock and Vertex AI accept a request that the proxy signed or
+  gave a minted token: no proxy that signs was built, and there was no AWS
+  or Google account.
+- Two `TLS-FAIL` events for `api.githubcopilot.com` in the opencode Copilot
+  run with HTTP/1.1 only; the requests in the table still went through.
 
 ## What this changes in the two earlier notes
 
@@ -382,8 +515,14 @@ In [`tls-interception-proxy.md`](tls-interception-proxy.md):
 - Decision 8: most gh commands are `POST /graphql`, so a path policy on
   `api.github.com` sees little; push is visible on `github.com` as
   `service=git-receive-pack` and `git-receive-pack`.
+- Decision 5: opencode also uses WebSocket for OpenAI by default; its
+  `transport` setting `http` turns it off (tested).
+- Section 6.9 table: the Bedrock and Vertex AI skip modes send no
+  credential (verified); a proxy that signs for Bedrock must also cover
+  `bedrock.{region}`.
 - "Could not verify": the `Authorization` forms of gh and git, and the
-  Basic user name, are now verified. The path list is still open.
+  Basic user name, are now verified, and so is HTTP/1.1-only for these six
+  clients. The path list is still open.
 
 In [`coding-agent-auth.md`](coding-agent-auth.md):
 
@@ -395,4 +534,7 @@ In [`coding-agent-auth.md`](coding-agent-auth.md):
   does not log `codex exec` in; `supports_websockets = false` works only on
   a custom provider.
 - Claude Code: `x-api-key: {p}` verified, on eight paths of
-  `api.anthropic.com`.
+  `api.anthropic.com`. The Bedrock and Vertex AI skip modes and the
+  `ANTHROPIC_AUTH_TOKEN` gateway form are verified.
+- opencode: the header forms and the Copilot route without exchange are
+  verified; it uses WebSocket for OpenAI by default.

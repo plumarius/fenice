@@ -782,7 +782,7 @@ checked each agent. What it found, per credential kind:
 | Credential | How the proxy handles it |
 |---|---|
 | Fixed keys: Anthropic Console (`x-api-key`), `ANTHROPIC_AUTH_TOKEN` for a gateway, OpenAI, ChatGPT Business and Enterprise `at-` tokens, Gemini (`x-goog-api-key`), Microsoft Foundry, Bedrock API keys, GitHub tokens (also Copilot CLI and opencode) | a header swap, as above |
-| Bedrock and Vertex AI with Claude Code | `CLAUDE_CODE_SKIP_BEDROCK_AUTH=1` or `CLAUDE_CODE_SKIP_VERTEX_AUTH=1` makes the VM send no credential; the proxy signs with SigV4 or adds a Google token it minted. The VM holds no secret and no placeholder |
+| Bedrock and Vertex AI with Claude Code | `CLAUDE_CODE_SKIP_BEDROCK_AUTH=1` or `CLAUDE_CODE_SKIP_VERTEX_AUTH=1` makes the VM send no credential (verified in [`auth-header-capture.md`](auth-header-capture.md): no `Authorization`, no `X-Amz-*` signature, no `x-goog-*` header); the proxy signs with SigV4 or adds a Google token it minted. For Bedrock it must sign `bedrock.{region}` too, not only `bedrock-runtime.{region}`. The VM holds no secret and no placeholder |
 | Claude Code `/login` (every plan, also Team and Enterprise), Gemini CLI Google login, Cursor login | stays in the VM. Refresh tokens rotate in JSON bodies (Cursor's refresh is also bound to a client key), and Anthropic's and Google's terms forbid a third party holding these tokens |
 | Codex "Sign in with ChatGPT" | option B is allowed: OpenAI's "Sign in with ChatGPT" for apps lets fenice run its own login, refresh on the Host, and give Codex a plain `Bearer` access token |
 
@@ -908,6 +908,8 @@ Ideas to copy:
    does, but only on a custom provider with `supports_websockets = false`;
    the built-in `openai` provider ignores that setting
    ([`auth-header-capture.md`](auth-header-capture.md), #111) [tested].
+   opencode also uses WebSocket for OpenAI by default; its `transport`
+   setting `http` turns it off (same note) [tested].
 6. **A placeholder seen on a host that does not own it.** It is not a leak
    (the placeholder is worthless), so do not substitute and log it. Refusing
    that one request is cheap; killing the VM is not needed.
@@ -1002,7 +1004,10 @@ request log they depend on is #111.
 - Whether BoringSSL-based runtimes (Bun) apply a root's Name Constraints.
   Constraints on an intermediate are safe either way.
 - Whether every tool in section 4 works with an HTTP/1.1-only proxy: the
-  test proxy offered HTTP/2 too.
+  test proxy offered HTTP/2 too. For `gh`, git, Copilot CLI, Claude Code,
+  Codex and opencode, [`auth-header-capture.md`](auth-header-capture.md) (#111) repeated the runs with HTTP/2 off: the same
+  requests and header forms, and Codex's WebSocket upgrade still went out
+  [tested]. The other tools in section 4 are not checked.
 - Whether Claude Code needs WebSocket for any feature.
 - smokescreen's MITM upstream verification: read in code only; I may have
   missed a code path.
