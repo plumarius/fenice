@@ -781,9 +781,10 @@ checked each agent. What it found, per credential kind:
 
 | Credential | How the proxy handles it |
 |---|---|
-| Fixed keys: Anthropic Console (`x-api-key`), `ANTHROPIC_AUTH_TOKEN` for a gateway, OpenAI, ChatGPT Business and Enterprise `at-` tokens, Gemini (`x-goog-api-key`), Microsoft Foundry, Bedrock API keys, GitHub tokens (also Copilot CLI and opencode) | a header swap, as above |
+| Fixed keys: Anthropic Console (`x-api-key`), `ANTHROPIC_AUTH_TOKEN` for a gateway, OpenAI, ChatGPT Business and Enterprise `at-` tokens, Gemini (`x-goog-api-key`, also for Antigravity CLI and Pi), Microsoft Foundry, Bedrock API keys, GitHub tokens (also Copilot CLI and opencode), Junie and Warp API keys (`Authorization: Bearer`) | a header swap, as above. Antigravity CLI, Junie, Warp and Pi forms are measured in [`auth-header-capture.md`](auth-header-capture.md) (#187) |
 | Bedrock and Vertex AI with Claude Code | `CLAUDE_CODE_SKIP_BEDROCK_AUTH=1` or `CLAUDE_CODE_SKIP_VERTEX_AUTH=1` makes the VM send no credential (verified in [`auth-header-capture.md`](auth-header-capture.md): no `Authorization`, no `X-Amz-*` signature, no `x-goog-*` header); the proxy signs with SigV4 or adds a Google token it minted. For Bedrock it must sign `bedrock.{region}` too, not only `bedrock-runtime.{region}`. The VM holds no secret and no placeholder |
-| Claude Code `/login` (every plan, also Team and Enterprise), Gemini CLI Google login, Cursor login | stays in the VM. Refresh tokens rotate in JSON bodies (Cursor's refresh is also bound to a client key), and Anthropic's and Google's terms forbid a third party holding these tokens |
+| Antigravity CLI with ADC (`AGY_ADC_AUTH=true`) | the proxy mints Google tokens, and also answers `POST oauth2.googleapis.com/token` for that VM with a placeholder access token, so the VM's placeholder ADC file never reaches Google. Tested with a mock: `agy` accepts the answer and sends the placeholder as `Bearer` to `businessaicode.googleapis.com`, `www.googleapis.com` and `play.googleapis.com` ([`coding-agent-auth.md`](coding-agent-auth.md) section 6.7). Not tested against Google |
+| Claude Code `/login` (every plan, also Team and Enterprise), Gemini CLI and Antigravity CLI Google login, Cursor login, Junie and Warp account logins, Warp's own provider keys (sent to Warp's servers) | stays in the VM. Refresh tokens rotate in JSON bodies (Cursor's refresh is also bound to a client key), and Anthropic's and Google's terms forbid a third party holding these tokens |
 | Codex "Sign in with ChatGPT" | option B is allowed: OpenAI's "Sign in with ChatGPT" for apps lets fenice run its own login, refresh on the Host, and give Codex a plain `Bearer` access token |
 
 Company plans add SSO and admin settings, but the developer still logs in
@@ -794,7 +795,7 @@ placeholder must have the shape its client checks: Copilot CLI refuses a
 `ghp_` prefix, and Codex and Cursor parse the access token as a JWT and
 read its expiry (rule 28).
 
-So subscription logins for Claude and Gemini stay in the VM, as in
+So subscription logins for Claude, Gemini and Antigravity stay in the VM, as in
 decision 16: a compromised VM can steal its Claude login, and the login can
 be signed out alone on claude.ai (question 4). Fixed keys, starting with
 the GitHub token, and Bedrock or Vertex move behind the proxy first.
@@ -929,8 +930,13 @@ Ideas to copy:
    path policy there cannot tell them apart; push shows on `github.com` as
    `info/refs?service=git-receive-pack` and `git-receive-pack`. The full
    list still needs a real token.
-9. **Subscription logins, per provider** (section 6.9). Claude and Gemini:
-   stay in the VM, because the terms forbid option B. Codex: option B
+9. **Subscription logins, per provider** (section 6.9). Claude, Gemini CLI
+   and Antigravity CLI: stay in the VM, because the terms forbid option B.
+   Antigravity's terms forbid "using entitlements or credentials (such as
+   OAuth tokens) provided by the Antigravity service directly within
+   third-party software, tools, or services outside the official
+   Antigravity runtime" ([`coding-agent-auth.md`](coding-agent-auth.md)
+   section 6.8, #187). Codex: option B
    through "Sign in with ChatGPT", after the fixed keys work. Option A
    (rewriting token endpoints) for none. `claude setup-token` behind the
    proxy would no longer put a one-year secret in the VM, which was
