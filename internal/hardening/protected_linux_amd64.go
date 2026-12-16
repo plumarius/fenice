@@ -48,12 +48,12 @@ var fixtureChecks = map[string]try{
 // withFixture builds the folder, runs check in it as a child without
 // privileges, and removes the folder.
 func withFixture(check string) func() error {
-	return func() error {
+	return func() (err error) {
 		dir, err := os.MkdirTemp("", "fenice-proof-")
 		if err != nil {
 			return fmt.Errorf("control: %w", err)
 		}
-		defer os.RemoveAll(dir)
+		defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 		if err := buildFixture(dir); err != nil {
 			return fmt.Errorf("control: %w", err)
 		}
@@ -134,10 +134,10 @@ func checkSymlink() error {
 	if err != nil {
 		return fmt.Errorf("control: %w", err)
 	}
-	f.Close()
+	_ = f.Close()
 	f, err = os.Open("sticky/link")
 	if err == nil {
-		f.Close()
+		_ = f.Close()
 	}
 	return wantErrno(err, syscall.EACCES)
 }
@@ -164,10 +164,10 @@ func checkSticky(path string, flags int) func() error {
 		if err != nil {
 			return fmt.Errorf("control: %w", err)
 		}
-		syscall.Close(fd)
+		_ = syscall.Close(fd)
 		fd, err = syscall.Open(path, flags|syscall.O_CREAT, 0)
 		if err == nil {
-			syscall.Close(fd)
+			_ = syscall.Close(fd)
 		}
 		return wantErrno(err, syscall.EACCES)
 	}
