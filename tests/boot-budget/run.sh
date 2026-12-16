@@ -49,6 +49,12 @@ expect 1 'the first health line is not HEALTHY' 'a FAILED line first' 60
 log "$healthy up=2.41s" "$healthy up=99.00s"
 expect 0 '' 'only the first HEALTHY line counts' 3
 
+# Firmware can write a NUL or a byte that is not UTF-8. GNU grep then calls
+# the log binary and prints no line.
+log 'fenice-init: starting fenice-init up=0.41s' "$healthy up=2.41s"
+printf '\000\377\r\n' | cat - "$dir/serial.log" >"$dir/binary.log" && mv "$dir/binary.log" "$dir/serial.log"
+expect 0 'up=2.41s' 'a log with a NUL and a byte that is not UTF-8' 3
+
 log 'fenice-init: starting fenice-init up=0.41s'
 expect 1 'no health line' 'a boot that never printed a health line' 3
 

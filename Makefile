@@ -73,8 +73,10 @@ export BOOT_EXPECT BOOT_TIMEOUT BOOT_PLUG_AFTER
 # is the slowest of 5 boots plus a margin; the runs are written here, so a
 # new budget can be compared with them. In QEMU about 2.5 s of each boot is
 # the test itself: the cable is plugged in on its 1 s poll, then DHCP.
-# QEMU (TCG, OrbStack on the Mac), 2026-12-16: 5.17 4.98 4.45 4.96 4.86 s
-BOOT_BUDGET ?= 7
+# QEMU (TCG, OrbStack on the Mac), 2026-12-16: 5.17 4.98 4.45 4.96 4.86 s,
+# and a later run 5.60 s. TCG speed follows the load on the Mac, so this
+# margin is larger; the test VM budget is the tight one.
+BOOT_BUDGET ?= 8
 # Proxmox test VM, 2026-12-16: 2.87 2.01 1.89 1.99 2.87 s
 TEST_VM_BUDGET ?= 4
 

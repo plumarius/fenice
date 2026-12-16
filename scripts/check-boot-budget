@@ -18,9 +18,11 @@ case $budget in
 esac
 [ -f "$log" ] || { echo "check-boot-budget: $log: no such file" >&2; exit 2; }
 
-# The console ends lines in CR LF, and the firmware writes escape codes, so
-# only the text from "fenice: " on is read.
-line=$(tr -d '\r' <"$log" | grep -oE 'fenice: (HEALTHY|FAILED) .*' | head -n 1) || true
+# Only printable ASCII is read: the console ends lines in CR LF, and the
+# firmware writes escape codes and can write a NUL or a byte that is not
+# UTF-8, which makes grep call the log binary and print no line. LC_ALL=C
+# lets tr take any byte. Only the text from "fenice: " on is read.
+line=$(LC_ALL=C tr -cd '\n\t -~' <"$log" | grep -oE 'fenice: (HEALTHY|FAILED) .*' | head -n 1) || true
 case $line in
 '') echo "check-boot-budget: no health line in $log" >&2; exit 1 ;;
 'fenice: HEALTHY '*) ;;

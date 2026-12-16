@@ -130,10 +130,23 @@ if [ -n "$plug_after" ]; then
 fi
 qmp cont
 
-# all_found: every line of BOOT_EXPECT is in LOG.
+# complete_lines: LOG without its last line while that line has no newline
+# yet. The UART sends a line in pieces, and the test stops QEMU as soon as it
+# matches, so a match on half a line would cut off the rest, such as the
+# health line's up= (scripts/check-boot-budget).
+complete_lines() {
+	if [ -n "$(tail -c 1 "$log")" ]; then
+		sed '$d' "$log"
+	else
+		cat "$log"
+	fi
+}
+
+# all_found: every line of BOOT_EXPECT is in a complete line of LOG.
 all_found() {
+	complete_lines >"$work/complete.log"
 	printf '%s\n' "$expect" | while IFS= read -r line; do
-		[ -z "$line" ] || grep -qF -- "$line" "$log" || exit 1
+		[ -z "$line" ] || grep -qF -- "$line" "$work/complete.log" || exit 1
 	done
 }
 
