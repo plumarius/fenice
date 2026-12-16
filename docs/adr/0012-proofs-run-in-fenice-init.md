@@ -7,7 +7,7 @@ try that could harm PID 1 runs in a child: fenice-init started again with the
 argument `proof-child` and the name of the proof.
 
 ```
-fenice-init: hardening: 9 proofs; kernel lines about a fault in exe are expected
+fenice-init: hardening: 20 proofs; kernel lines about a fault in exe are expected
 traps: exe[76] general protection fault ip:54a605 sp:8407eb49d48 error:402 in init[14a605,400000+15e000]
 exe[82] vsyscall attempted with vsyscall=none ip:ffffffffff600400 cs:33 sp:83850859d38 ax:ffffffffff600400 si:0 di:0
 exe[82]: segfault at ffffffffff600400 ip ffffffffff600400 sp 0000083850859d38 error 15 likely on CPU 0 (core 0, socket 0)
@@ -23,7 +23,7 @@ Each try has a place:
 
 | Place | Where | Example |
 |---|---|---|
-| `inInit` | in PID 1: one system call that cannot block and changes nothing when it works by mistake | `finit_module(-1, "", 0)` |
+| `inInit` | in PID 1: one system call, or reads such as a stat or a file in `/proc`, that cannot block and change nothing when they work by mistake | `finit_module(-1, "", 0)` |
 | `asRoot` | a child that stays root | `iopl(3)` |
 | `asNobody` | a child with uid and gid 65532, no groups, no capabilities, `no_new_privs` | `syslog(SYSLOG_ACTION_READ_ALL)` |
 | `mustCrash` | a child that the kernel must kill with `SIGSEGV` | `int $0x80` |

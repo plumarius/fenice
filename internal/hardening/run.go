@@ -15,9 +15,9 @@ import (
 type place int
 
 const (
-	// inInit: in PID 1 itself. Only for one system call that cannot block
-	// and changes nothing in PID 1 when it works by mistake, such as
-	// finit_module(-1, "", 0).
+	// inInit: in PID 1 itself. Only for one system call, or reads such as a
+	// stat or a file in /proc, that cannot block and change nothing when
+	// they work by mistake, such as finit_module(-1, "", 0).
 	inInit place = iota
 	// asRoot: in a child that stays root.
 	asRoot
