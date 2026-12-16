@@ -1,6 +1,5 @@
 package hardening
 
-// run holds the code of each proof in Proofs, by name. Each function tries
-// the dangerous thing and returns an error when it did not fail the
-// expected way. Empty until #87.
-var run = map[string]func() error{}
+// run holds the code of each proof in Proofs, by name, and where it runs.
+// x86-64 only: some tries are system call numbers and assembly.
+var run = map[string]try{}
