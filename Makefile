@@ -14,7 +14,7 @@ BUF     := go tool -modfile=tools/buf/go.mod buf
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check generate os toolchain kernel-config test test-vm build-machine
+.PHONY: cli agent check generate os toolchain toolchain-hash kernel-config test test-vm build-machine
 
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh)
@@ -49,7 +49,11 @@ BR_OUT            := $(BR_CACHE)/output/$(notdir $(CURDIR))/$(IMAGE)
 # The toolchain folder is named by a hash of the Buildroot release and
 # os/configs/toolchain_defconfig, so a change to either builds a new one.
 # Recursive (=), so the Mac, which runs none of this, needs no sha256sum.
-TOOLCHAIN_DIR      = $(BR_CACHE)/toolchain/$(shell { echo $(BUILDROOT_SHA256); cat os/configs/toolchain_defconfig; } | sha256sum | cut -c1-16)
+# CI keeps the toolchains at a fixed path of its own (TOOLCHAIN_CACHE, in
+# .github/workflows/image.yml), because BR_CACHE there depends on the disk.
+TOOLCHAIN_CACHE   ?= $(BR_CACHE)/toolchain
+TOOLCHAIN_HASH     = $(shell { echo $(BUILDROOT_SHA256); cat os/configs/toolchain_defconfig; } | sha256sum | cut -c1-16)
+TOOLCHAIN_DIR      = $(TOOLCHAIN_CACHE)/$(TOOLCHAIN_HASH)
 BR_MAKE            = BR2_DL_DIR=$(BR_CACHE)/dl BR2_CCACHE_DIR=$(BR_CACHE)/ccache \
                      $(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/os \
                      FENICE_TOOLCHAIN=$(TOOLCHAIN_DIR)/host \
@@ -153,6 +157,10 @@ endif
 # used by every image and worktree (os/configs/toolchain_defconfig).
 toolchain: $(BR_SRC)/Makefile
 	scripts/build-toolchain $(BR_SRC) os/configs/toolchain_defconfig $(TOOLCHAIN_DIR) $(BR_CACHE)/dl
+
+# The toolchain folder's name, for the CI cache key.
+toolchain-hash:
+	@echo $(TOOLCHAIN_HASH)
 
 # The kernel config of BOARD without a build (about a minute; CI runs it).
 kernel-config:

@@ -49,6 +49,12 @@ gh workflow run image.yml --ref my-branch
 `gh workflow run` and the "Run workflow" button work only once the workflow
 file is on `main`; the label works before that too.
 
+The cross toolchain (`make toolchain`, about 10 minutes) comes from the
+Actions cache when `main` has saved one for the same key. Only runs on
+`main` save it. A push to `main` that changes the toolchain's inputs, such
+as the Makefile or `os/configs/toolchain_defconfig`, builds it for the
+cache right away. A `v*` tag builds its own.
+
 Go packages follow the layer rules in `PLAN.md` section 6; a test
 (`tests/layers`) fails when a package imports something it must not.
 
