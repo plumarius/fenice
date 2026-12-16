@@ -172,3 +172,24 @@ func tryIOMMUGroups() error {
 	}
 	return judgeIOMMUGroups(types)
 }
+
+// Core scheduling, from include/uapi/linux/prctl.h.
+const (
+	prSchedCore    = 62
+	prSchedCoreGet = 0
+)
+
+// trySchedCore asks for the core scheduling cookie of this thread. The
+// Shared pool needs core scheduling (ADR 0010). Without SCHED_CORE, prctl
+// gives EINVAL. With it, a machine without SMT, such as QEMU's single CPU,
+// gives ENODEV before anything else (sched_core_share_pid), which also
+// shows that the code is there.
+func trySchedCore() error {
+	var cookie uint64
+	_, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prSchedCore, prSchedCoreGet, 0, 0,
+		uintptr(unsafe.Pointer(&cookie)), 0)
+	if e == 0 || e == syscall.ENODEV {
+		return nil
+	}
+	return fmt.Errorf("got %w", e)
+}

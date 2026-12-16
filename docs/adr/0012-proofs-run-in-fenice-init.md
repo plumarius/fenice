@@ -7,7 +7,7 @@ try that could harm PID 1 runs in a child: fenice-init started again with the
 argument `proof-child` and the name of the proof.
 
 ```
-fenice-init: hardening: 69 proofs; kernel lines about a fault, lockdown or ptrace in exe or fenice-proof are expected
+fenice-init: hardening: 71 proofs; kernel lines about a fault, lockdown or ptrace in exe or fenice-proof are expected
 traps: exe[76] general protection fault ip:54a605 sp:8407eb49d48 error:402 in init[14a605,400000+15e000]
 exe[82] vsyscall attempted with vsyscall=none ip:ffffffffff600400 cs:33 sp:83850859d38 ax:ffffffffff600400 si:0 di:0
 exe[82]: segfault at ffffffffff600400 ip ffffffffff600400 sp 0000083850859d38 error 15 likely on CPU 0 (core 0, socket 0)

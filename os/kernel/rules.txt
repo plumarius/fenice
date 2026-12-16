@@ -230,6 +230,14 @@ CONFIG_PANIC_ON_OOPS=y
 # terminal with TIOCSTI.
 # CONFIG_LDISC_AUTOLOAD is not set
 # CONFIG_LEGACY_TIOCSTI is not set
+# The most mmap randomization x86_64 allows, and no kernel log for users
+# without CAP_SYSLOG: fenice-init also writes vm.mmap_rnd_bits=32 and
+# kernel.dmesg_restrict=1, but these hold from the first process on.
+CONFIG_ARCH_MMAP_RND_BITS=32
+CONFIG_SECURITY_DMESG_RESTRICT=y
+# Core scheduling: the Shared pool keeps the threads of different VMs off
+# the two threads of one core (ADR 0010).
+CONFIG_SCHED_CORE=y
 
 # Interfaces that nothing on the Host uses, from the kernel-hardening-checker
 # review (#29, docs/research/kernel-hardening-check.md). Most need EXPERT.
