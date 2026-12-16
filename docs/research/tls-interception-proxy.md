@@ -307,7 +307,9 @@ pin fails with a TLS error, which is the safe way to fail.
 
 Claude Code sends `POST https://api.anthropic.com/api/event_logging/v2/batch`
 even when not logged in [tested]. An allowlist must allow it or expect it to
-be blocked.
+be blocked. With an API key, that request carries the key in `x-api-key`,
+like seven other paths on `api.anthropic.com`
+([`auth-header-capture.md`](auth-header-capture.md), #111) [tested].
 
 ## 5. Edge cases
 
@@ -552,6 +554,14 @@ The proxy checks the decoded value only for the one encoding the form
 itself uses (Basic's base64). It does not look for other encodings: those
 cannot match a listed form, so they never get the token.
 
+Measured forms ([`auth-header-capture.md`](auth-header-capture.md), #111)
+[tested]: `gh` sends `token {p}`. git with gh as its helper sends
+`Basic base64(x-access-token:{p})` when the token is in `GH_TOKEN`, and the
+account's login as the user name when gh stored the token. Copilot CLI
+sends `Bearer {p}`, `token {p}`, and lowercase `bearer {p}` (to
+`/copilot_internal/managed_settings`). So the GitHub secret's list needs
+`bearer {p}` too.
+
 ### 6.4 Names and addresses
 
 Rule: **the proxy resolves the SNI itself, checks every address, and dials
@@ -728,7 +738,13 @@ openai:    hosts [api.openai.com]              header Authorization  forms ["Bea
 ```
 
 So the named header belongs to each secret's entry; it is not always
-`Authorization` (Anthropic API keys use `x-api-key`).
+`Authorization` (Anthropic API keys use `x-api-key`). Measured in
+[`auth-header-capture.md`](auth-header-capture.md) (#111) [tested]: the `gh`
+entry also needs `bearer {p}` (Copilot CLI), and `<user>` is
+`x-access-token` for a token in `GH_TOKEN`. Codex with the built-in
+provider also sends the OpenAI key to `chatgpt.com/backend-api/codex/models`,
+so the `openai` entry needs `chatgpt.com`, or the base image uses a custom
+provider that keeps the key on `api.openai.com`.
 
 **A subscription login** (Claude Code `/login`, Codex "Sign in with
 ChatGPT") is OAuth. The client receives an access token and a refresh token
@@ -766,7 +782,7 @@ checked each agent. What it found, per credential kind:
 | Credential | How the proxy handles it |
 |---|---|
 | Fixed keys: Anthropic Console (`x-api-key`), `ANTHROPIC_AUTH_TOKEN` for a gateway, OpenAI, ChatGPT Business and Enterprise `at-` tokens, Gemini (`x-goog-api-key`), Microsoft Foundry, Bedrock API keys, GitHub tokens (also Copilot CLI and opencode) | a header swap, as above |
-| Bedrock and Vertex AI with Claude Code | `CLAUDE_CODE_SKIP_BEDROCK_AUTH=1` or `CLAUDE_CODE_SKIP_VERTEX_AUTH=1` makes the VM send no credential; the proxy signs with SigV4 or adds a Google token it minted. The VM holds no secret and no placeholder |
+| Bedrock and Vertex AI with Claude Code | `CLAUDE_CODE_SKIP_BEDROCK_AUTH=1` or `CLAUDE_CODE_SKIP_VERTEX_AUTH=1` makes the VM send no credential (verified in [`auth-header-capture.md`](auth-header-capture.md): no `Authorization`, no `X-Amz-*` signature, no `x-goog-*` header); the proxy signs with SigV4 or adds a Google token it minted. For Bedrock it must sign `bedrock.{region}` too, not only `bedrock-runtime.{region}`. The VM holds no secret and no placeholder |
 | Claude Code `/login` (every plan, also Team and Enterprise), Gemini CLI Google login, Cursor login | stays in the VM. Refresh tokens rotate in JSON bodies (Cursor's refresh is also bound to a client key), and Anthropic's and Google's terms forbid a third party holding these tokens |
 | Codex "Sign in with ChatGPT" | option B is allowed: OpenAI's "Sign in with ChatGPT" for apps lets fenice run its own login, refresh on the Host, and give Codex a plain `Bearer` access token |
 
@@ -888,7 +904,12 @@ Ideas to copy:
    uses it; that must be tested. Codex does: it uses WebSocket by default
    and sends its credential on the upgrade request (section 6.9). So either
    swap the header on the upgrade request and splice after it, or turn
-   WebSocket off for Codex in the base image, if Codex allows that.
+   WebSocket off for Codex in the base image, if Codex allows that. It
+   does, but only on a custom provider with `supports_websockets = false`;
+   the built-in `openai` provider ignores that setting
+   ([`auth-header-capture.md`](auth-header-capture.md), #111) [tested].
+   opencode also uses WebSocket for OpenAI by default; its `transport`
+   setting `http` turns it off (same note) [tested].
 6. **A placeholder seen on a host that does not own it.** It is not a leak
    (the placeholder is worthless), so do not substitute and log it. Refusing
    that one request is cheap; killing the VM is not needed.
@@ -902,7 +923,12 @@ Ideas to copy:
    path nobody listed). Either way it adds to token scoping, which is the
    main limit (section 6.8). Model hosts have such paths too, for example
    `/api/oauth/claude_cli/create_api_key` on `api.anthropic.com`
-   (`coding-agent-auth.md`).
+   (`coding-agent-auth.md`). Measured with fake tokens
+   ([`auth-header-capture.md`](auth-header-capture.md), #111) [tested]:
+   most `gh` commands are one `POST /graphql` on `api.github.com`, so a
+   path policy there cannot tell them apart; push shows on `github.com` as
+   `info/refs?service=git-receive-pack` and `git-receive-pack`. The full
+   list still needs a real token.
 9. **Subscription logins, per provider** (section 6.9). Claude and Gemini:
    stay in the VM, because the terms forbid option B. Codex: option B
    through "Sign in with ChatGPT", after the fixed keys work. Option A
@@ -944,7 +970,7 @@ marked "test VM" run in the M02 test VM.
 | 24 | A secret goes only to its own hosts | in allowlist mode, SNI and `Host` both `attacker.example`, with `Authorization: Bearer <placeholder>` and with `Authorization: Basic base64(x:<placeholder>)`: the fake upstream receives the placeholder unchanged, never the token; the same for `evil.github.com`, which Name Constraints allow but the host list does not |
 | 25 | Credential-creating paths are refused | `POST /user/keys`, `POST /repos/o/r/keys` and `POST /gists` to `api.github.com`, also spelled `/USER/keys`, `//user/keys`, `/user/keys/` and `/user%2Fkeys`: 403 from the proxy, and the fake upstream is never called |
 | 26 | Tokens are scoped | CI or `fenice create`: the token minted for a VM has no administration, keys or gists permission; a test with a real token in the test VM gets 403 or 404 from GitHub for `POST /user/keys` |
-| 27 | The token goes only into a listed form | `Bearer <p> <p>`, `Bearer x<p>y`, lowercase `bearer <p>`, `Basic base64(<p>:<p>)`, `Basic` with another user name, two `Authorization` headers: 400, and the fake upstream is never called; `Bearer <p>`, `token <p>` and the exact Basic form: upstream receives byte for byte the value the proxy built, and no other header holds the token |
+| 27 | The token goes only into a listed form | `Bearer <p> <p>`, `Bearer x<p>y`, `BEARER <p>`, `Basic base64(<p>:<p>)`, `Basic` with another user name, two `Authorization` headers: 400, and the fake upstream is never called; `Bearer <p>`, `token <p>` and the exact Basic form: upstream receives byte for byte the value the proxy built, and no other header holds the token. Lowercase `bearer <p>` is a listed form for the GitHub secret, because Copilot CLI sends it ([`auth-header-capture.md`](auth-header-capture.md)) |
 | 28 | Placeholders have the shape their client checks | test VM: each supported client (`gh`, Copilot CLI, Claude Code with a key, Codex) starts and sends a request with its placeholder in place; the proxy log shows the substitution, and the client's own config holds no real secret |
 
 ## 11. Issues
@@ -978,7 +1004,10 @@ request log they depend on is #111.
 - Whether BoringSSL-based runtimes (Bun) apply a root's Name Constraints.
   Constraints on an intermediate are safe either way.
 - Whether every tool in section 4 works with an HTTP/1.1-only proxy: the
-  test proxy offered HTTP/2 too.
+  test proxy offered HTTP/2 too. For `gh`, git, Copilot CLI, Claude Code,
+  Codex and opencode, [`auth-header-capture.md`](auth-header-capture.md) (#111) repeated the runs with HTTP/2 off: the same
+  requests and header forms, and Codex's WebSocket upgrade still went out
+  [tested]. The other tools in section 4 are not checked.
 - Whether Claude Code needs WebSocket for any feature.
 - smokescreen's MITM upstream verification: read in code only; I may have
   missed a code path.
@@ -989,13 +1018,15 @@ request log they depend on is #111.
   GitHub's REST documentation, not checked against it and not run. Rule 26
   checks them before anything depends on them.
 - The exact `Authorization` forms `gh` and `git` send (section 6.3), in
-  particular the user name in git's Basic form. The code sketch has a
-  `BasicUser` field for it; the rule 22 run would show the real value.
+  particular the user name in git's Basic form: now measured with fake
+  tokens in [`auth-header-capture.md`](auth-header-capture.md) (#111).
 - Section 6.9: the client details come from `coding-agent-auth.md`, which
   read docs, source code and, for closed-source clients, only strings in
-  the package. Every header form still needs a real request log from the
-  test VM (rule 28).
-- Which GitHub paths `gh` and `git` need (decision 8): not measured. The
-  proxy's request log from the rule 22 run would list them.
+  the package. The header forms of `gh`, git, Copilot CLI, Claude Code with
+  a key and Codex with a key are now measured with fake credentials
+  (`auth-header-capture.md`); rule 28 in the test VM still checks them.
+- Which GitHub paths `gh` and `git` need (decision 8): only the first
+  request of each command is measured (`auth-header-capture.md`). The full
+  list needs a run with a real test token.
 - The test scripts and raw outputs are in the session scratchpad
   (`scratchpad/tlsr/`, `scratchpad/nctest/`), not in this repository.

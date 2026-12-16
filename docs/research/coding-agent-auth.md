@@ -75,7 +75,9 @@ to `learn.chatgpt.com/docs/...` [tested].
    Claude Code sends requests with no cloud credential at all, for "gateways
    that sign requests themselves" [docs]. The proxy then adds a SigV4
    signature (Bedrock) or a Google access token it minted (Vertex AI). The
-   VM holds no placeholder and no secret.
+   VM holds no placeholder and no secret. A request log confirms that no
+   credential and no signature leave the VM in these modes ([`auth-header-capture.md`](auth-header-capture.md),
+   #111) [tested].
 3. **Subscription logins do not fit, and for Claude and Gemini the terms
    forbid the workaround.** Claude Code and Codex logins use refresh tokens
    that rotate and travel in JSON bodies. Anthropic writes that "developers
@@ -99,9 +101,11 @@ to `learn.chatgpt.com/docs/...` [tested].
 6. **Codex uses WebSocket by default, and the auth header is on the
    upgrade request.** The TLS note's decision 5 refuses WebSocket in v1.
    Either the proxy swaps the header on the upgrade, or the VM turns
-   WebSocket off for Codex.
+   WebSocket off for Codex. Both facts are now measured, and turning
+   WebSocket off works only on a custom provider ([`auth-header-capture.md`](auth-header-capture.md), #111) [tested].
 7. **Placeholders must look real.** Copilot CLI checks the token prefix
-   (it refuses `ghp_`). Codex and Cursor parse the access token as a JWT and
+   (it refuses `ghp_` before any request, measured in
+   [`auth-header-capture.md`](auth-header-capture.md)). Codex and Cursor parse the access token as a JWT and
    read `exp`. So each credential kind needs a placeholder of the right shape,
    not one fixed string.
 8. **What companies use** (primary sources only): in the Stack Overflow
@@ -216,7 +220,7 @@ One row per credential kind. "Hosts" are the hosts that receive the secret.
 
 | Credential | Stored where | Hosts and header | Refresh | Verdict |
 |---|---|---|---|---|
-| OAuth `gho_` from `/login` (Individual, Business, Enterprise) | keychain service `copilot-cli`, else `~/.copilot/config.json` | `api.github.com`, `api.{individual,business,enterprise}.githubcopilot.com`: `Authorization` (Bearer or `token`, not verified) | none; revoked after a year unused | **header swap** |
+| OAuth `gho_` from `/login` (Individual, Business, Enterprise) | keychain service `copilot-cli`, else `~/.copilot/config.json` | `api.github.com`, `api.{individual,business,enterprise}.githubcopilot.com`: `Authorization: Bearer {p}`, also `bearer {p}` and `token {p}` on some `api.github.com` paths (measured, [`auth-header-capture.md`](auth-header-capture.md)) | none; revoked after a year unused | **header swap** |
 | Fine-grained PAT `github_pat_` with "Copilot Requests" | env `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN` | same | none, fixed expiry | **header swap** |
 | GitHub App user token `ghu_` | env only | same | 8 h, refresh outside the CLI | **header swap** if the Host refreshes |
 
@@ -348,6 +352,9 @@ x-api-key: sk-ant-api03-FAKE
 
 The key is "Sent as the `X-Api-Key` header"
 ([authentication](https://code.claude.com/docs/en/authentication#authentication-precedence)) [docs].
+A request log confirms `x-api-key: {p}`, a bare value, on `/v1/messages`
+and seven other paths of `api.anthropic.com`, including
+`/api/event_logging/v2/batch` ([`auth-header-capture.md`](auth-header-capture.md), #111) [tested].
 No refresh, no account header, no signing. **Verdict: header swap.** The
 terms allow it: "This does not restrict how customers provision and manage
 their own API keys or third-party inference provider credentials -- for
@@ -361,7 +368,10 @@ manager, or machine image for use by the customer's own authorized users"
 `ANTHROPIC_AUTH_TOKEN` is a "Custom value for the `Authorization` header (the
 value you set here will be prefixed with `Bearer `)"
 ([env-vars](https://code.claude.com/docs/en/env-vars)) [docs]. It goes to
-`ANTHROPIC_BASE_URL` if set, else to `api.anthropic.com`. A company LLM
+`ANTHROPIC_BASE_URL` if set, else to `api.anthropic.com`. A request log
+confirms `Authorization: Bearer {p}` to the gateway, with no `x-api-key`;
+`api.anthropic.com` still got event logs, but without the token
+([`auth-header-capture.md`](auth-header-capture.md)) [tested]. A company LLM
 gateway (LiteLLM or a company's own) usually issues such a token. Gateways
 must forward `anthropic-beta` and `anthropic-version` unchanged
 ([gateway protocol](https://code.claude.com/docs/en/llm-gateway-protocol)) [docs].
@@ -395,7 +405,10 @@ Requests to `bedrock-runtime.{region}.amazonaws.com` carry a SigV4 signature
 over the headers and the body hash, so a header swap breaks the signature.
 
 Claude Code supports a proxy that signs. With `CLAUDE_CODE_SKIP_BEDROCK_AUTH=1`
-it sends unsigned requests, and `ANTHROPIC_BEDROCK_BASE_URL` can point them at
+it sends unsigned requests (verified in [`auth-header-capture.md`](auth-header-capture.md): no
+`Authorization` and no `X-Amz-*` signature, to
+`bedrock-runtime.{region}` and to `GET bedrock.{region} /inference-profiles`)
+[tested], and `ANTHROPIC_BEDROCK_BASE_URL` can point them at
 a gateway [docs]. The docs describe the related
 `CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH` as "for gateways that sign requests
 themselves" [docs]. In the VM:
@@ -423,7 +436,9 @@ Vertex AI uses ADC (`gcloud auth application-default login` or
 `GOOGLE_APPLICATION_CREDENTIALS`) and `ANTHROPIC_VERTEX_PROJECT_ID`
 ([Vertex AI](https://code.claude.com/docs/en/google-vertex-ai#3-configure-gcp-credentials)) [docs].
 The access token is a short-lived `Bearer ya29...` value. With
-`CLAUDE_CODE_SKIP_VERTEX_AUTH=1` Claude Code sends no Google credential [docs].
+`CLAUDE_CODE_SKIP_VERTEX_AUTH=1` Claude Code sends no Google credential [docs]
+(verified for `POST {region}-aiplatform.googleapis.com .../:streamRawPredict`
+in [`auth-header-capture.md`](auth-header-capture.md) [tested]).
 **Verdict: proxy mints**: the Host holds the service account or ADC, mints
 access tokens, and adds `Authorization: Bearer {token}` to requests to
 `aiplatform.googleapis.com`.
@@ -528,11 +543,18 @@ Two facts apply to every Codex credential:
 - **WebSocket.** The built-in OpenAI provider has `supports_websockets: true`
   ([model-provider-info/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/model-provider-info/src/lib.rs) L580-625) [code],
   and the upgrade request carries the auth headers
-  (`codex-api/src/endpoint/responses_websocket.rs` L781) [code].
+  (`codex-api/src/endpoint/responses_websocket.rs` L781) [code]. A
+  request log confirms `Authorization: Bearer {p}` on the upgrade, and
+  shows that `supports_websockets = false` works only on a custom provider;
+  the built-in `openai` provider ignores it ([`auth-header-capture.md`](auth-header-capture.md), #111) [tested].
 
 The base URL depends on the login: a ChatGPT login or access token uses
 `https://chatgpt.com/backend-api/codex`, an API key uses
 `https://api.openai.com/v1` (`model-provider-info/src/lib.rs` L486-500) [code].
+But with an API key and no `base_url`, the models list goes to
+`chatgpt.com/backend-api/codex/models` with the same `Bearer` key
+(`model-provider/src/models_endpoint.rs` L231-242) [code] [tested in
+[`auth-header-capture.md`](auth-header-capture.md)].
 
 ### 4.1 Sign in with ChatGPT (Plus, Pro, Business, Enterprise, Edu)
 
@@ -655,7 +677,9 @@ printenv OPENAI_API_KEY | codex login --with-api-key
 
 stores `{"auth_mode":"apikey","OPENAI_API_KEY":"sk-proj-FAKE"}` in
 `auth.json` (`login/src/auth/manager.rs` L1155-1170) [code]. `CODEX_API_KEY`
-in the environment wins for `codex exec` (L1701-1708) [code]. It goes to
+in the environment wins for `codex exec` (L1701-1708) [code].
+`OPENAI_API_KEY` alone does not log `codex exec` in: it stops with "Not
+logged in" ([`auth-header-capture.md`](auth-header-capture.md)) [tested]. It goes to
 `api.openai.com/v1` as `Authorization: Bearer {key}`; `OPENAI_ORGANIZATION`
 and `OPENAI_PROJECT` add optional, non-secret headers [code]. "API keys are
 still the recommended default for automation"
@@ -747,8 +771,13 @@ which returns the account's API endpoint [binary]. Copilot Business uses
 GHE.com data residency uses `copilot-api.{tenant}.ghe.com` [binary]. The
 string `copilot_internal/v2/token` is absent from every file in the package
 [tested], so the CLI seems to send the GitHub token itself to the Copilot
-API, not a short-lived Copilot token. Whether it writes `Bearer` or `token`
-I could not see. Headers such as `Copilot-Integration-Id`, `Editor-Version`
+API, not a short-lived Copilot token. A request log confirms this, with a
+fake account answer from the proxy: the GitHub token went as
+`Authorization: Bearer {p}` to the host the account lookup named, and no
+request asked for another token. On `api.github.com` it also sends
+lowercase `bearer {p}` (to `/copilot_internal/managed_settings`) and
+`token {p}` (to its update check)
+([`auth-header-capture.md`](auth-header-capture.md), #111) [tested]. Headers such as `Copilot-Integration-Id`, `Editor-Version`
 and `X-GitHub-Api-Version` are in the binary [binary]; none holds a secret.
 
 **Refresh.** OAuth and fine-grained tokens do not refresh. GitHub revokes an
@@ -892,7 +921,15 @@ Keys also come from the usual environment variables. Its Copilot provider
 sends the long-lived `gho_` token as `Authorization: Bearer` to the
 account's Copilot API host, with no exchange
 (`github-copilot.ts` L520-536) [code]. **Verdict: header swap** for keys and
-for Copilot. Anthropic subscriptions go through the real `claude` binary
+for Copilot. A request log of v2.5.1 confirms `x-api-key` for Anthropic,
+`Bearer` for OpenAI, and the `gho_` token as `Bearer` to
+`api.githubcopilot.com` after `api.github.com/copilot_internal/user`, with
+no exchange ([`auth-header-capture.md`](auth-header-capture.md)) [tested]. It also showed two things the
+code reading missed: opencode uses WebSocket for OpenAI by default (the
+`transport` setting `http` turns it off), and a stored Copilot login with
+no saved endpoint sends model requests to the public
+`api.githubcopilot.com`, not the account's host. The only other host it
+contacts is `models.opencode.ai`, with no credential. Anthropic subscriptions go through the real `claude` binary
 (section 3.9).
 
 **Aider** (v0.86.0). Provider keys through LiteLLM, from the environment,
@@ -981,7 +1018,7 @@ provider block from 4.2 with `ACCESS_TOKEN=fenice-placeholder-openai-1`.
   far-expiry placeholder `auth.json` triggers other calls that need a real
   token (connectors, cloud tasks); whether Azure accepts an API key as
   `Authorization: Bearer`.
-- Copilot CLI: `Bearer` or `token` in `Authorization`; the layout of
+- Copilot CLI: the layout of
   `~/.copilot/config.json`; the value of `Copilot-Integration-Id`.
 - Gemini: the access token lifetime (about one hour, from memory); whether
   the token endpoint idea in section 6.3 works with google-auth-library.
@@ -994,9 +1031,11 @@ provider block from 4.2 with `ACCESS_TOKEN=fenice-placeholder-openai-1`.
 - Adoption: JetBrains Developer Ecosystem 2026 per-tool numbers (the pages
   refused automated reading); Microsoft's earlier Copilot counts (20 million,
   26 million, 4.7 million paid) were seen only in search summaries.
-- Nothing was run against a real service. Every header form above should be
-  checked with the request log from a test VM (rule 22 of the TLS note)
-  before fenice depends on it.
+- Only fake credentials were sent. [`auth-header-capture.md`](auth-header-capture.md) measured the
+  header forms of Copilot CLI, Claude Code with a key, a gateway token,
+  Bedrock and Vertex AI skip modes, Codex with a key, and opencode;
+  every other header form above still needs a request log from a test VM
+  (rule 22 of the TLS note) before fenice depends on it.
 
 ## What this means for fenice
 
@@ -1035,8 +1074,10 @@ tokens.
   risk stays; ask Anthropic before using it.
 - **Decision 5 (WebSocket).** Codex uses WebSocket by default and sends the
   credential on the upgrade request. Refusing WebSocket means setting
-  `supports_websockets = false` for Codex in the base image, and testing that
-  Codex still works. Allowing it means swapping headers on the upgrade.
+  `supports_websockets = false` for Codex in the base image, on a custom
+  provider, because the built-in one ignores it. With that, Codex reached
+  `api.openai.com` over plain HTTPS ([`auth-header-capture.md`](auth-header-capture.md)); whether a
+  whole session works needs a real key. Allowing it means swapping headers on the upgrade.
 - **Decision 2 (credentials on the Host).** The list grows from one GitHub
   token to model keys and cloud identities. An AWS role or a Google service
   account on the Host is broader than a model key, so scope it to model
