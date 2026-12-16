@@ -28,7 +28,7 @@ func TestCheck(t *testing.T) {
 			name:   "an item with both",
 			proofs: proofs,
 			exceptions: map[string]Exception{
-				"CONFIG_MODULES": Pending(87),
+				"CONFIG_MODULES": NoProof("y"),
 				"kernel.sysrq":   NoProof("x"),
 			},
 			want: []string{"CONFIG_MODULES: has a proof and an exception"},

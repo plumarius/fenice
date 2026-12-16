@@ -43,6 +43,8 @@ var run = map[string]try{
 	"bind [::1] in a new network namespace as root -> EADDRNOTAVAIL": {asRoot, tryIPv6NewNetns},
 	"/proc/filesystems lists no tracefs":                             {inInit, tryFilesystems},
 	"spectre_v1 file says Mitigation":                                {inInit, trySpectreV1},
+	"every PCI device is in an IOMMU group of type DMA":              {inInit, tryIOMMUGroups},
+	"kernel log says DMAR-IR: Enabled IRQ remapping":                 {inInit, tryIRQRemap},
 	"kernel log says heap alloc:on, heap free:on":                    {inInit, tryMemAutoInit},
 	"active security modules are capability, lockdown and yama":      {inInit, tryLSMs},
 	// The perf PMU for kprobes, which KPROBE_EVENTS in the FTRACE menu adds.

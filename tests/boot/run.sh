@@ -26,7 +26,8 @@
 # The settings come from the environment, so any characters survive the way
 # from make, through the build machine, to here.
 #
-# QEMU uses TCG, not KVM. Its one network card is virtio-net on QEMU's user
+# QEMU uses TCG, not KVM. The machine has an Intel IOMMU with interrupt
+# remapping, as the laptop has: without one the hardening proofs fail. Its one network card is virtio-net on QEMU's user
 # network, which gives the address, a router and DNS with DHCP. The cable is
 # switched with QMP set_link, over two named pipes.
 #
@@ -107,6 +108,7 @@ mkfifo "$work/qmp.in" "$work/qmp.out"
 qemu-system-x86_64 -machine q35 -accel tcg -m 1024 \
 	-rtc base=2000-01-01 \
 	-nodefaults -display none -monitor none -no-reboot \
+	-device intel-iommu,intremap=on \
 	-drive if=pflash,format=raw,readonly=on,file="$ovmf_code" \
 	-drive if=pflash,format=raw,file="$work/vars.fd" \
 	-drive if=virtio,format=raw,readonly=on,file="$img" \

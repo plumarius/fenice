@@ -6,8 +6,6 @@
 // to the files.
 package hardening
 
-import "fmt"
-
 // A Proof tries one dangerous thing and must see it fail. Name is also its
 // key in the run map of run_linux.go, which holds the code.
 type Proof struct {
@@ -26,10 +24,6 @@ func NotHardening(reason string) Exception { return Exception{reason} }
 // NoProof is hardening that no test on the Host can try, such as a fix that
 // only matters when the kernel hits a bug. Say what checks it instead.
 func NoProof(reason string) Exception { return Exception{reason} }
-
-// Pending is hardening whose proof an open issue adds. #87 replaces every
-// Pending and then deletes this function.
-func Pending(issue int) Exception { return Exception{fmt.Sprintf("pending #%d", issue)} }
 
 // Proofs is the table of proofs. Each name says the try and the expected
 // failure; the code is in run_linux_amd64.go.
@@ -89,11 +83,13 @@ var Proofs = []Proof{
 	{Name: "setuid from root -> not dumpable", Covers: []string{"fs.suid_dumpable"}},
 	{Name: "clone(CLONE_NEWUSER) as non-root -> EINVAL", Covers: []string{"CONFIG_USER_NS"}},
 	{Name: "spectre_v1 file says Mitigation", Covers: []string{"CONFIG_CPU_MITIGATIONS"}},
+	{Name: "every PCI device is in an IOMMU group of type DMA", Covers: []string{"CONFIG_INTEL_IOMMU", "CONFIG_INTEL_IOMMU_DEFAULT_ON", "CONFIG_IOMMU_DEFAULT_DMA_STRICT"}},
+	{Name: "kernel log says DMAR-IR: Enabled IRQ remapping", Covers: []string{"CONFIG_IRQ_REMAP"}},
 	{Name: "kernel log says heap alloc:on, heap free:on", Covers: []string{"CONFIG_INIT_ON_ALLOC_DEFAULT_ON", "CONFIG_INIT_ON_FREE_DEFAULT_ON"}},
 }
 
-// Exceptions holds every item without a proof. Hardening starts as
-// Pending(87); a reason for NotHardening repeats rules.txt in short.
+// Exceptions holds every item without a proof. A reason for NotHardening
+// repeats rules.txt in short.
 var Exceptions = map[string]Exception{
 	"CONFIG_EFI":                             NotHardening("the Host is one EFI file that the firmware starts"),
 	"CONFIG_EFI_STUB":                        NotHardening("the Host is one EFI file that the firmware starts"),
@@ -124,11 +120,7 @@ var Exceptions = map[string]Exception{
 	"CONFIG_EFI_HANDOVER_PROTOCOL":           NoProof("only an old boot loader that skips the PE entry point uses it, and OVMF starts the kernel through the PE entry point; check-kernel-config holds it"),
 	"CONFIG_EFI_MIXED":                       NoProof("only 32-bit firmware uses it; no firmware we boot is 32-bit. check-kernel-config holds it"),
 	"CONFIG_ACPI_TABLE_UPGRADE":              NoProof("it reads tables from an initrd; make test proves the kernel takes none (noinitrd), and check-kernel-config holds it"),
-	"CONFIG_INTEL_IOMMU":                     Pending(87),
-	"CONFIG_INTEL_IOMMU_DEFAULT_ON":          Pending(87),
-	"CONFIG_IOMMU_DEFAULT_DMA_STRICT":        Pending(87),
-	"CONFIG_IRQ_REMAP":                       Pending(87),
-	"CONFIG_EFI_DISABLE_PCI_DMA":             Pending(87),
+	"CONFIG_EFI_DISABLE_PCI_DMA":             NoProof("the EFI stub stops bus mastering before the kernel runs, and nothing records it; check-kernel-config holds it"),
 	"CONFIG_SLAB_MERGE_DEFAULT":              NoProof("merged caches show only in /sys/kernel/slab, which SLUB_SYSFS (off) adds; check-kernel-config holds it"),
 	"CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT": NoProof("the offset of the kernel stack is not visible from user space; check-kernel-config holds it"),
 	"CONFIG_HARDENED_USERCOPY":               NoProof("the check only matters when a kernel bug copies past an object; check-kernel-config holds it"),

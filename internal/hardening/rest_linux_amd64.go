@@ -1,8 +1,10 @@
 package hardening
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -116,14 +118,57 @@ const sysSyslogSizeBuffer = 10
 // says once, early in the boot, whether it clears memory when it hands it
 // out and when it takes it back.
 func tryMemAutoInit() error {
+	log, err := readKernelLog()
+	if err != nil {
+		return err
+	}
+	return judgeMemAutoInit(log)
+}
+
+// tryIRQRemap reads the kernel log, for judgeIRQRemap. Without interrupt
+// remapping a device can send any interrupt by writing to the MSI address.
+func tryIRQRemap() error {
+	log, err := readKernelLog()
+	if err != nil {
+		return err
+	}
+	return judgeIRQRemap(log)
+}
+
+// readKernelLog reads all of the kernel log that is still in the buffer.
+func readKernelLog() ([]byte, error) {
 	size, err := syscall.Klogctl(sysSyslogSizeBuffer, nil)
 	if err != nil {
-		return fmt.Errorf("control: %w", err)
+		return nil, fmt.Errorf("control: %w", err)
 	}
 	buf := make([]byte, size)
 	n, err := syscall.Klogctl(sysSyslogReadAll, buf)
 	if err != nil {
+		return nil, fmt.Errorf("control: %w", err)
+	}
+	return buf[:n], nil
+}
+
+// tryIOMMUGroups reads the IOMMU group of each PCI device and the group's
+// type, for judgeIOMMUGroups. A device without a group does DMA to any
+// address; a group of type DMA-FQ flushes the IOMMU's cache late, and one
+// of type identity does not translate at all.
+func tryIOMMUGroups() error {
+	devices, err := os.ReadDir("/sys/bus/pci/devices")
+	if err != nil {
 		return fmt.Errorf("control: %w", err)
 	}
-	return judgeMemAutoInit(buf[:n])
+	types := map[string]string{}
+	for _, d := range devices {
+		data, err := os.ReadFile("/sys/bus/pci/devices/" + d.Name() + "/iommu_group/type")
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			types[d.Name()] = ""
+		case err != nil:
+			return fmt.Errorf("control: %w", err)
+		default:
+			types[d.Name()] = strings.TrimSpace(string(data))
+		}
+	}
+	return judgeIOMMUGroups(types)
 }

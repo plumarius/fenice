@@ -9,6 +9,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -315,4 +317,36 @@ func judgeMemAutoInit(log []byte) error {
 		return nil
 	}
 	return errors.New("control: no \"" + prefix + "\" line in the kernel log")
+}
+
+// judgeIRQRemap reads the kernel log and wants the line with which the
+// Intel IOMMU driver turns on interrupt remapping.
+func judgeIRQRemap(log []byte) error {
+	if !bytes.Contains(log, []byte("DMAR-IR: Enabled IRQ remapping in ")) {
+		return errors.New(`no "DMAR-IR: Enabled IRQ remapping" line in the kernel log`)
+	}
+	return nil
+}
+
+// judgeIOMMUGroups reads the IOMMU group type of each PCI device, "" for a
+// device in no group, and wants DMA for every one. No device at all means
+// no IOMMU, such as when the firmware turns VT-d off.
+func judgeIOMMUGroups(types map[string]string) error {
+	if len(types) == 0 {
+		return errors.New("control: no PCI device")
+	}
+	var bad []string
+	for _, dev := range slices.Sorted(maps.Keys(types)) {
+		switch t := types[dev]; t {
+		case "DMA":
+		case "":
+			bad = append(bad, dev+" in no group")
+		default:
+			bad = append(bad, dev+" "+t)
+		}
+	}
+	if bad != nil {
+		return errors.New("got " + strings.Join(bad, ", "))
+	}
+	return nil
 }

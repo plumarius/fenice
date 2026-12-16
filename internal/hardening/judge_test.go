@@ -335,3 +335,36 @@ func TestJudgeMemAutoInit(t *testing.T) {
 		})
 	}
 }
+
+func TestJudgeIOMMUGroups(t *testing.T) {
+	tests := []struct {
+		name  string
+		types map[string]string
+		want  string
+	}{
+		{"strict", map[string]string{"0000:00:00.0": "DMA", "0000:00:02.0": "DMA"}, ""},
+		{"lazy", map[string]string{"0000:00:00.0": "DMA", "0000:00:02.0": "DMA-FQ"}, "got 0000:00:02.0 DMA-FQ"},
+		{"passthrough", map[string]string{"0000:00:00.0": "identity"}, "got 0000:00:00.0 identity"},
+		{"no IOMMU", map[string]string{"0000:00:01.0": "", "0000:00:00.0": ""},
+			"got 0000:00:00.0 in no group, 0000:00:01.0 in no group"},
+		{"no device", map[string]string{}, "control: no PCI device"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := errText(judgeIOMMUGroups(tt.types)); got != tt.want {
+				t.Errorf("judgeIOMMUGroups = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestJudgeIRQRemap(t *testing.T) {
+	const on = "<6>[    0.123456] DMAR-IR: Enabled IRQ remapping in x2apic mode\n"
+	if got := errText(judgeIRQRemap([]byte(on))); got != "" {
+		t.Errorf("judgeIRQRemap(on) = %q, want nil", got)
+	}
+	const off = "<6>[    0.123456] DMAR: IOMMU enabled\n"
+	if got := errText(judgeIRQRemap([]byte(off))); got != `no "DMAR-IR: Enabled IRQ remapping" line in the kernel log` {
+		t.Errorf("judgeIRQRemap(off) = %q", got)
+	}
+}

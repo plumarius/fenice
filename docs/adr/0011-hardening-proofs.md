@@ -53,8 +53,9 @@ var Exceptions = map[string]Exception{
   because the dangerous thing now works.
 - A pull request that adds or changes hardening adds the proof or the
   exception in the same change (CONTRIBUTING.md).
-- Until #87 adds the proofs, every hardening item is `Pending(87)`. #87
-  removes `Pending`, so a pending item no longer compiles.
+- Until #87 added the proofs, hardening items were `Pending(87)`. #87
+  removed `Pending`: every hardening item now has a proof or a `NoProof`
+  reason.
 - The other lines of a Board fragment describe hardware and are not items. A
   hardening option in a Board fragment needs a rule in `rules.txt`, and the
   rule makes it an item.
