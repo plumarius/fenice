@@ -91,3 +91,8 @@ A try that needs files only root can make, such as the `fs.protected_*` tries, r
   kernel and wants it to fail there (which also catches a wrong system call
   number); and when CI cannot show it, the pull request shows one boot with
   the hardening removed.
+- Some items only a boot loader can try: a command line or an initrd given
+  from outside the kernel. fenice-init cannot try them, so they are
+  `NoProof`, and `make test` boots once the way a boot loader would, with a
+  parameter and an initrd of its own. It rejects the lines the kernel prints
+  when it takes either one (`CMDLINE_OVERRIDE`, `noinitrd`).

@@ -131,13 +131,23 @@ kernel-config:
 
 # Boots the image of BOARD (and DEBUG) in QEMU with OVMF and waits for
 # BOOT_EXPECT on the serial console. A normal build boots a second time with
-# no network card, and must fail the uplink check after its 30 s deadline.
-# Not part of make check. Run make os first.
+# no network card, and must fail the uplink check after its 30 s deadline,
+# and a third time the way a boot loader would start it, with a command line
+# and an initrd of its own: the kernel must use neither (CMDLINE_OVERRIDE
+# and noinitrd). The kernel prints the boot loader's line as "Command line:"
+# before it replaces it, so the test looks for what an unknown parameter or
+# an initrd would print. Not part of make check. Run make os first.
 test:
 	tests/boot/run.sh bin/fenice-$(IMAGE).img bin/fenice-$(IMAGE).serial.log
 ifneq ($(DEBUG),1)
 	BOOT_NIC=none BOOT_PLUG_AFTER= BOOT_EXPECT='fenice: FAILED uplink: no address after 30s' \
 		BOOT_REJECT='fenice: HEALTHY' tests/boot/run.sh bin/fenice-$(IMAGE).img bin/fenice-$(IMAGE).no-uplink.serial.log
+	mkdir -p bin/loader-initrd
+	echo probe >bin/loader-initrd/fenice-probe
+	cd bin/loader-initrd && echo fenice-probe | cpio --quiet -o -H newc >../fenice-loader.initrd
+	BOOT_KERNEL=bin/fenice-$(IMAGE).efi BOOT_APPEND=fenice_probe BOOT_INITRD=bin/fenice-loader.initrd \
+		BOOT_EXPECT='fenice: HEALTHY' BOOT_REJECT="$$(printf 'Unknown kernel command line parameters\nRAMDISK:')" \
+		tests/boot/run.sh bin/fenice-$(IMAGE).img bin/fenice-$(IMAGE).loader.serial.log
 endif
 endif
 
