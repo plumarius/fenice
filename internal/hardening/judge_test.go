@@ -1,6 +1,8 @@
 package hardening
 
 import (
+	"encoding/binary"
+	"slices"
 	"syscall"
 	"testing"
 
@@ -266,6 +268,36 @@ func TestWantCap(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Errorf("wantCap = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestJudgeNoNested(t *testing.T) {
+	// entry makes one struct kvm_cpuid_entry2 with function and ecx.
+	entry := func(function, ecx uint32) []byte {
+		e := make([]byte, kvmCPUIDEntrySize)
+		binary.LittleEndian.PutUint32(e, function)
+		binary.LittleEndian.PutUint32(e[kvmCPUIDEntryECX:], ecx)
+		return e
+	}
+	// 0x7ffafbbf has VMX (bit 5) set; 0x7ffafb9f is the same without it.
+	// 0x75c237ff has SVM (bit 2) set; 0x75c237fb is the same without it.
+	tests := []struct {
+		name    string
+		entries []byte
+		want    string
+	}{
+		{"neither", slices.Concat(entry(0, 0x16), entry(1, 0x7ffafb9f), entry(0x80000001, 0x75c237fb)), ""},
+		{"VMX", slices.Concat(entry(0, 0x16), entry(1, 0x7ffafbbf)), "a guest can have VMX"},
+		{"SVM", slices.Concat(entry(1, 0x7ffafb9f), entry(0x80000001, 0x75c237ff)), "a guest can have SVM"},
+		{"no leaf 1", entry(0x80000001, 0x75c237fb), "control: no CPUID leaf 1"},
+		{"no entries", nil, "control: no CPUID leaf 1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := errText(judgeNoNested(tt.entries)); got != tt.want {
+				t.Errorf("judgeNoNested = %q, want %q", got, tt.want)
 			}
 		})
 	}
