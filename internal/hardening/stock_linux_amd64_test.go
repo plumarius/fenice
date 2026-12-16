@@ -91,6 +91,8 @@ var stock = map[string]string{
 	"ip6tables getsockopt as root -> ENOPROTOOPT": "same: the runner's kernel (Ubuntu 7.0) " +
 		"has no legacy ip6tables interface; modprobe ip6_tables loads nothing",
 	"brk and mmap differ between processes": "same: Ubuntu sets kernel.randomize_va_space=2 too",
+	// Ubuntu has IPv6 on.
+	"bind [::1] in a new network namespace as root -> EADDRNOTAVAIL": "fails",
 	"/sys/module/kvm_amd -> ENOENT": "same: Ubuntu builds kvm_amd as a module, " +
 		"which the runner loads only on an AMD CPU",
 	"microcode reload file -> ENOENT": "same: the kernel turns off the microcode " +

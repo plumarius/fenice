@@ -35,13 +35,14 @@ var run = map[string]try{
 	// loader in a virtual machine. Real on the laptop.
 	"microcode reload file -> ENOENT": {inInit,
 		tryGone("/sys/devices/system/cpu/microcode/reload", "/sys/devices/system/cpu")},
-	"/proc/cgroups lists no memory or cpuset":                   {inInit, tryCgroups(v1FileControllers)},
-	"/proc/kallsyms as root shows no address":                   {asRoot, tryKallsyms},
-	"brk and mmap differ between processes":                     {asNobody, tryASLR},
-	"iptables getsockopt as root -> ENOPROTOOPT":                {asRoot, tryIptables(syscall.AF_INET, syscall.SOL_IP)},
-	"ip6tables getsockopt as root -> ENOPROTOOPT":               {asRoot, tryIptables(syscall.AF_INET6, solIPv6)},
-	"/proc/filesystems lists no tracefs":                        {inInit, tryFilesystems},
-	"active security modules are capability, lockdown and yama": {inInit, tryLSMs},
+	"/proc/cgroups lists no memory or cpuset":                        {inInit, tryCgroups(v1FileControllers)},
+	"/proc/kallsyms as root shows no address":                        {asRoot, tryKallsyms},
+	"brk and mmap differ between processes":                          {asNobody, tryASLR},
+	"iptables getsockopt as root -> ENOPROTOOPT":                     {asRoot, tryIptables(syscall.AF_INET, syscall.SOL_IP)},
+	"ip6tables getsockopt as root -> ENOPROTOOPT":                    {asRoot, tryIptables(syscall.AF_INET6, solIPv6)},
+	"bind [::1] in a new network namespace as root -> EADDRNOTAVAIL": {asRoot, tryIPv6NewNetns},
+	"/proc/filesystems lists no tracefs":                             {inInit, tryFilesystems},
+	"active security modules are capability, lockdown and yama":      {inInit, tryLSMs},
 	// The perf PMU for kprobes, which KPROBE_EVENTS in the FTRACE menu adds.
 	// software is the PMU of the software events, always there.
 	"/sys/bus/event_source/devices/kprobe -> ENOENT": {inInit,
