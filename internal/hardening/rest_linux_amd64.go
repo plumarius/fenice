@@ -12,14 +12,22 @@ import (
 
 // tryKallsyms reads the start of /proc/kallsyms as root, for
 // judgeKallsyms. Root has CAP_SYSLOG, which shows the addresses at
-// kernel.kptr_restrict 0 or 1.
+// kernel.kptr_restrict 0 or 1; without it they are zero at 1 too, so the
+// try checks it first.
 func tryKallsyms() error {
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
+	if err := wantCap(string(status), capSyslog); err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
 	f, err := os.Open("/proc/kallsyms")
 	if err != nil {
 		return fmt.Errorf("control: %w", err)
 	}
-	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, 64<<10))
+	_ = f.Close()
 	if err != nil {
 		return fmt.Errorf("control: %w", err)
 	}
@@ -80,7 +88,7 @@ func tryIptables(family, level int) func() error {
 		if err != nil {
 			return fmt.Errorf("control: %w", err)
 		}
-		defer syscall.Close(fd)
+		defer func() { _ = syscall.Close(fd) }()
 		var info [84]byte // struct ipt_getinfo; the name, all zero, is ""
 		size := uint32(len(info))
 		_, _, e := syscall.RawSyscall6(syscall.SYS_GETSOCKOPT, uintptr(fd), uintptr(level), soGetInfo,

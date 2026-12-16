@@ -241,26 +241,31 @@ func TestJudgeLSMs(t *testing.T) {
 	}
 }
 
-func TestWantRawio(t *testing.T) {
+func TestWantCap(t *testing.T) {
 	// CapEff lines from /proc/self/status: root, and root without
 	// CAP_SYS_RAWIO (bit 17).
 	const root = "Name:\tfenice-proof\nCapEff:\t000001ffffffffff\n"
 	const noRawio = "Name:\tfenice-proof\nCapEff:\t000001fffffdffff\n"
+	const user = "Name:\tfenice-proof\nCapEff:\t0000000000000000\n"
 	tests := []struct {
-		name, status, want string
+		name, status string
+		c            capability
+		want         string
 	}{
-		{"root", root, ""},
-		{"no CAP_SYS_RAWIO", noRawio, "need CAP_SYS_RAWIO, CapEff is 000001fffffdffff"},
-		{"no CapEff line", "Name:\tx\n", "need CAP_SYS_RAWIO, no CapEff line"},
+		{"root", root, capSysRawio, ""},
+		{"root has CAP_SYSLOG", root, capSyslog, ""},
+		{"no CAP_SYS_RAWIO", noRawio, capSysRawio, "need CAP_SYS_RAWIO, CapEff is 000001fffffdffff"},
+		{"a user", user, capSyslog, "need CAP_SYSLOG, CapEff is 0000000000000000"},
+		{"no CapEff line", "Name:\tx\n", capSysRawio, "need CAP_SYS_RAWIO, no CapEff line"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := ""
-			if err := wantRawio(tt.status); err != nil {
+			if err := wantCap(tt.status, tt.c); err != nil {
 				got = err.Error()
 			}
 			if got != tt.want {
-				t.Errorf("wantRawio = %q, want %q", got, tt.want)
+				t.Errorf("wantCap = %q, want %q", got, tt.want)
 			}
 		})
 	}

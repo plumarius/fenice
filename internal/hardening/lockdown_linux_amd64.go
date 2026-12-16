@@ -32,7 +32,7 @@ func tryIopl() error {
 	if err != nil {
 		return err
 	}
-	if err := wantRawio(string(status)); err != nil {
+	if err := wantCap(string(status), capSysRawio); err != nil {
 		return fmt.Errorf("control: %w", err)
 	}
 	_, _, e := syscall.RawSyscall(syscall.SYS_IOPL, 3, 0, 0)

@@ -218,14 +218,22 @@ func judgeLSMs(ids []uint64) error {
 	return nil
 }
 
-// capSysRawio is the bit of CAP_SYS_RAWIO in a capability set.
-const capSysRawio = 17
+// A capability is a bit of a capability set, and its name.
+type capability struct {
+	bit  uint
+	name string
+}
 
-// wantRawio is nil when the CapEff line of a /proc/self/status text has
-// CAP_SYS_RAWIO. iopl refuses a process without it with EPERM, the same
-// error as lockdown, so that try checks it first: else the proof would hold
-// for the wrong reason.
-func wantRawio(status string) error {
+var (
+	capSysRawio = capability{17, "CAP_SYS_RAWIO"}
+	capSyslog   = capability{34, "CAP_SYSLOG"}
+)
+
+// wantCap is nil when the CapEff line of a /proc/self/status text has c. A
+// try checks it first when the hardening refuses only processes without
+// c, or gives the same error as a missing c: else the proof would hold for
+// the wrong reason, such as in make check, which does not run as root.
+func wantCap(status string, c capability) error {
 	for line := range strings.Lines(status) {
 		value, ok := strings.CutPrefix(line, "CapEff:")
 		if !ok {
@@ -234,12 +242,12 @@ func wantRawio(status string) error {
 		value = strings.TrimSpace(value)
 		caps, err := strconv.ParseUint(value, 16, 64)
 		if err != nil {
-			return fmt.Errorf("need CAP_SYS_RAWIO, CapEff is %q: %w", value, err)
+			return fmt.Errorf("need %s, CapEff is %q: %w", c.name, value, err)
 		}
-		if caps&(1<<capSysRawio) == 0 {
-			return fmt.Errorf("need CAP_SYS_RAWIO, CapEff is %s", value)
+		if caps&(1<<c.bit) == 0 {
+			return fmt.Errorf("need %s, CapEff is %s", c.name, value)
 		}
 		return nil
 	}
-	return errors.New("need CAP_SYS_RAWIO, no CapEff line")
+	return fmt.Errorf("need %s, no CapEff line", c.name)
 }
