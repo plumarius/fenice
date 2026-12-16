@@ -66,7 +66,7 @@ var Proofs = []Proof{
 	{Name: "hardware module parameter write as root -> EPERM", Covers: []string{"CONFIG_SECURITY_LOCKDOWN_LSM"}},
 	{Name: "ptrace attach to own child as non-root -> EPERM", Covers: []string{"CONFIG_SECURITY_YAMA", "kernel.yama.ptrace_scope"}},
 	{Name: "perf kernel event as non-root -> EACCES", Covers: []string{"kernel.perf_event_paranoid"}},
-	{Name: "mmap at 0xF000 as non-root -> EPERM", Covers: []string{"vm.mmap_min_addr"}},
+	{Name: "mmap at 0xF000 as non-root -> EPERM", Covers: []string{"CONFIG_DEFAULT_MMAP_MIN_ADDR", "vm.mmap_min_addr"}},
 	{Name: "TIOCSTI as non-root -> EIO", Covers: []string{"CONFIG_LEGACY_TIOCSTI", "dev.tty.legacy_tiocsti"}},
 	{Name: "TIOCSETD 8 as non-root -> EPERM", Covers: []string{"CONFIG_LDISC_AUTOLOAD", "dev.tty.ldisc_autoload"}},
 	{Name: "clone(CLONE_NEWUSER) as non-root -> EINVAL", Covers: []string{"CONFIG_USER_NS"}},

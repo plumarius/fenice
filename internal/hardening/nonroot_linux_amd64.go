@@ -93,7 +93,7 @@ func mmapAt(addr uintptr) error {
 // tryMmapMinAddr maps a page at 0xF000, the last page below
 // vm.mmap_min_addr=65536. Without CAP_SYS_RAWIO the kernel refuses an
 // address below it (cap_mmap_addr). The control is the page at 0x10000,
-// the first one allowed. The kernel default is 4096, where 0xF000 works.
+// the first one allowed. At 4096, the default of Linux, 0xF000 works.
 func tryMmapMinAddr() error {
 	if err := mmapAt(0x10000); err != nil {
 		return fmt.Errorf("control: mmap at 0x10000: %w", err)

@@ -56,8 +56,7 @@ var Sysctls = []Sysctl{
 	// terminal with TIOCSTI. Also LDISC_AUTOLOAD and LEGACY_TIOCSTI off.
 	{"dev.tty.ldisc_autoload", "0"},
 	{"dev.tty.legacy_tiocsti", "0"},
-	// No mappings near address 0. The kernel already uses 65536 from
-	// CONFIG_LSM_MMAP_MIN_ADDR; the file shows 4096 until this write.
+	// No mappings near address 0. Also CONFIG_DEFAULT_MMAP_MIN_ADDR=65536.
 	{"vm.mmap_min_addr", "65536"},
 	// The most mmap randomization x86_64 allows (the default is 28).
 	{"vm.mmap_rnd_bits", "32"},
