@@ -61,7 +61,7 @@ func main() {
 	signals := boot.CatchSignals()
 	// The checks of the health line, in its order.
 	health := boot.NewHealth(func(line string) { _, _ = fmt.Fprintln(os.Stdout, boot.WithUptime(line, boot.Uptime())) },
-		"root", "cgroup2", "sysctl", "hardening", "uplink", "ipv6", "clock", "kvm", "ucode")
+		"root", "cgroup2", "sysctl", "hardening", "uplink", "ipv6", "clock", "kvm", "hypervisor", "ucode")
 	if len(os.Args) > 1 && os.Args[1] == stage2Arg {
 		stage2(signals, health)
 	}
@@ -103,9 +103,17 @@ func stage2(signals *boot.Signals, health *boot.Health) {
 		kvm = "no"
 	}
 	health.Set("kvm", kvm, nil)
-	// ucode=none is not a failure yet; milestone 7 compares it with the
-	// revision the image carries. A failed read also gives none.
+	// hypervisor=yes is not a failure: make test and the test VM run the
+	// Host as a guest. It says that the side-channel controls depend on the
+	// outer hypervisor, so a Host on the laptop must say no. ucode=none is
+	// not a failure yet; milestone 7 compares it with the revision the image
+	// carries. A failed read gives hypervisor=no and ucode=none.
 	cpuinfo, _ := os.ReadFile("/proc/cpuinfo")
+	hypervisor := "no"
+	if boot.UnderHypervisor(string(cpuinfo)) {
+		hypervisor = "yes"
+	}
+	health.Set("hypervisor", hypervisor, nil)
 	health.Set("ucode", boot.UcodeRevision(string(cpuinfo)), nil)
 
 	// After the sysctls, which some proofs test. In a goroutine: a proof
