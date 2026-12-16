@@ -72,6 +72,7 @@ that trusts the VM lets the VM reach the Mac.
 |---|---|---|
 | The VM uses the SSH connection to reach the Mac | Plain `ssh` with `ForwardAgent no`, `ForwardX11 no` and no other forwarding; a pinned host key per VM, written before the first boot | M4 |
 | A remote editor runs code on the Mac for the VM | Remote editors whose client trusts the remote side (VS Code Remote-SSH and similar) are not supported. Editing happens inside the VM, in a terminal or in code-server in the browser (decision 13) | M4, M5 |
+| The Mac trusts a VM's TLS proxy for every site | A VM's proxy CA (section 3.1 of `docs/research/tls-interception-proxy.md`) is never installed in the Mac's trust store, also not to make code-server's certificate work. The Mac's browser would then trust that VM's proxy for every site. The proxy is proposed, not built; its ADR is #112 | M5 |
 | A shared folder lets the VM write to the Mac | No shared folders; code lives only inside the VM (decision 13) | v1 |
 | The terminal acts on output that the VM controls | The terminal that runs `ssh` must not let that output write the clipboard (OSC 52) or run actions on the Mac. No terminal server runs inside VMs | Setup on the Mac |
 | A link printed by the VM leads somewhere else | The Claude `/login` flow prints a URL in the VM that you open on the Mac. A hostile VM can print any URL. Open only links whose address you checked | Your habit |
