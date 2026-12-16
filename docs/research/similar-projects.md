@@ -367,8 +367,8 @@ a `virtio-rng` device (the `entropy` device in Firecracker's API).
 an XFS reflink clone of one Base image. If the Base image has an
 `/etc/machine-id` and a random seed, every VM starts with the same ones. The
 pre-boot step already writes the SSH host key and hostname; it should also
-write a fresh `/etc/machine-id` and delete the random seed (an empty
-machine-id makes Debian 13 run `ssh-keygen -A` at first boot, see
+write a fresh `/etc/machine-id` and delete the random seed (never delete it or
+write `uninitialized`, which makes a first boot, see
 `speed-and-efficiency.md`), and every VM should get an `entropy` device. The same applies to
 `fenice restore` next to a running original: two VMs with the same SSH host
 key and machine-id. Test, in the style of #94: boot two VMs from one Base and
