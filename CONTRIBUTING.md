@@ -52,6 +52,43 @@ file is on `main`; the label works before that too.
 Go packages follow the layer rules in `PLAN.md` section 6; a test
 (`tests/layers`) fails when a package imports something it must not.
 
+## Hardening needs a proof
+
+Every hardening item needs a **Proof**: code that tries the dangerous thing
+on the running Host kernel and must see it fail. A change that adds or
+changes hardening adds its proof in the same pull request. Then a later
+change that undoes the hardening fails a test, instead of passing review
+unnoticed. ADR 0011 says why it works this way.
+
+An item is a kernel option in `os/kernel/rules.txt` or
+`os/kernel/hardening.config`, a sysctl in `internal/boot/sysctl.go`, or one
+parameter of a Board's `CONFIG_CMDLINE`, such as `cmdline:noinitrd`. For
+example, `MODULES` is off, so its proof is:
+
+```go
+// internal/hardening/proofs.go: the table, built on every OS
+{Name: "finit_module -> ENOSYS", Covers: []string{"CONFIG_MODULES"}},
+
+// internal/hardening/run_linux.go: the code, by the same name
+"finit_module -> ENOSYS": tryFinitModule,
+```
+
+An item without a proof needs an entry in `Exceptions`, with a reason:
+
+- `NotHardening("...")`: the Host needs the item to work, not to be safe,
+  such as `CONFIG_KVM`.
+- `NoProof("...")`: hardening that no test on the Host can try, such as a fix
+  that only matters when the kernel hits a bug. Say what checks it instead.
+
+The coverage test in `internal/hardening` runs in `make check`. It fails when
+an item has neither a proof nor an exception, or has both, when a proof or
+exception names something that is no item anymore, and when a reason is
+empty.
+
+A rule in `scripts/check-rootfs`, such as "no shell in the image", together
+with its case in `tests/rootfs/run.sh`, is already a proof: it opens the
+real image on every build. Those rules are not items.
+
 ## Commit messages
 
 Commit subjects and pull request titles follow

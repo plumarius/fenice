@@ -36,6 +36,13 @@ The one line a **Host** prints on its serial console when the boot is done:
 checks that failed.
 _Avoid_: status line, boot report
 
+**Proof**:
+Code that tries one dangerous thing on the running **Host** kernel and must
+see it fail, such as `finit_module` failing with `ENOSYS` because the kernel
+has no module loader. Every hardening item has one, or an exception that says
+why not.
+_Avoid_: hardening test, exploit test, check (alone)
+
 **Debug build**:
 A **Host image** built with `DEBUG=1` for testing in QEMU, with a shell and a
 login prompt on the serial console. It is never installed on a **Host**.
