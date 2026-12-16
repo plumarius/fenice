@@ -88,7 +88,9 @@ section "network"
 for n in /sys/class/net/*; do
 	name=${n##*/}
 	# bonding_masters is a file here, not an interface.
-	[ -d "$n" ] && [ "$name" != lo ] || continue
+	if [ ! -d "$n" ] || [ "$name" = lo ]; then
+		continue
+	fi
 	dev=$(readlink -f "$n/device" 2>/dev/null)
 	drv=$(readlink -f "$n/device/driver" 2>/dev/null)
 	printf '%s: mac=%s carrier=%s driver=%s path=%s\n' "$name" \
