@@ -169,7 +169,8 @@ A VM must not take the Host down or starve the other VMs.
 | Files on the Host's root fill its memory | The root tmpfs has a `size=` (the image plus 64 MiB, at most a quarter of RAM) and an inode limit. Without them a tmpfs may take half of RAM, and the OOM killer cannot free that memory | M1 |
 | A VM fills the disk | Create and backup refuse to run below a free-space floor | M4 |
 | A VM fills the Host's memory or disk with logs | Capped, rate-limited logs on the data partition; a DNS flood test | M2, M4 |
-| Endless serial console output | Bounded serial output | M3 |
+| Endless serial console output | Firecracker's serial rate limiter, then bounded serial output | M2, M3 |
+| A VM fills the shared conntrack table, so other VMs cannot connect | A per-VM `ct count` cap in the ruleset | M2 |
 
 What is left:
 
