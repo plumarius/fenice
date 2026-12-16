@@ -1319,10 +1319,9 @@ unless it says otherwise.
 - **PLAN.md milestone 4:** the reason not to use `Async` can add that the
   Host kernel has no io_uring. The pre-boot list can add `/etc/machine-id`.
 - **`docs/research/similar-projects.md`:** its advice to empty
-  `/etc/machine-id` in clones should become "write a fresh one" (section 1
-  above). Its reason, "an empty machine-id makes Debian 13 run
-  `ssh-keygen -A` at first boot", is wrong: an empty file is not a first
-  boot. A missing file is.
+  `/etc/machine-id` in clones became "write a fresh one" (section 1
+  above). Done, with the reason corrected: an empty file is not a first
+  boot; a missing file or `uninitialized` is.
 - **THREAT_MODEL.md section 7:** "Endless serial console output" can name
   Firecracker's serial rate limiter as the first layer, and a new row can
   cover a VM that fills the shared conntrack table.
