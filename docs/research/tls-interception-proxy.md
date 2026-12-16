@@ -757,25 +757,31 @@ Two ways to handle it:
   future, so the client never refreshes, and the proxy substitutes only
   the header on API calls. This depends on each client's private file
   format, and it means fenice runs another product's OAuth flow with that
-  product's client ID, which the provider's terms may not allow for
-  subscription logins.
+  product's client ID. Anthropic and Google forbid that; OpenAI offers an
+  allowed way for Codex (below).
 
-Until one of them is chosen, subscription logins stay in the VM, as in
+The research note [`coding-agent-auth.md`](coding-agent-auth.md) (#109)
+checked each agent. What it found, per credential kind:
+
+| Credential | How the proxy handles it |
+|---|---|
+| Fixed keys: Anthropic Console (`x-api-key`), `ANTHROPIC_AUTH_TOKEN` for a gateway, OpenAI, ChatGPT Business and Enterprise `at-` tokens, Gemini (`x-goog-api-key`), Microsoft Foundry, Bedrock API keys, GitHub tokens (also Copilot CLI and opencode) | a header swap, as above |
+| Bedrock and Vertex AI with Claude Code | `CLAUDE_CODE_SKIP_BEDROCK_AUTH=1` or `CLAUDE_CODE_SKIP_VERTEX_AUTH=1` makes the VM send no credential; the proxy signs with SigV4 or adds a Google token it minted. The VM holds no secret and no placeholder |
+| Claude Code `/login` (every plan, also Team and Enterprise), Gemini CLI Google login, Cursor login | stays in the VM. Refresh tokens rotate in JSON bodies (Cursor's refresh is also bound to a client key), and Anthropic's and Google's terms forbid a third party holding these tokens |
+| Codex "Sign in with ChatGPT" | option B is allowed: OpenAI's "Sign in with ChatGPT" for apps lets fenice run its own login, refresh on the Host, and give Codex a plain `Bearer` access token |
+
+Company plans add SSO and admin settings, but the developer still logs in
+through a browser or a device code, so they do not change the table. Two
+more findings change rules in this note: Codex uses WebSocket by default
+and sends its credential on the upgrade request (decision 5), and a
+placeholder must have the shape its client checks: Copilot CLI refuses a
+`ghp_` prefix, and Codex and Cursor parse the access token as a JWT and
+read its expiry (rule 28).
+
+So subscription logins for Claude and Gemini stay in the VM, as in
 decision 16: a compromised VM can steal its Claude login, and the login can
-be signed out alone on claude.ai (question 4). Fixed tokens, starting with
-the GitHub token, can move behind the proxy first.
-
-Companies that would pay for fenice often do not use personal subscription
-logins at all. Their developers reach models through a company account:
-Claude for Teams or Enterprise with SSO, Amazon Bedrock, Google Vertex AI,
-Azure, or an internal LLM gateway with company-issued keys. Some of these
-do not fit a header swap either. For example, a Bedrock request is signed
-with AWS SigV4, so changing any signed header breaks the signature unless
-the proxy signs the request itself. Which agents such developers use
-(Claude Code, Codex, opencode, GitHub Copilot CLI, Gemini CLI, Cursor's
-CLI, Amazon Q or Kiro, and others), how each one authenticates, and which
-credentials a proxy can hold is the subject of a separate research note,
-`docs/research/coding-agent-auth.md` (in progress).
+be signed out alone on claude.ai (question 4). Fixed keys, starting with
+the GitHub token, and Bedrock or Vertex move behind the proxy first.
 
 ## 7. How others built it
 
@@ -879,7 +885,10 @@ Ideas to copy:
    VM's DNS. I lean to resolving again.
 5. **WebSocket.** Refuse (srt-proxy) or allow to listed hosts and splice
    after the upgrade (iron-proxy). Refuse in v1, unless a tool fenice needs
-   uses it; that must be tested.
+   uses it; that must be tested. Codex does: it uses WebSocket by default
+   and sends its credential on the upgrade request (section 6.9). So either
+   swap the header on the upgrade request and splice after it, or turn
+   WebSocket off for Codex in the base image, if Codex allows that.
 6. **A placeholder seen on a host that does not own it.** It is not a leak
    (the placeholder is worthless), so do not substitute and log it. Refusing
    that one request is cheap; killing the VM is not needed.
@@ -891,11 +900,15 @@ Ideas to copy:
    paths (smaller, fails closed, must track what `gh` and `git` need) or a
    deny list of paths that create credentials (simpler, fails open on a
    path nobody listed). Either way it adds to token scoping, which is the
-   main limit (section 6.8).
-9. **Subscription logins.** Keep them in the VM (decision 16), rewrite the
-   token endpoints (A), or let fenice own the login (B) (section 6.9).
-   Decide after the coding agent research, with real request logs from
-   each client.
+   main limit (section 6.8). Model hosts have such paths too, for example
+   `/api/oauth/claude_cli/create_api_key` on `api.anthropic.com`
+   (`coding-agent-auth.md`).
+9. **Subscription logins, per provider** (section 6.9). Claude and Gemini:
+   stay in the VM, because the terms forbid option B. Codex: option B
+   through "Sign in with ChatGPT", after the fixed keys work. Option A
+   (rewriting token endpoints) for none. `claude setup-token` behind the
+   proxy would no longer put a one-year secret in the VM, which was
+   decision 16's reason against it, but ask Anthropic before relying on it.
 
 ## 10. Rules, each with a test that shows the dangerous thing fails
 
@@ -932,13 +945,14 @@ marked "test VM" run in the M02 test VM.
 | 25 | Credential-creating paths are refused | `POST /user/keys`, `POST /repos/o/r/keys` and `POST /gists` to `api.github.com`, also spelled `/USER/keys`, `//user/keys`, `/user/keys/` and `/user%2Fkeys`: 403 from the proxy, and the fake upstream is never called |
 | 26 | Tokens are scoped | CI or `fenice create`: the token minted for a VM has no administration, keys or gists permission; a test with a real token in the test VM gets 403 or 404 from GitHub for `POST /user/keys` |
 | 27 | The token goes only into a listed form | `Bearer <p> <p>`, `Bearer x<p>y`, lowercase `bearer <p>`, `Basic base64(<p>:<p>)`, `Basic` with another user name, two `Authorization` headers: 400, and the fake upstream is never called; `Bearer <p>`, `token <p>` and the exact Basic form: upstream receives byte for byte the value the proxy built, and no other header holds the token |
+| 28 | Placeholders have the shape their client checks | test VM: each supported client (`gh`, Copilot CLI, Claude Code with a key, Codex) starts and sends a request with its placeholder in place; the proxy log shows the substitution, and the client's own config holds no real secret |
 
 ## 11. Proposed issues (not filed)
 
 None of these is in PLAN.md today. Milestones are my suggestion.
 
 1. **ADR: a TLS-intercepting proxy per VM, and for which uses.** Decide the
-   open decisions 1 to 3 and 8 in section 9. If credentials move to the Host, the
+   open decisions 1 to 3, 8 and 9 in section 9. If credentials move to the Host, the
    ADR replaces part of decision 14 and updates THREAT_MODEL.md. Milestone:
    before the M05 token flow is built, or M10 next to the allowlist ADR if
    credentials stay in the VM.
@@ -951,7 +965,7 @@ None of these is in PLAN.md today. Milestones are my suggestion.
    the dnsmasq log complete without a proxy.
 4. **Base image: trust settings for the VM's CA** (the root in the system
    store and the four lines of `/etc/environment` from section 4), and rule
-   22 as a test VM check, which also repeats the arm64 results on amd64.
+   22 and 28 as test VM checks, which also repeats the arm64 results on amd64.
    Milestone: the same as issue 2.
 5. **Never install a VM's CA on the Mac**: a line in the code-server design
    (M05) and in THREAT_MODEL.md.
@@ -976,8 +990,10 @@ None of these is in PLAN.md today. Milestones are my suggestion.
 - The exact `Authorization` forms `gh` and `git` send (section 6.3), in
   particular the user name in git's Basic form. The code sketch has a
   `BasicUser` field for it; the rule 22 run would show the real value.
-- Section 6.9: the token endpoints, the credentials file fields, and the
-  headers each client sends with a subscription login. All from memory.
+- Section 6.9: the client details come from `coding-agent-auth.md`, which
+  read docs, source code and, for closed-source clients, only strings in
+  the package. Every header form still needs a real request log from the
+  test VM (rule 28).
 - Which GitHub paths `gh` and `git` need (decision 8): not measured. The
   proxy's request log from the rule 22 run would list them.
 - The test scripts and raw outputs are in the session scratchpad
