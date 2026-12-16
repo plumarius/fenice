@@ -74,12 +74,13 @@ jobs:
 
       # Buildroot's host packages, and QEMU and OVMF for the boot test
       # (the same list as scripts/build-machine, less the cross compiler).
+      # With cmake, Buildroot does not build its own (about 150 s).
       - name: Install the build tools
         run: |
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             build-essential file wget curl cpio unzip rsync bc git python3 perl \
-            libncurses-dev xz-utils qemu-system-x86 ovmf
+            libncurses-dev xz-utils qemu-system-x86 ovmf cmake
 
       # The downloads are keyed on the pinned hashes: the Buildroot release
       # (its own package hashes are inside it), our *.hash files, and the

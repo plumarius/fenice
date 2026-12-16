@@ -1,8 +1,6 @@
 BR2_x86_64=y
 BR2_DOWNLOAD_FORCE_CHECK_HASHES=y
 BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_FENICE_PATH)/patches"
-BR2_KERNEL_HEADERS_AS_KERNEL=y
-BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_18=y
 BR2_TARGET_GENERIC_HOSTNAME="fenice"
 BR2_TARGET_GENERIC_ISSUE="fenice"
 # No builder name and no build time in the image (#35): the kernel says
@@ -18,6 +16,9 @@ BR2_INIT_NONE=y
 BR2_SYSTEM_BIN_SH_NONE=y
 # BR2_TARGET_ENABLE_ROOT_LOGIN is not set
 # BR2_TARGET_GENERIC_GETTY is not set
+# fenice-init sets up the network itself, so no ifupdown scripts, which are
+# shell scripts (scripts/check-rootfs).
+# BR2_PACKAGE_IFUPDOWN_SCRIPTS is not set
 # Files of this Board in the image, such as the uplink pattern.
 BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_FENICE_PATH)/board/dell-precision-5540/rootfs"
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_FENICE_PATH)/board/common/post-image.sh"

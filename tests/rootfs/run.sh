@@ -98,6 +98,16 @@ for name in ./lib/modules/6.18.67/kernel/fs/efivarfs/efivarfs.ko ./lib/modules/6
 	expect 1 "${name#./}" "a kernel module: $name"
 done
 
+# A script, such as glibc's ldd, which Buildroot's external toolchain
+# support copies in. Only the first two bytes count.
+image ./usr/bin/ldd 0100755 '#!/bin/sh
+echo hi' >"$dir/rootfs.cpio"
+expect 1 'usr/bin/ldd: a script' 'ldd, a shell script'
+image ./etc/fenice/hook 0100644 '#!/usr/bin/env python3' >"$dir/rootfs.cpio"
+expect 1 'etc/fenice/hook: a script' 'a script that is not executable'
+image ./etc/motd 0100644 'not a script: #!/bin/sh' >"$dir/rootfs.cpio"
+expect 0 '' 'a file with #! after the start'
+
 shadow='root::10933:0:99999:7:::'
 image >"$dir/rootfs.cpio"
 expect 1 '"root" has an empty password' 'root with an empty password'

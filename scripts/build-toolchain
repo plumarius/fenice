@@ -1,0 +1,39 @@
+#!/bin/sh
+# Builds the cross toolchain of os/configs/toolchain_defconfig into DIR, once.
+# The images use DIR/host as their external toolchain. When DIR is already
+# complete, it does nothing. A lock lets only one session build it; the
+# others wait, then use it. A build that stopped halfway is started again.
+# Only host/ is kept: the build folders are about 7 GB and not needed.
+#
+# Usage: build-toolchain BUILDROOT_SRC DEFCONFIG DIR DL_DIR
+set -eu
+
+if [ "$#" -ne 4 ]; then
+	echo "usage: build-toolchain BUILDROOT_SRC DEFCONFIG DIR DL_DIR" >&2
+	exit 2
+fi
+src=$1
+defconfig=$2
+dir=$3
+dl=$4
+done_file="$dir/.fenice-toolchain-done"
+
+if [ -f "$done_file" ]; then
+	exit 0
+fi
+mkdir -p "$(dirname "$dir")"
+exec 9>"$dir.lock"
+echo "build-toolchain: waiting for the lock on $dir" >&2
+flock 9
+if [ -f "$done_file" ]; then
+	exit 0
+fi
+
+echo "build-toolchain: building $dir (about 10 minutes, once)" >&2
+rm -rf "$dir"
+mkdir -p "$dir"
+cp "$defconfig" "$dir/fenice_defconfig"
+BR2_DL_DIR=$dl make -C "$src" O="$dir" defconfig BR2_DEFCONFIG="$dir/fenice_defconfig"
+BR2_DL_DIR=$dl make -C "$src" O="$dir" toolchain
+rm -rf "$dir/build"
+touch "$done_file"
