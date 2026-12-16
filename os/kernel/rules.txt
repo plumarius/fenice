@@ -246,6 +246,20 @@ CONFIG_PANIC_ON_OOPS=y
 # CONFIG_COREDUMP is not set
 # Writes through /proc/pid/mem keep the page protections, also for root.
 CONFIG_PROC_MEM_NO_FORCE=y
+# Code for hardware or tools the Host does not have. Kprobes and uprobes:
+# with tracing and BPF off, nothing uses them. The AMD IOMMU driver on an
+# Intel CPU. PC Card and CardBus sockets, which the laptop lacks; CARDBUS and
+# YENTA, the CardBus bridge driver, go with PCCARD. An ACPI table from an EFI
+# variable and FireWire DMA at boot, both asked for on the command line.
+# CONFIG_KPROBES is not set
+# CONFIG_UPROBES is not set
+# CONFIG_AMD_IOMMU is not set
+# CONFIG_PCCARD is not set
+# CONFIG_EFI_CUSTOM_SSDT_OVERLAYS is not set
+# CONFIG_PROVIDE_OHCI1394_DMA_INIT is not set
+# No writes to a block device while a file system is mounted from it: such a
+# write can crash the kernel. The Host mounts no disk yet.
+# CONFIG_BLK_DEV_WRITE_MOUNTED is not set
 
 # Microcode (decision 27). The early loader must be there. A Board for real
 # hardware names its CPU's file in CONFIG_EXTRA_FIRMWARE in its own

@@ -76,10 +76,10 @@ Most can get a real proof in the pattern of #87.
 | `X86_MSR` | adopt (also in #87's notes) | `/dev/cpu/0/msr -> ENOENT`; the "MSR write as root -> EPERM" proof changes with it |
 | `X86_CPUID` | adopt | `/dev/cpu/0/cpuid -> ENOENT` |
 | `BINFMT_MISC` | adopt | `/proc/filesystems` lists no `binfmt_misc` |
-| `KPROBES` | adopt (also in #29's notes; dead code since #104) | `NoProof`: nothing reaches it without tracefs, perf kprobe PMU or modules |
+| `KPROBES` | adopt (also in #29's notes; dead code since #104) | `/proc/sys/debug/kprobes-optimization` is gone (found while doing it) |
 | `EFI_CUSTOM_SSDT_OVERLAYS` | adopt: it loads ACPI tables named on the command line, which `CMDLINE_OVERRIDE` already fixes | `NoProof`, check-kernel-config |
 | `PROVIDE_OHCI1394_DMA_INIT` | adopt: FireWire DMA at boot; the laptop has no FireWire | `NoProof`, check-kernel-config |
-| `BLK_DEV_WRITE_MOUNTED` off | adopt: no writes to a mounted block device (also covers `bdev_allow_write_mounted=0`) | `NoProof` until the Host mounts a disk; then a proof |
+| `BLK_DEV_WRITE_MOUNTED` off | adopt: no writes to a mounted block device (also covers `bdev_allow_write_mounted=0`) | a mounted loop device does not open for writing (found while doing it: loop and FAT are built in) |
 | `PROC_MEM_NO_FORCE` | adopt (also covers `proc_mem.force_override=never`) | a write through `/proc/self/mem` into a read-only mapping fails |
 | `ARCH_MMAP_RND_BITS=32` | adopt: move `vm.mmap_rnd_bits=32` into Kconfig, as #45 did for others | `NoProof` as today |
 | `SECURITY_DMESG_RESTRICT` | adopt: move `kernel.dmesg_restrict` into Kconfig (#86) | the syslog proof covers it |

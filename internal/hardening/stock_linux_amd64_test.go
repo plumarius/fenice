@@ -111,6 +111,11 @@ var stock = map[string]string{
 	"/sys/class/cpuid -> ENOENT":                              "fails",
 	"/proc/filesystems lists no binfmt_misc":                  "fails",
 	"/sys/class/net/sit0 -> ENOENT":                           "fails",
+	// Ubuntu has kprobes, and CI loads pcmcia_core, the PC Card core.
+	"/proc/sys/debug/kprobes-optimization -> ENOENT": "fails",
+	"/sys/class/pcmcia_socket -> ENOENT":             "fails",
+	// Ubuntu keeps the default, so root opens the mounted device.
+	"open a mounted loop device for writing as root -> EBUSY": "fails",
 	"/proc/sys/kernel/core_pattern -> ENOENT":                 "fails",
 	"write through /proc/self/mem to a read-only page -> EIO": "fails",
 	// Ubuntu clears memory on alloc but not on free.

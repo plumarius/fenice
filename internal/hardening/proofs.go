@@ -94,6 +94,9 @@ var Proofs = []Proof{
 	{Name: "/sys/class/net/sit0 -> ENOENT", Covers: []string{"CONFIG_IPV6_SIT"}},
 	{Name: "/proc/sys/kernel/core_pattern -> ENOENT", Covers: []string{"CONFIG_COREDUMP"}},
 	{Name: "write through /proc/self/mem to a read-only page -> EIO", Covers: []string{"CONFIG_PROC_MEM_NO_FORCE"}},
+	{Name: "/proc/sys/debug/kprobes-optimization -> ENOENT", Covers: []string{"CONFIG_KPROBES"}},
+	{Name: "/sys/class/pcmcia_socket -> ENOENT", Covers: []string{"CONFIG_PCCARD"}},
+	{Name: "open a mounted loop device for writing as root -> EBUSY", Covers: []string{"CONFIG_BLK_DEV_WRITE_MOUNTED"}},
 	{Name: "kernel log says heap alloc:on, heap free:on", Covers: []string{"CONFIG_INIT_ON_ALLOC_DEFAULT_ON", "CONFIG_INIT_ON_FREE_DEFAULT_ON"}},
 }
 
@@ -139,6 +142,10 @@ var Exceptions = map[string]Exception{
 	"CONFIG_MAGIC_SYSRQ_SERIAL":              NoProof("only a BREAK on the serial line tries it, which no program on the Host can send; check-kernel-config holds it"),
 	"CONFIG_PANIC_ON_OOPS":                   NoProof("a try needs a kernel oops; fenice-init also writes kernel.panic_on_oops=1 and reads it back (sysctl=ok). check-kernel-config holds it"),
 	"CONFIG_MICROCODE":                       NoProof("the ucode field of the health line shows the revision the early loader left; milestone 7 compares it with the expected one"),
+	"CONFIG_UPROBES":                         NoProof("it has no interface of its own: only uprobe events in the FTRACE menu (off, proved) and BPF (off, proved) reach it. check-kernel-config holds it"),
+	"CONFIG_AMD_IOMMU":                       NoProof("on an Intel CPU the driver finds no IVRS table and adds no file; the IOMMU group proof shows the Intel IOMMU at work. check-kernel-config holds it"),
+	"CONFIG_EFI_CUSTOM_SSDT_OVERLAYS":        NoProof("it loads an ACPI table only when efivar_ssdt= is on the command line, which make test proves a boot loader cannot add, and lockdown refuses it too. check-kernel-config holds it"),
+	"CONFIG_PROVIDE_OHCI1394_DMA_INIT":       NoProof("it opens FireWire DMA only when ohci1394_dma=early is on the command line, which make test proves a boot loader cannot add. check-kernel-config holds it"),
 	"cmdline:noinitrd":                       NoProof("only a boot loader can give an initrd; make test boots with one and rejects the RAMDISK: line the kernel prints when it takes it"),
 	"kernel.sysrq":                           NoProof("root can still write /proc/sysrq-trigger, and a key press is not something a program can try; fenice-init reads the value back (sysctl=ok)"),
 	"kernel.panic_on_oops":                   NoProof("a try needs a kernel oops; fenice-init reads the value back (sysctl=ok)"),
