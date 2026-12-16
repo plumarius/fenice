@@ -1,0 +1,76 @@
+# The proofs run in fenice-init, on every boot
+
+ADR 0011 says that every hardening item needs a **Proof**. This ADR says how
+the proofs run. fenice-init runs them on every boot of every image, after it
+writes the sysctls, and reports them on the health line as `hardening=ok`. A
+try that could harm PID 1 runs in a child: fenice-init started again with the
+argument `proof-child` and the name of the proof.
+
+```
+fenice-init: hardening: 3 proofs; kernel lines about a fault in exe are expected
+traps: exe[77] general protection fault ip:54a5a5 sp:1f645512bd48 error:402 in init[14a5a5,400000+15e000]
+fenice-init: hardening: every proof holds
+fenice: HEALTHY root=tmpfs cgroup2=ok sysctl=ok hardening=ok uplink=eth0 ...
+
+# on a kernel with a module loader
+fenice-init: error: hardening: finit_module -> ENOSYS: got bad file descriptor
+fenice: FAILED hardening: finit_module -> ENOSYS: got bad file descriptor
+```
+
+Each try has a place:
+
+| Place | Where | Example |
+|---|---|---|
+| `inInit` | in PID 1: one system call that cannot block and changes nothing when it works by mistake | `finit_module(-1, "", 0)` |
+| `asRoot` | a child that stays root | `iopl(3)` |
+| `asNobody` | a child with uid and gid 65532, no groups, no capabilities, `no_new_privs` | `syslog(SYSLOG_ACTION_READ_ALL)` |
+| `mustCrash` | a child that the kernel must kill with `SIGSEGV` | `int $0x80` |
+
+## Considered options
+
+- **fenice-init starts itself again** (chosen), as `/proc/self/exe`. It needs
+  no path and no second program in the image, so no Buildroot package, no
+  `check-rootfs` rule and no second program in the layer rules. In a test,
+  `/proc/self/exe` is the test binary, so the tests start real children.
+- **A small helper program in the image.** Simpler to read, but a second
+  program to build, check and keep in step.
+- **Proofs only in tests, not on the laptop.** The laptop is the machine
+  that matters, and the code that runs in QEMU must be the code that runs
+  there. A proof costs some milliseconds.
+- **A failed proof stops the boot.** The Host has no shell, so a halt or a
+  reboot loop would hide the message, and nobody could fix the Host over the
+  network. A failed proof only fails the health line; #96 decides whether
+  feniced then refuses to start VMs.
+
+## Consequences
+
+- The proofs run after `WriteSysctls`, because some prove a sysctl, and in
+  their own goroutine: a child gives its exit status only to the reaper loop
+  at the end of stage 2 (`exec.Cmd.Wait` cannot work in PID 1, ADR 0008). A
+  deadline of 60 s makes the health line print even when a proof hangs; each
+  child has 10 s.
+- A child never acts as PID 1: child mode is the first statement of `main`,
+  and `IsChild` refuses pid 1.
+- A non-root child checks its own `/proc/self/status` and refuses to run its
+  try when any privilege is left. A try such as `TIOCSTI` would type into the
+  console as root.
+- A crash child sets `SIGSEGV` back to the default action first. Go turns a
+  `SIGSEGV` into a panic or `fatal error: fault`, with exit status 2, like
+  any other crash. The child prints `armed` just before the try, so a crash
+  of its own never counts as a pass.
+- uid and gid 65532 are the proof child's, and 65531 owns the test files of
+  the file proofs. Nothing else on the Host may use them. 65534 (`nobody`) is
+  left to programs such as dnsmasq.
+- The kernel prints a line for each refused try that it logs, such as the
+  `traps:` line of a crash child. These lines are expected on every boot.
+- After the first non-root child, PID 1 is not dumpable: Go starts a child
+  with `CLONE_VM`, and the uid change in the child marks the shared memory.
+  This is harmless, and it hides PID 1's memory better.
+- The run code is x86-64 only (`linux && amd64`): some tries are system call
+  numbers that the `syscall` package lacks, and assembly. So is
+  `cmd/fenice-init`.
+- A proof must be able to fail. The judges are tested with the answers of a
+  kernel without the hardening; a CI test runs each try on the stock Ubuntu
+  kernel and wants it to fail there (which also catches a wrong system call
+  number); and when CI cannot show it, the pull request shows one boot with
+  the hardening removed.

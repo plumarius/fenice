@@ -31,6 +31,12 @@ jobs:
             go.sum
             tools/*/go.sum
       - run: make check
+      # The privilege drop of a proof child needs root (internal/hardening).
+      # The test binary is built as the runner user and only run as root.
+      - run: |
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/hardening.test" ./internal/hardening
+          cd internal/hardening
+          sudo "$RUNNER_TEMP/hardening.test" -test.run DropsEveryPrivilege -test.v
 
   lint:
     name: golangci-lint

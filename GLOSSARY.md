@@ -40,7 +40,8 @@ _Avoid_: status line, boot report
 Code that tries one dangerous thing on the running **Host** kernel and must
 see it fail, such as `finit_module` failing with `ENOSYS` because the kernel
 has no module loader. Every hardening item has one, or an exception that says
-why not.
+why not. fenice-init runs every proof on every boot and reports them as
+`hardening=` on the **Health line**.
 _Avoid_: hardening test, exploit test, check (alone)
 
 **Debug build**:
