@@ -117,6 +117,15 @@ func readUplinkPattern(file string) (string, error) {
 // one has carrier. The kernel reports carrier only for an interface that is
 // up.
 func waitForUplink(rt *rtnl, pattern string, say func(string)) net.Interface {
+	// Opened before the first check, so a change between the check and the
+	// wait is not lost. Without it, the loop polls once a second, as before
+	// #161.
+	ev, err := openLinkEvents()
+	if err != nil {
+		say("error: uplink: link events: " + err.Error())
+	} else {
+		defer ev.close()
+	}
 	waiting := false
 	for {
 		ifaces, err := net.Interfaces()
@@ -135,6 +144,7 @@ func waitForUplink(rt *rtnl, pattern string, say func(string)) net.Interface {
 				continue
 			}
 			if carrier, _ := os.ReadFile("/sys/class/net/" + ifi.Name + "/carrier"); strings.TrimSpace(string(carrier)) == "1" {
+				say("uplink: " + ifi.Name + " has carrier")
 				return ifi
 			}
 		}
@@ -143,7 +153,12 @@ func waitForUplink(rt *rtnl, pattern string, say func(string)) net.Interface {
 			say(fmt.Sprintf("uplink: waiting for carrier, pattern %q matches %v", pattern, names))
 			waiting = true
 		}
-		time.Sleep(time.Second)
+		// The limit is a second check in case a message is lost.
+		if ev != nil {
+			ev.wait(time.Second)
+		} else {
+			time.Sleep(time.Second)
+		}
 	}
 }
 

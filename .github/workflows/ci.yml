@@ -42,6 +42,13 @@ jobs:
           CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/hardening.test" ./internal/hardening
           cd internal/hardening
           sudo CI="$CI" "$RUNNER_TEMP/hardening.test" -test.run 'DropsEveryPrivilege|Stock' -test.v
+      # fenice-init's tests that need root: netlink and link events in a
+      # network namespace of their own, packet sockets, owners and device
+      # nodes, mounts. As the runner user they skip.
+      - run: |
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/boot.test" ./internal/boot
+          cd internal/boot
+          sudo "$RUNNER_TEMP/boot.test" -test.v
 
   lint:
     name: golangci-lint

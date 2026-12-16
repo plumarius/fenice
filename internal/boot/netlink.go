@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/netip"
 	"syscall"
+	"time"
 )
 
 // rtnl is a route netlink socket, the kernel's interface for links,
@@ -127,6 +128,60 @@ func (n *rtnl) do(typ, flags uint16, body []byte) error {
 				return syscall.Errno(-e)
 			}
 			return nil
+		}
+	}
+}
+
+// linkEvents is a route netlink socket that gets a message from the kernel
+// each time a link changes, such as when it gets carrier (the group
+// RTNLGRP_LINK, rtnetlink(7)). The wait for carrier uses it to wake at once instead of on
+// its next poll (#161).
+type linkEvents struct{ fd int }
+
+func openLinkEvents() (*linkEvents, error) {
+	fd, err := syscall.Socket(syscall.AF_NETLINK, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, syscall.NETLINK_ROUTE)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Bind(fd, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK, Groups: 1 << (syscall.RTNLGRP_LINK - 1)}); err != nil {
+		_ = syscall.Close(fd)
+		return nil, err
+	}
+	return &linkEvents{fd: fd}, nil
+}
+
+func (e *linkEvents) close() { _ = syscall.Close(e.fd) }
+
+// wait waits until a link changes, at most max, and reports whether one
+// did. It reads and drops every message waiting: the caller checks the links
+// itself, so what the messages say does not matter.
+func (e *linkEvents) wait(max time.Duration) bool {
+	deadline := time.Now().Add(max)
+	tv := syscall.NsecToTimeval(max.Nanoseconds())
+	if tv.Sec == 0 && tv.Usec == 0 {
+		tv.Usec = 1 // zero would mean no limit
+	}
+	if err := syscall.SetsockoptTimeval(e.fd, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &tv); err != nil {
+		time.Sleep(time.Until(deadline))
+		return false
+	}
+	buf := make([]byte, 8192)
+	_, _, err := syscall.Recvfrom(e.fd, buf, 0)
+	switch {
+	case err == nil, err == syscall.ENOBUFS:
+		// ENOBUFS: the kernel dropped messages because the queue was full,
+		// so links did change.
+	case err == syscall.EAGAIN, err == syscall.EINTR:
+		return false
+	default:
+		// A broken socket would return at once on every call; the limit
+		// keeps the caller's loop from spinning.
+		time.Sleep(time.Until(deadline))
+		return false
+	}
+	for {
+		if _, _, err := syscall.Recvfrom(e.fd, buf, syscall.MSG_DONTWAIT); err != nil && err != syscall.ENOBUFS {
+			return true
 		}
 	}
 }

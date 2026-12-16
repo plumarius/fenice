@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // The test runs in a new network namespace of its own, on its loopback
@@ -85,4 +86,66 @@ func addrsOf(t *testing.T, ifi *net.Interface) []string {
 		s = append(s, a.String())
 	}
 	return s
+}
+
+// The wait for carrier wakes as soon as a link changes, instead of on the
+// next 1 s poll (#161). It runs in a network namespace of its own, like the
+// test above, and needs root.
+func TestLinkEventsWakeOnALinkChange(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root for a network namespace")
+	}
+	runtime.LockOSThread()
+	if err := syscall.Unshare(syscall.CLONE_NEWNET); err != nil {
+		t.Fatal(err)
+	}
+	lo, err := net.InterfaceByName("lo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := openRtnl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.close()
+	ev, err := openLinkEvents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ev.close()
+
+	// Nothing changes: the wait ends at its limit, and says so.
+	start := time.Now()
+	if ev.wait(200 * time.Millisecond) {
+		t.Error("wait reported a change when there was none")
+	}
+	if d := time.Since(start); d < 150*time.Millisecond {
+		t.Errorf("wait returned after %v, before its limit", d)
+	}
+
+	// A link goes up: the wait ends at once, long before its limit. The
+	// sockets belong to the namespace, so another thread can use them.
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		if err := rt.linkUp(lo.Index); err != nil {
+			t.Errorf("link up: %v", err)
+		}
+	}()
+	start = time.Now()
+	if !ev.wait(5 * time.Second) {
+		t.Fatal("wait saw no change when lo went up")
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("wait took %v after the link changed", d)
+	}
+
+	// waitForUplink sets every matching link up on each pass. Setting up a
+	// link that is already up must not wake the wait, or PID 1 would spin
+	// while it waits for a cable.
+	if err := rt.linkUp(lo.Index); err != nil {
+		t.Fatal(err)
+	}
+	if ev.wait(200 * time.Millisecond) {
+		t.Error("setting up a link that was already up woke the wait")
+	}
 }
