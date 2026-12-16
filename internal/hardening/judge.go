@@ -1,0 +1,88 @@
+package hardening
+
+// The judges: pure functions that read what a try did. No build tag, so
+// their tests run on the Mac.
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/plumarius/fenice/internal/boot"
+)
+
+// childTimeout is how long a proof child may run. QEMU without KVM is slow.
+const childTimeout = 10 * time.Second
+
+// The lines a proof child prints on its stdout.
+const (
+	lineOK       = "ok"       // the try held
+	lineFail     = "fail: "   // the try did not hold; the reason follows
+	lineArmed    = "armed"    // a crash child is about to do its try
+	lineSurvived = "survived" // the crash try returned
+)
+
+// wantErrno is nil only when got is exactly want. Any other error means the
+// call exists and something else refused it, so the hardening is gone.
+func wantErrno(got error, want syscall.Errno) error {
+	switch {
+	case got == nil:
+		return errors.New("got success")
+	case errors.Is(got, want):
+		return nil
+	default:
+		return fmt.Errorf("got %v", got)
+	}
+}
+
+// judgeReport reads the end of a child that ran a try and printed "ok" or
+// "fail: " and the reason.
+func judgeReport(end boot.ChildEnd) error {
+	if end.TimedOut {
+		return fmt.Errorf("no result after %v", childTimeout)
+	}
+	out := strings.TrimSpace(string(end.Out))
+	if end.Status.Exited() && end.Status.ExitStatus() == 0 {
+		if out == lineOK {
+			return nil
+		}
+		if reason, ok := strings.CutPrefix(out, lineFail); ok {
+			return errors.New(reason)
+		}
+	}
+	return describe(end)
+}
+
+// judgeCrash reads the end of a child whose try the kernel must kill with
+// SIGSEGV. The child prints "armed" just before the try, so a crash of its
+// own before that never counts.
+func judgeCrash(end boot.ChildEnd) error {
+	if end.TimedOut {
+		return fmt.Errorf("no result after %v", childTimeout)
+	}
+	lines := strings.Fields(string(end.Out))
+	switch {
+	case end.Status.Signaled() && end.Status.Signal() == syscall.SIGSEGV:
+		if len(lines) == 1 && lines[0] == lineArmed {
+			return nil
+		}
+		return errors.New("the child crashed before the try")
+	case len(lines) == 2 && lines[1] == lineSurvived:
+		return errors.New("the instruction returned")
+	}
+	return describe(end)
+}
+
+// describe says how a child ended, with what it printed.
+func describe(end boot.ChildEnd) error {
+	how := fmt.Sprintf("exit status %d", end.Status.ExitStatus())
+	if end.Status.Signaled() {
+		how = "killed by " + end.Status.Signal().String()
+	}
+	if out := strings.TrimSpace(string(end.Out)); out != "" {
+		return errors.New(how + ": " + out)
+	}
+	return errors.New(how)
+}
