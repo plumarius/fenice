@@ -84,11 +84,13 @@ func tryCgroups(unwanted []string) func() error {
 }
 
 // tryFilesystems reads /proc/filesystems for judgeFilesystems. It does not
-// mount tracefs: see lockdown_linux_amd64.go.
-func tryFilesystems() error {
-	data, err := os.ReadFile("/proc/filesystems")
-	if err != nil {
-		return err
+// mount the file system: see lockdown_linux_amd64.go for tracefs.
+func tryFilesystems(fs string) func() error {
+	return func() error {
+		data, err := os.ReadFile("/proc/filesystems")
+		if err != nil {
+			return err
+		}
+		return judgeFilesystems(data, fs)
 	}
-	return judgeFilesystems(data)
 }

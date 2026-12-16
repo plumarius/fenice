@@ -171,10 +171,10 @@ func judgeASLR(lines []string) error {
 }
 
 // judgeFilesystems reads /proc/filesystems, which lists every file system
-// type the kernel knows, one per line: "nodev", a tab, and the name. With
-// TRACING off, tracefs is not built, so it is not there. proc is the
-// control.
-func judgeFilesystems(data []byte) error {
+// type the kernel knows, one per line: "nodev", a tab, and the name, and
+// wants fs not to be there. A type that is not built is not listed. proc is
+// the control.
+func judgeFilesystems(data []byte, fs string) error {
 	listed := map[string]bool{}
 	lines := bufio.NewScanner(bytes.NewReader(data))
 	for lines.Scan() {
@@ -184,8 +184,8 @@ func judgeFilesystems(data []byte) error {
 	if !listed["proc"] {
 		return errors.New("control: proc is not in /proc/filesystems")
 	}
-	if listed["tracefs"] {
-		return errors.New("got tracefs")
+	if listed[fs] {
+		return errors.New("got " + fs)
 	}
 	return nil
 }
@@ -227,10 +227,7 @@ type capability struct {
 	name string
 }
 
-var (
-	capSysRawio = capability{17, "CAP_SYS_RAWIO"}
-	capSyslog   = capability{34, "CAP_SYSLOG"}
-)
+var capSyslog = capability{34, "CAP_SYSLOG"}
 
 // wantCap is nil when the CapEff line of a /proc/self/status text has c. A
 // try checks it first when the hardening refuses only processes without
