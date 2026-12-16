@@ -3,6 +3,7 @@
 package boot
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -49,6 +50,39 @@ func (r *Reaper) Start(cmd *exec.Cmd) (<-chan syscall.WaitStatus, error) {
 	w := waiter{proc: cmd.Process, done: make(chan syscall.WaitStatus, 1)}
 	r.waiting[cmd.Process.Pid] = w
 	return w.done, nil
+}
+
+// Run starts cmd with Start, waits for its end, and gives the end with
+// what the child wrote to its stdout. After timeout it kills the child and
+// waits for its status again. cmd.Stdout must be nil. Another goroutine
+// must be reaping, such as ReapForever, or Run never returns.
+func (r *Reaper) Run(cmd *exec.Cmd, timeout time.Duration) (ChildEnd, error) {
+	out, w, err := os.Pipe()
+	if err != nil {
+		return ChildEnd{}, err
+	}
+	defer func() { _ = out.Close() }()
+	cmd.Stdout = w
+	done, err := r.Start(cmd)
+	_ = w.Close() // the child has its own copy
+	if err != nil {
+		return ChildEnd{}, err
+	}
+	var end ChildEnd
+	select {
+	case end.Status = <-done:
+	case <-time.After(timeout):
+		// Through the pidfd that Start opened, so no other process with a
+		// reused pid can get the signal.
+		_ = cmd.Process.Kill()
+		end.Status = <-done // SIGKILL cannot be caught
+		end.TimedOut = true
+	}
+	// The child is dead, so the read ends at once, unless a child of the
+	// child still holds the pipe: the deadline covers that.
+	_ = out.SetReadDeadline(time.Now().Add(time.Second))
+	end.Out, _ = io.ReadAll(io.LimitReader(out, maxChildOut))
+	return end, nil
 }
 
 // Reap collects every child that has exited. A child from Start gets its

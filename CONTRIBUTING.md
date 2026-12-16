@@ -69,9 +69,34 @@ example, `MODULES` is off, so its proof is:
 // internal/hardening/proofs.go: the table, built on every OS
 {Name: "finit_module -> ENOSYS", Covers: []string{"CONFIG_MODULES"}},
 
-// internal/hardening/run_linux.go: the code, by the same name
-"finit_module -> ENOSYS": tryFinitModule,
+// internal/hardening/run_linux_amd64.go: the code, by the same name
+"finit_module -> ENOSYS": {inInit, tryFinitModule},
 ```
+
+fenice-init runs every proof on every boot, after the sysctls, and the
+health line says `hardening=ok`, or names each proof that failed:
+
+```
+fenice: FAILED hardening: finit_module -> ENOSYS: got bad file descriptor
+```
+
+To add a proof:
+
+1. Pick where the try runs (ADR 0012). `inInit` is only for one system call
+   in PID 1 that cannot block and changes nothing when it works by mistake.
+   `asNobody` is for hardening that limits only users that are not root.
+   `asRoot` is for anything else that root may try. `mustCrash` is for a try
+   that the kernel must kill with `SIGSEGV`.
+2. Make the try thin: the system call, then a judge such as `wantErrno`. The
+   judge wants exactly one error: any other error means the call exists, so
+   the hardening is gone.
+3. Add the proof to the `stock` table in `stock_linux_amd64_test.go`: `fails`
+   when the try fails on the stock Ubuntu kernel of CI, or `same: ` and why
+   not. A proof that cannot fail proves nothing, and the stock test also
+   catches a system call number written wrong by hand.
+4. When CI cannot show the failure (`same: `), boot once with the hardening
+   removed, and put the `fenice: FAILED hardening: ...` line in the pull
+   request.
 
 An item without a proof needs an entry in `Exceptions`, with a reason:
 
