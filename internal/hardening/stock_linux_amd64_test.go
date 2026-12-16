@@ -48,6 +48,8 @@ var stock = map[string]string{
 	"/sys/kernel/kexec_loaded -> ENOENT":      "fails",
 	"/sys/power/disk -> ENOENT":               "fails",
 	"/sys/firmware/efi/runtime-map -> ENOENT": "fails",
+	// Ubuntu runs AppArmor, Landlock and more.
+	"active security modules are capability, lockdown and yama": "fails",
 	// Ubuntu has tracing, with tracefs and kprobe events.
 	"/proc/filesystems lists no tracefs":             "fails",
 	"/sys/bus/event_source/devices/kprobe -> ENOENT": "fails",

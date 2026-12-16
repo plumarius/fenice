@@ -147,6 +147,33 @@ func TestJudgeFilesystems(t *testing.T) {
 	}
 }
 
+func TestJudgeLSMs(t *testing.T) {
+	tests := []struct {
+		name string
+		ids  []uint64
+		want string
+	}{
+		{"fenice", []uint64{100, 108, 105}, ""},
+		{"with selinux", []uint64{100, 108, 105, 101}, "got capability lockdown yama selinux"},
+		{"ubuntu", []uint64{100, 108, 106, 105, 110, 104, 109, 113},
+			"got capability lockdown loadpin yama landlock apparmor bpf ipe"},
+		{"unknown", []uint64{100, 108, 999}, "got capability lockdown 999"},
+		{"no yama", []uint64{100, 108}, "got capability lockdown"},
+		{"no capability", []uint64{108, 105}, "control: capability is not active"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ""
+			if err := judgeLSMs(tt.ids); err != nil {
+				got = err.Error()
+			}
+			if got != tt.want {
+				t.Errorf("judgeLSMs = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestWantRawio(t *testing.T) {
 	// CapEff lines from /proc/self/status: root, and root without
 	// CAP_SYS_RAWIO (bit 17).

@@ -53,6 +53,9 @@ var Proofs = []Proof{
 	{Name: "/sys/firmware/efi/runtime-map -> ENOENT", Covers: []string{"CONFIG_EFI_RUNTIME_MAP"}},
 	{Name: "/sys/module/kvm_amd -> ENOENT", Covers: []string{"CONFIG_KVM_AMD"}},
 	{Name: "microcode reload file -> ENOENT", Covers: []string{"CONFIG_MICROCODE_LATE_LOADING"}},
+	{Name: "active security modules are capability, lockdown and yama", Covers: []string{
+		"CONFIG_LSM", "CONFIG_SECURITY_SELINUX", "CONFIG_SECURITY_LOCKDOWN_LSM", "CONFIG_SECURITY_YAMA",
+	}},
 	{Name: "/proc/filesystems lists no tracefs", Covers: []string{"CONFIG_TRACING", "CONFIG_FTRACE"}},
 	{Name: "/sys/bus/event_source/devices/kprobe -> ENOENT", Covers: []string{"CONFIG_FTRACE"}},
 	{Name: "/proc/cgroups lists no v1-only controller", Covers: []string{
@@ -120,6 +123,7 @@ var Exceptions = map[string]Exception{
 	"CONFIG_SLAB_MERGE_DEFAULT":              Pending(87),
 	"CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT": Pending(87),
 	"CONFIG_HARDENED_USERCOPY":               Pending(87),
+	"CONFIG_INTEGRITY":                       NoProof("without IMA, EVM or signature checks nothing on the Host reaches it, and it has no file to look for; check-kernel-config holds it"),
 	"CONFIG_SECURITY_LOCKDOWN_LSM_EARLY":     NoProof("it starts lockdown earlier in the boot and keeps lsm= from dropping it; nothing in the running kernel shows either, so check-kernel-config holds it"),
 	"CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE":      Pending(87),
 	"CONFIG_MAGIC_SYSRQ_SERIAL":              Pending(87),

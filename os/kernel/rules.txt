@@ -176,8 +176,21 @@ CONFIG_SECURITY_LOCKDOWN_LSM=y
 CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y
 CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY=y
 # Yama, so that #54 can set kernel.yama.ptrace_scope. Nothing on the Host
-# uses ptrace. The default CONFIG_LSM (security/Kconfig) already lists yama.
+# uses ptrace.
 CONFIG_SECURITY_YAMA=y
+# No SELinux: no policy is ever loaded, so it refuses nothing, but any user
+# reaches its hooks and its parser of context strings, and root can load a
+# policy through selinuxfs, a large parser that lockdown does not guard.
+# Firecracker's isolation is the jailer, seccomp and cgroups. SELinux needs
+# AUDIT; AUDIT stays, because it prints a seccomp kill of Firecracker.
+# CONFIG_SECURITY_SELINUX is not set
+# The integrity subsystem without IMA, EVM or signature checks: code that
+# nothing uses.
+# CONFIG_INTEGRITY is not set
+# Only these modules start, also if a later change builds another one in.
+# Capability is always first. lsm= on the command line cannot change it
+# (CMDLINE_OVERRIDE).
+CONFIG_LSM="lockdown,yama"
 
 # Defaults that #54 would otherwise set as sysctls. In Kconfig they hold
 # from the first instruction, also when PID 1 dies before it writes them.
