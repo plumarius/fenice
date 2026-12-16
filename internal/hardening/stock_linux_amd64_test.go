@@ -116,6 +116,11 @@ var stock = map[string]string{
 	"/sys/class/pcmcia_socket -> ENOENT":             "fails",
 	// Ubuntu keeps the default, so root opens the mounted device.
 	"open a mounted loop device for writing as root -> EBUSY": "fails",
+	// Unknown on the runner until CI runs: see the PR.
+	"KFENCE sample_interval as root is 100":                   "fails",
+	"page_alloc shuffle as root is Y":                         "fails",
+	"/proc/slabinfo as root lists kmalloc-rnd- caches":        "fails",
+	"/proc/slabinfo as root lists memdup_user- caches":        "fails",
 	"/proc/sys/kernel/core_pattern -> ENOENT":                 "fails",
 	"write through /proc/self/mem to a read-only page -> EIO": "fails",
 	// Ubuntu clears memory on alloc but not on free.

@@ -347,3 +347,28 @@ func judgeIOMMUGroups(types map[string]string) error {
 	}
 	return nil
 }
+
+// judgeParam reads a file of /sys/module/*/parameters and wants its value.
+func judgeParam(data []byte, want string) error {
+	if got := strings.TrimSpace(string(data)); got != want {
+		return errors.New("got " + got)
+	}
+	return nil
+}
+
+// judgeSlabinfo reads /proc/slabinfo and wants a cache whose name starts
+// with prefix. The kmalloc caches are always there.
+func judgeSlabinfo(data []byte, prefix string) error {
+	var kmalloc bool
+	for line := range strings.Lines(string(data)) {
+		name, _, _ := strings.Cut(line, " ")
+		if strings.HasPrefix(name, prefix) {
+			return nil
+		}
+		kmalloc = kmalloc || strings.HasPrefix(name, "kmalloc-")
+	}
+	if !kmalloc {
+		return errors.New("control: no kmalloc- cache in /proc/slabinfo")
+	}
+	return errors.New("no " + prefix + " cache in /proc/slabinfo")
+}

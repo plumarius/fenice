@@ -261,6 +261,44 @@ CONFIG_PROC_MEM_NO_FORCE=y
 # write can crash the kernel. The Host mounts no disk yet.
 # CONFIG_BLK_DEV_WRITE_MOUNTED is not set
 
+# Memory hardening from the kernel-hardening-checker review (#29). Most of
+# it only acts when a kernel bug corrupts memory; with PANIC_ON_OOPS, a
+# corruption it finds reboots the Host. Slab: checked and random free
+# lists, 16 random copies of each kmalloc cache, and separate caches for
+# sizes that user space picks. Pages: handed out in a random order, also
+# page_alloc.shuffle=1 on each Board's command line.
+CONFIG_SLAB_FREELIST_HARDENED=y
+CONFIG_SLAB_FREELIST_RANDOM=y
+CONFIG_RANDOM_KMALLOC_CACHES=y
+CONFIG_SLAB_BUCKETS=y
+CONFIG_SHUFFLE_PAGE_ALLOCATOR=y
+# Checks of linked lists, scatterlists and notifier chains, and BUG on a
+# corruption they find.
+CONFIG_LIST_HARDENED=y
+CONFIG_BUG_ON_DATA_CORRUPTION=y
+CONFIG_DEBUG_SG=y
+CONFIG_DEBUG_NOTIFIERS=y
+# Bounds checks in the str and mem functions, and caller-used registers
+# zeroed at the end of each function.
+CONFIG_FORTIFY_SOURCE=y
+CONFIG_ZERO_CALL_USED_REGS=y
+# KFENCE puts one heap object in each 100 ms behind guard pages, and
+# reports a use after free or an overflow on it.
+CONFIG_KFENCE=y
+CONFIG_KFENCE_SAMPLE_INTERVAL=100
+# Checks of address translations and of user page tables, such as a page
+# mapped writable twice. They cost CPU time; #84 measures.
+CONFIG_DEBUG_VIRTUAL=y
+CONFIG_PAGE_TABLE_CHECK=y
+CONFIG_PAGE_TABLE_CHECK_ENFORCED=y
+# Straight-line speculation past a return or jump.
+CONFIG_MITIGATION_SLS=y
+# The EFI stub asks the firmware to clear RAM at the next reboot, so guest
+# memory does not survive a forced restart. fenice never clears the flag,
+# so every reboot clears RAM; #84 measures what that costs on the laptop.
+# Only firmware with a TPM has the flag.
+CONFIG_RESET_ATTACK_MITIGATION=y
+
 # Microcode (decision 27). The early loader must be there. A Board for real
 # hardware names its CPU's file in CONFIG_EXTRA_FIRMWARE in its own
 # fragment; qemu-test names none, because a VM gets no update. Late loading
