@@ -7,7 +7,7 @@ try that could harm PID 1 runs in a child: fenice-init started again with the
 argument `proof-child` and the name of the proof.
 
 ```
-fenice-init: hardening: 26 proofs; kernel lines about a fault or lockdown in exe are expected
+fenice-init: hardening: 27 proofs; kernel lines about a fault or lockdown in exe are expected
 traps: exe[76] general protection fault ip:54a605 sp:8407eb49d48 error:402 in init[14a605,400000+15e000]
 exe[82] vsyscall attempted with vsyscall=none ip:ffffffffff600400 cs:33 sp:83850859d38 ax:ffffffffff600400 si:0 di:0
 exe[82]: segfault at ffffffffff600400 ip ffffffffff600400 sp 0000083850859d38 error 15 likely on CPU 0 (core 0, socket 0)
@@ -73,7 +73,8 @@ Each try has a place:
   prints, so not every refused try has one.
 - A try must not hurt the kernel when the hardening holds. A tracefs mount
   did: under lockdown the kernel never pins tracefs, and the unmount oopses
-  in `tracefs_destroy_inode` (Linux 6.18). So no try mounts tracefs.
+  in `tracefs_destroy_inode` (Linux 6.18). So no try mounts tracefs; the
+  proof that tracing is off reads `/proc/filesystems` instead.
 - After the first non-root child, PID 1 is not dumpable: Go starts a child
   with `CLONE_VM`, and the uid change in the child marks the shared memory.
   This is harmless, and it hides PID 1's memory better.

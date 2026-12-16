@@ -48,17 +48,19 @@ var stock = map[string]string{
 	"/sys/kernel/kexec_loaded -> ENOENT":      "fails",
 	"/sys/power/disk -> ENOENT":               "fails",
 	"/sys/firmware/efi/runtime-map -> ENOENT": "fails",
+	// Ubuntu has tracing, with tracefs and kprobe events.
+	"/proc/filesystems lists no tracefs":             "fails",
+	"/sys/bus/event_source/devices/kprobe -> ENOENT": "fails",
 	// Ubuntu builds devices, freezer, net_cls and net_prio in.
 	"/proc/cgroups lists no v1-only controller": "fails",
 	// The runner has no lockdown: the /dev/mem proof shows that root opens
 	// it. So root gets: iopl works, the MSR write gives EINVAL (7 bytes; CI
 	// loads the msr module), the PCI write gives 0, the perf event opens,
-	// the kprobe gives EINVAL (address 0), and the parameter write works.
+	// and the parameter write works.
 	"iopl(3) as root -> EPERM":                         "fails",
 	"MSR write as root -> EPERM":                       "fails",
 	"PCI config write as root -> EPERM":                "fails",
 	"perf REGS_INTR as root -> EPERM":                  "fails",
-	"perf kprobe as root -> EPERM":                     "fails",
 	"hardware module parameter write as root -> EPERM": "fails",
 	"/sys/module/kvm_amd -> ENOENT": "same: Ubuntu builds kvm_amd as a module, " +
 		"which the runner loads only on an AMD CPU",

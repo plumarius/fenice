@@ -34,12 +34,16 @@ var run = map[string]try{
 	// loader in a virtual machine. Real on the laptop.
 	"microcode reload file -> ENOENT": {inInit,
 		tryGone("/sys/devices/system/cpu/microcode/reload", "/sys/devices/system/cpu")},
+	"/proc/filesystems lists no tracefs": {inInit, tryFilesystems},
+	// The perf PMU for kprobes, which KPROBE_EVENTS in the FTRACE menu adds.
+	// software is the PMU of the software events, always there.
+	"/sys/bus/event_source/devices/kprobe -> ENOENT": {inInit,
+		tryGone("/sys/bus/event_source/devices/kprobe", "/sys/bus/event_source/devices/software")},
 	"/proc/cgroups lists no v1-only controller":        {inInit, tryCgroups},
 	"iopl(3) as root -> EPERM":                         {asRoot, tryIopl},
 	"MSR write as root -> EPERM":                       {asRoot, tryMSRWrite},
 	"PCI config write as root -> EPERM":                {asRoot, tryPCIConfigWrite},
 	"perf REGS_INTR as root -> EPERM":                  {asRoot, tryPerfRegsIntr},
-	"perf kprobe as root -> EPERM":                     {asRoot, tryPerfKprobe},
 	"hardware module parameter write as root -> EPERM": {asRoot, tryHWParam},
 }
 

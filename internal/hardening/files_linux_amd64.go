@@ -80,3 +80,13 @@ func tryCgroups() error {
 	}
 	return judgeCgroups(data)
 }
+
+// tryFilesystems reads /proc/filesystems for judgeFilesystems. It does not
+// mount tracefs: see lockdown_linux_amd64.go.
+func tryFilesystems() error {
+	data, err := os.ReadFile("/proc/filesystems")
+	if err != nil {
+		return err
+	}
+	return judgeFilesystems(data)
+}

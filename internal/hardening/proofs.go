@@ -53,6 +53,8 @@ var Proofs = []Proof{
 	{Name: "/sys/firmware/efi/runtime-map -> ENOENT", Covers: []string{"CONFIG_EFI_RUNTIME_MAP"}},
 	{Name: "/sys/module/kvm_amd -> ENOENT", Covers: []string{"CONFIG_KVM_AMD"}},
 	{Name: "microcode reload file -> ENOENT", Covers: []string{"CONFIG_MICROCODE_LATE_LOADING"}},
+	{Name: "/proc/filesystems lists no tracefs", Covers: []string{"CONFIG_TRACING", "CONFIG_FTRACE"}},
+	{Name: "/sys/bus/event_source/devices/kprobe -> ENOENT", Covers: []string{"CONFIG_FTRACE"}},
 	{Name: "/proc/cgroups lists no v1-only controller", Covers: []string{
 		"CONFIG_CGROUP_DEBUG", "CONFIG_CGROUP_DEVICE", "CONFIG_CGROUP_FREEZER",
 		"CONFIG_CGROUP_NET_CLASSID", "CONFIG_CGROUP_NET_PRIO", "CONFIG_NET_CLS_CGROUP",
@@ -61,7 +63,6 @@ var Proofs = []Proof{
 	{Name: "MSR write as root -> EPERM", Covers: []string{"CONFIG_SECURITY_LOCKDOWN_LSM"}},
 	{Name: "PCI config write as root -> EPERM", Covers: []string{"CONFIG_SECURITY_LOCKDOWN_LSM"}},
 	{Name: "perf REGS_INTR as root -> EPERM", Covers: []string{"CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY"}},
-	{Name: "perf kprobe as root -> EPERM", Covers: []string{"CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY"}},
 	{Name: "hardware module parameter write as root -> EPERM", Covers: []string{"CONFIG_SECURITY_LOCKDOWN_LSM"}},
 }
 
