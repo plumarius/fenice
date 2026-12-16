@@ -106,6 +106,7 @@ var Exceptions = map[string]Exception{
 	"CONFIG_EFIVAR_FS":                       NotHardening("Host updates write boot entries and BootNext"),
 	"CONFIG_DEVTMPFS":                        NotHardening("fenice-init mounts devtmpfs on /dev"),
 	"CONFIG_TMPFS":                           NotHardening("fenice-init copies the initramfs to a tmpfs"),
+	"CONFIG_ACPI_FPDT":                       NotHardening("fenice-init prints the firmware's boot record (#156)"),
 	"CONFIG_CMDLINE_BOOL":                    NotHardening("CMDLINE_OVERRIDE needs it; the override is the hardening"),
 	"CONFIG_KVM":                             NotHardening("Firecracker needs /dev/kvm"),
 	"CONFIG_KVM_INTEL":                       NotHardening("Firecracker needs /dev/kvm"),

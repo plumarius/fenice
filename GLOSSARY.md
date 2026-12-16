@@ -33,8 +33,14 @@ _Avoid_: build time, minimum time
 **Health line**:
 The one line a **Host** prints on its serial console when the boot is done:
 `fenice: HEALTHY` with the result of each check, or `fenice: FAILED` with the
-checks that failed.
+checks that failed. It ends with the time since the kernel started, such as
+`up=2.41s`, which `make test` holds to the **Boot budget**.
 _Avoid_: status line, boot report
+
+**Boot budget**:
+The most seconds the **Health line**'s `up=` may say when `make test` or
+`make test-vm` boots a **Host**: the slowest of 5 boots plus a margin.
+_Avoid_: boot timeout (the timeout is how long the test waits at all)
 
 **Proof**:
 Code that tries one dangerous thing on the running **Host** kernel and must

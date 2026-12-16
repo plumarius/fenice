@@ -68,6 +68,16 @@ BOOT_EXPECT ?= $(BOOT_EXPECT_HOST)
 BOOT_PLUG_AFTER ?= fenice-init: uplink: waiting for carrier
 export BOOT_EXPECT BOOT_TIMEOUT BOOT_PLUG_AFTER
 
+# The boot budgets (#156): the first health line must be HEALTHY with an
+# uptime (up=) of at most this many seconds (scripts/check-boot-budget). Each
+# is the slowest of 5 boots plus a margin; the runs are written here, so a
+# new budget can be compared with them. In QEMU about 2.5 s of each boot is
+# the test itself: the cable is plugged in on its 1 s poll, then DHCP.
+# QEMU (TCG, OrbStack on the Mac), 2026-12-16: 5.17 4.98 4.45 4.96 4.86 s
+BOOT_BUDGET ?= 7
+# Proxmox test VM, 2026-12-16: 2.87 2.01 1.89 1.99 2.87 s
+TEST_VM_BUDGET ?= 4
+
 cli:
 	GOOS=darwin GOARCH=arm64 $(GOBUILD) -o bin/fenice-darwin-arm64 ./cmd/fenice
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/fenice-linux-amd64 ./cmd/fenice
@@ -84,6 +94,7 @@ check:
 	tests/kernel-config/run.sh
 	tests/rootfs/run.sh
 	tests/build-id/run.sh
+	tests/boot-budget/run.sh
 	$(BUF) lint
 	$(BUF) format -d --exit-code
 	$(MAKE) generate
@@ -143,6 +154,7 @@ kernel-config:
 test:
 	tests/boot/run.sh bin/fenice-$(IMAGE).img bin/fenice-$(IMAGE).serial.log
 ifneq ($(DEBUG),1)
+	scripts/check-boot-budget bin/fenice-$(IMAGE).serial.log $(BOOT_BUDGET)
 	BOOT_NIC=none BOOT_PLUG_AFTER= BOOT_EXPECT='fenice: FAILED uplink: no address after 30s' \
 		BOOT_REJECT='fenice: HEALTHY' tests/boot/run.sh bin/fenice-$(IMAGE).img bin/fenice-$(IMAGE).no-uplink.serial.log
 	mkdir -p bin/loader-initrd
@@ -160,6 +172,7 @@ endif
 # or CI. Run make os first.
 test-vm:
 	go run ./tests/test-vm bin/fenice-$(IMAGE).img bin/fenice-$(IMAGE).test-vm.serial.log
+	scripts/check-boot-budget bin/fenice-$(IMAGE).test-vm.serial.log $(TEST_VM_BUDGET)
 
 $(BR_SRC)/Makefile:
 	scripts/fetch-buildroot $(BUILDROOT_VERSION) $(BUILDROOT_SHA256) $(BR_CACHE)

@@ -1,0 +1,37 @@
+#!/bin/sh
+# Checks that the Host became healthy within a time budget (#156). It reads
+# the first health line in a serial log, "fenice: HEALTHY ..." or
+# "fenice: FAILED ...", and its uptime, "up=2.41s", which fenice-init adds to
+# each line. The boot passes when that line is HEALTHY and its uptime is at
+# most BUDGET seconds.
+# Usage: check-boot-budget LOG BUDGET
+#   LOG     the serial console of one boot (make test, make test-vm)
+#   BUDGET  seconds, such as 3 or 2.5
+# Exit status: 0 within the budget, 1 over it or not healthy, 2 on bad input.
+set -eu
+
+[ "$#" -eq 2 ] || { echo "usage: check-boot-budget LOG BUDGET" >&2; exit 2; }
+log=$1
+budget=$2
+case $budget in
+'' | . | *[!0-9.]* | *.*.*) echo "check-boot-budget: the budget must be a number of seconds, not \"$budget\"" >&2; exit 2 ;;
+esac
+[ -f "$log" ] || { echo "check-boot-budget: $log: no such file" >&2; exit 2; }
+
+# The console ends lines in CR LF, and the firmware writes escape codes, so
+# only the text from "fenice: " on is read.
+line=$(tr -d '\r' <"$log" | grep -oE 'fenice: (HEALTHY|FAILED) .*' | head -n 1) || true
+case $line in
+'') echo "check-boot-budget: no health line in $log" >&2; exit 1 ;;
+'fenice: HEALTHY '*) ;;
+*) echo "check-boot-budget: the first health line is not HEALTHY: $line" >&2; exit 1 ;;
+esac
+up=$(printf '%s\n' "$line" | sed -n 's/.* up=\([0-9][0-9]*\.[0-9][0-9]*\)s$/\1/p')
+[ -n "$up" ] || { echo "check-boot-budget: no up= at the end of the health line: $line" >&2; exit 1; }
+
+if awk -v up="$up" -v budget="$budget" 'BEGIN { exit !(up + 0 <= budget + 0) }'; then
+	echo "check-boot-budget: healthy at up=${up}s, within the budget of ${budget}s"
+else
+	echo "check-boot-budget: healthy at up=${up}s, over the budget of ${budget}s" >&2
+	exit 1
+fi

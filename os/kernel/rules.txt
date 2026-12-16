@@ -21,6 +21,14 @@ CONFIG_DEVTMPFS=y
 # fenice-init copies the initramfs to a tmpfs and switches to it, because the
 # jailer's pivot_root fails on rootfs (decision 3).
 CONFIG_TMPFS=y
+# The firmware's boot record (FPDT), which fenice-init prints: how long the
+# firmware took to start and to read the EFI file (#156). The driver runs
+# once at boot, reads only the firmware's table, checks its address and
+# every length before it reads a record (drivers/acpi/acpi_fpdt.c in
+# 6.18.67), and makes read-only files in sysfs. Nothing from a VM or the
+# network reaches it, and the firmware it trusts already runs before the
+# kernel.
+CONFIG_ACPI_FPDT=y
 
 # Stack protection. Buildroot turns it off by itself when its compiler
 # lacks support (linux/linux.mk), with no fragment change on our side.
