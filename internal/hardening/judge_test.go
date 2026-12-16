@@ -311,6 +311,8 @@ func TestJudgeSpectreV1(t *testing.T) {
 		{"Vulnerable: __user pointer sanitization and usercopy barriers only; no swapgs barriers\n",
 			"got Vulnerable: __user pointer sanitization and usercopy barriers only; no swapgs barriers"},
 		{"Not affected\n", "got Not affected"},
+		// A Host in a VM whose hypervisor does not tell (#142).
+		{"Unknown: Dependent on hypervisor status\n", "got Unknown: Dependent on hypervisor status"},
 	}
 	for _, tt := range tests {
 		if got := errText(judgeSpectreV1([]byte(tt.data))); got != tt.want {

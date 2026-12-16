@@ -70,7 +70,7 @@ KERNEL_VERSION    := $(shell sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\
 # quotes and spaces in them are safe.
 define BOOT_EXPECT_HOST
 fenice-init: clock=raised
-fenice: HEALTHY root=tmpfs cgroup2=ok sysctl=ok hardening=ok uplink=eth0 ipv6=off clock=ok kvm=no ucode=none
+fenice: HEALTHY root=tmpfs cgroup2=ok sysctl=ok hardening=ok uplink=eth0 ipv6=off clock=ok kvm=no hypervisor=yes ucode=none
 endef
 # A debug build checks only the login prompt, and keeps the cable in.
 ifeq ($(DEBUG),1)
