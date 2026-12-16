@@ -947,27 +947,28 @@ marked "test VM" run in the M02 test VM.
 | 27 | The token goes only into a listed form | `Bearer <p> <p>`, `Bearer x<p>y`, lowercase `bearer <p>`, `Basic base64(<p>:<p>)`, `Basic` with another user name, two `Authorization` headers: 400, and the fake upstream is never called; `Bearer <p>`, `token <p>` and the exact Basic form: upstream receives byte for byte the value the proxy built, and no other header holds the token |
 | 28 | Placeholders have the shape their client checks | test VM: each supported client (`gh`, Copilot CLI, Claude Code with a key, Codex) starts and sends a request with its placeholder in place; the proxy log shows the substitution, and the client's own config holds no real secret |
 
-## 11. Proposed issues (not filed)
+## 11. Issues
 
-None of these is in PLAN.md today. Milestones are my suggestion.
+Filed on 2026-12-16. None of these is in PLAN.md today. The real
+request log they depend on is #111.
 
-1. **ADR: a TLS-intercepting proxy per VM, and for which uses.** Decide the
+1. **ADR: a TLS-intercepting proxy per VM, and for which uses** (#112). Decide the
    open decisions 1 to 3, 8 and 9 in section 9. If credentials move to the Host, the
    ADR replaces part of decision 14 and updates THREAT_MODEL.md. Milestone:
    before the M05 token flow is built, or M10 next to the allowlist ADR if
    credentials stay in the VM.
-2. **Prototype the proxy on the Go standard library**, with rules 1 to 14
+2. **Prototype the proxy on the Go standard library** (#113), with rules 1 to 14
    and 16, 17, 20, 21, 23, 24, 25, 27 of section 10 as CI tests. Milestone: after the
    ADR; "later" if the ADR says no.
 3. **nftables: refuse UDP 443 and TCP 853 from VMs, and accept the proxy
-   port only for redirected connections** (rules 18 and 19). Part of the
+   port only for redirected connections** (#114) (rules 18 and 19). Part of the
    milestone 2 ruleset if the proxy is accepted. Blocking TCP 853 also keeps
    the dnsmasq log complete without a proxy.
-4. **Base image: trust settings for the VM's CA** (the root in the system
+4. **Base image: trust settings for the VM's CA** (#115) (the root in the system
    store and the four lines of `/etc/environment` from section 4), and rule
    22 and 28 as test VM checks, which also repeats the arm64 results on amd64.
    Milestone: the same as issue 2.
-5. **Never install a VM's CA on the Mac**: a line in the code-server design
+5. **Never install a VM's CA on the Mac** (#116): a line in the code-server design
    (M05) and in THREAT_MODEL.md.
 
 ## Could not verify
