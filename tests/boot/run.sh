@@ -5,7 +5,8 @@
 # the serial console.
 #
 # Usage: BOOT_EXPECT=TEXT [BOOT_TIMEOUT=SECONDS] [BOOT_PLUG_AFTER=TEXT]
-#        [BOOT_NIC=none] [BOOT_REJECT=TEXT] run.sh IMG LOG
+#        [BOOT_NIC=none] [BOOT_REJECT=TEXT] [BOOT_KERNEL=FILE
+#        [BOOT_APPEND=TEXT] [BOOT_INITRD=FILE]] run.sh IMG LOG
 #   IMG              the host disk image (bin/fenice-BOARD.img)
 #   LOG              where the serial console is written; kept after the test
 #   BOOT_EXPECT      fixed strings, one per line; the test passes when each
@@ -14,8 +15,14 @@
 #   BOOT_PLUG_AFTER  when set, the network cable is unplugged at the start and
 #                    plugged in once a line of LOG has this fixed string
 #   BOOT_NIC         "none" boots with no network card at all
-#   BOOT_REJECT      a fixed string that must not be in LOG when BOOT_EXPECT
-#                    is found
+#   BOOT_REJECT      fixed strings, one per line; the test fails when one of
+#                    them is in a line of LOG
+#   BOOT_KERNEL      when set, QEMU starts this EFI file itself instead of
+#                    the firmware starting the disk, the way a boot loader
+#                    can; the disk stays attached
+#   BOOT_APPEND      with BOOT_KERNEL: the boot loader's command line
+#   BOOT_INITRD      with BOOT_KERNEL: an initrd the firmware offers to the
+#                    kernel
 # The settings come from the environment, so any characters survive the way
 # from make, through the build machine, to here.
 #
@@ -40,6 +47,9 @@ timeout=${BOOT_TIMEOUT:-120}
 plug_after=${BOOT_PLUG_AFTER:-}
 nic=${BOOT_NIC:-}
 reject=${BOOT_REJECT:-}
+kernel=${BOOT_KERNEL:-}
+append=${BOOT_APPEND:-}
+initrd=${BOOT_INITRD:-}
 ovmf_code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
 ovmf_vars=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
 
@@ -50,6 +60,17 @@ case $nic in
 none) set -- -nic none ;;
 *) bad_input "BOOT_NIC must be empty or none" ;;
 esac
+if [ -n "$kernel" ]; then
+	[ -f "$kernel" ] || bad_input "$kernel: no such file"
+	set -- "$@" -kernel "$kernel"
+	[ -z "$append" ] || set -- "$@" -append "$append"
+	if [ -n "$initrd" ]; then
+		[ -f "$initrd" ] || bad_input "$initrd: no such file"
+		set -- "$@" -initrd "$initrd"
+	fi
+elif [ -n "$append$initrd" ]; then
+	bad_input "BOOT_APPEND and BOOT_INITRD need BOOT_KERNEL"
+fi
 case $timeout in
 '' | *[!0-9]*) bad_input "BOOT_TIMEOUT must be a whole number of seconds, not \"$timeout\"" ;;
 esac
@@ -114,6 +135,16 @@ all_found() {
 	done
 }
 
+# rejected: prints the first line of BOOT_REJECT that is in LOG.
+rejected() {
+	printf '%s\n' "$reject" | while IFS= read -r line; do
+		if [ -n "$line" ] && grep -qF -- "$line" "$log"; then
+			printf '%s\n' "$line"
+			break
+		fi
+	done
+}
+
 waited=0
 while ! all_found; do
 	if [ -n "$plug_after" ] && grep -qF -- "$plug_after" "$log"; then
@@ -138,8 +169,8 @@ done
 # proved nothing about waiting for carrier.
 if [ -n "$plug_after" ]; then
 	reason="\"$plug_after\" never appeared, so the cable was never plugged in"
-elif [ -n "$reject" ] && grep -qF -- "$reject" "$log"; then
-	reason="\"$reject\" appeared"
+elif found=$(rejected) && [ -n "$found" ]; then
+	reason="\"$found\" appeared"
 elif all_found; then
 	echo "boot-test: found every line of BOOT_EXPECT after about ${waited}s"
 	exit 0
