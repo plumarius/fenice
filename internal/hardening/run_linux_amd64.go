@@ -45,6 +45,12 @@ var run = map[string]try{
 	"PCI config write as root -> EPERM":                {asRoot, tryPCIConfigWrite},
 	"perf REGS_INTR as root -> EPERM":                  {asRoot, tryPerfRegsIntr},
 	"hardware module parameter write as root -> EPERM": {asRoot, tryHWParam},
+	"ptrace attach to own child as non-root -> EPERM":  {asNobody, tryPtrace},
+	"perf kernel event as non-root -> EACCES":          {asNobody, tryPerfKernel},
+	"mmap at 0xF000 as non-root -> EPERM":              {asNobody, tryMmapMinAddr},
+	"TIOCSTI as non-root -> EIO":                       {asNobody, tryTIOCSTI},
+	"TIOCSETD 8 as non-root -> EPERM":                  {asNobody, tryTIOCSETD},
+	"clone(CLONE_NEWUSER) as non-root -> EINVAL":       {asNobody, tryUserNamespace},
 }
 
 // System call numbers that the syscall package lacks, from the kernel's

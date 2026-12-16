@@ -7,7 +7,7 @@ try that could harm PID 1 runs in a child: fenice-init started again with the
 argument `proof-child` and the name of the proof.
 
 ```
-fenice-init: hardening: 27 proofs; kernel lines about a fault or lockdown in exe are expected
+fenice-init: hardening: 33 proofs; kernel lines about a fault, lockdown or ptrace in exe or fenice-proof are expected
 traps: exe[76] general protection fault ip:54a605 sp:8407eb49d48 error:402 in init[14a605,400000+15e000]
 exe[82] vsyscall attempted with vsyscall=none ip:ffffffffff600400 cs:33 sp:83850859d38 ax:ffffffffff600400 si:0 di:0
 exe[82]: segfault at ffffffffff600400 ip ffffffffff600400 sp 0000083850859d38 error 15 likely on CPU 0 (core 0, socket 0)
@@ -15,6 +15,8 @@ Lockdown: exe: raw io port access is restricted; see man kernel_lockdown.7
 Lockdown: exe: raw MSR access is restricted; see man kernel_lockdown.7
 Lockdown: exe: direct PCI access is restricted; see man kernel_lockdown.7
 Lockdown: exe: unsafe use of perf is restricted; see man kernel_lockdown.7
+Lockdown: exe: unsafe module parameters is restricted; see man kernel_lockdown.7
+ptrace attach of "/proc/self/exe proof-child ptrace target"[113] was attempted by "fenice-proof proof-child ptrace attach to own child as non-root -> EPERM"[109]
 fenice-init: hardening: every proof holds
 fenice: HEALTHY root=tmpfs cgroup2=ok sysctl=ok hardening=ok uplink=eth0 ...
 
@@ -68,7 +70,8 @@ Each try has a place:
   the file proofs. Nothing else on the Host may use them. 65534 (`nobody`) is
   left to programs such as dnsmasq.
 - The kernel prints a line for each refused try that it logs, such as the
-  `traps:` line of a crash child or a `Lockdown:` line. These lines are
+  `traps:` line of a crash child, a `Lockdown:` line, or Yama's
+  `ptrace attach of ... was attempted by ...` line. These lines are
   expected on every boot. The kernel limits how many `Lockdown:` lines it
   prints, so not every refused try has one.
 - A try must not hurt the kernel when the hardening holds. A tracefs mount

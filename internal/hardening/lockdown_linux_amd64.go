@@ -83,15 +83,15 @@ const (
 	perfFlagCloexec   = 1 << 3 // PERF_FLAG_FD_CLOEXEC
 )
 
-// perfOpen opens a perf event of this process on any CPU and wants EPERM.
+// perfOpen opens a perf event of this process on any CPU and wants the errno.
 // An event that opens by mistake is closed unused.
-func perfOpen(attr []byte) error {
+func perfOpen(attr []byte, want syscall.Errno) error {
 	fd, _, e := syscall.RawSyscall6(syscall.SYS_PERF_EVENT_OPEN, uintptr(unsafe.Pointer(&attr[0])),
 		0, ^uintptr(0), ^uintptr(0), perfFlagCloexec, 0)
 	if e == 0 {
 		return errors.Join(errors.New("got success"), syscall.Close(int(fd)))
 	}
-	return wantErrno(e, syscall.EPERM)
+	return wantErrno(e, want)
 }
 
 // perfAttr is a disabled perf_event_attr of the type.
@@ -112,7 +112,7 @@ func tryPerfRegsIntr() error {
 	binary.LittleEndian.PutUint64(attr[16:], 1000000) // sample_period
 	binary.LittleEndian.PutUint64(attr[24:], perfSampleRegsInt)
 	binary.LittleEndian.PutUint64(attr[96:], 1) // sample_regs_intr: AX; perf_reg_validate refuses 0
-	return perfOpen(attr)
+	return perfOpen(attr, syscall.EPERM)
 }
 
 // hwParam is a module parameter marked as a hardware setting

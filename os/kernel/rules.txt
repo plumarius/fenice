@@ -185,7 +185,14 @@ CONFIG_SECURITY_YAMA=y
 # engine, which PLAN.md milestone 4 leaves out. Turning it off needs
 # CONFIG_EXPERT. The io_uring_disabled sysctl goes with it (#54).
 # CONFIG_IO_URING is not set
+# No user namespaces: in one, a user that is not root gets capabilities and
+# reaches kernel code that is otherwise for root only. The jailer uses only
+# mount, PID and network namespaces. The x86 default config leaves it off.
+# CONFIG_USER_NS is not set
 # A serial BREAK must not reboot the Host or dump its memory.
+# No mappings below 64 KiB without CAP_SYS_RAWIO, so a kernel bug that
+# follows a NULL pointer cannot reach memory that a user mapped there.
+CONFIG_DEFAULT_MMAP_MIN_ADDR=65536
 CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x0
 # CONFIG_MAGIC_SYSRQ_SERIAL is not set
 # After a panic, such as when PID 1 dies, reboot after 10 s instead of
