@@ -29,6 +29,25 @@ CONFIG_TMPFS=y
 # network reaches it, and the firmware it trusts already runs before the
 # kernel.
 CONFIG_ACPI_FPDT=y
+# The image is decompressed once, by the EFI stub (#158). The kernel's
+# default compresses a built-in initramfs with gzip, and then the whole
+# kernel, that initramfs included, is compressed again: data that is already
+# compressed does not get smaller, but the boot decompresses it twice. lz4
+# decompresses fastest: in the test VM it started the kernel about 0.1 s
+# sooner than zstd and 0.17 s sooner than gzip, although its file is about
+# 48% bigger than zstd's. A slower firmware disk read can change that; the
+# laptop's FPDT times check it (#174). Buildroot sets CONFIG_KERNEL_* from
+# BR2_LINUX_KERNEL_LZ4 in the defconfig, so the rule checks that the
+# defconfig line took effect.
+# A fragment cannot choose "None" for the initramfs: Buildroot runs
+# olddefconfig before it sets INITRAMFS_SOURCE, and while the source is
+# empty the kernel hides the choice and drops the line. So efi.config turns
+# off the RD_* decompressors, and each other entry of the choice needs one.
+# Nothing uses them: noinitrd ignores a boot loader's initrd, and the EFI
+# stub has its own copy of the lz4 decompressor.
+CONFIG_INITRAMFS_COMPRESSION_NONE=y
+CONFIG_KERNEL_LZ4=y
+# CONFIG_KERNEL_GZIP is not set
 
 # Stack protection. Buildroot turns it off by itself when its compiler
 # lacks support (linux/linux.mk), with no fragment change on our side.
