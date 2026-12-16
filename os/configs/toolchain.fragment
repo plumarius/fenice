@@ -1,0 +1,16 @@
+# Added to every image's config by the Makefile. The toolchain is the one
+# that os/configs/toolchain_defconfig describes. The Makefile builds it once
+# per build machine and passes its folder as FENICE_TOOLCHAIN.
+BR2_TOOLCHAIN_EXTERNAL=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM=y
+BR2_TOOLCHAIN_EXTERNAL_PREINSTALLED=y
+BR2_TOOLCHAIN_EXTERNAL_PATH="$(FENICE_TOOLCHAIN)"
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_PREFIX="$(ARCH)-buildroot-linux-gnu"
+BR2_TOOLCHAIN_EXTERNAL_GCC_15=y
+BR2_TOOLCHAIN_EXTERNAL_HEADERS_6_18=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_GLIBC=y
+# BR2_TOOLCHAIN_EXTERNAL_INET_RPC is not set
+# ccache, with one cache for every output folder of the machine (the Makefile
+# passes BR2_CCACHE_DIR). A new folder then gets most of the kernel from the
+# cache: about 25 s instead of about 140 s.
+BR2_CCACHE=y

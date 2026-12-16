@@ -1,0 +1,15 @@
+# The cross toolchain, built from source by Buildroot once per build machine
+# (make toolchain, scripts/build-toolchain). Every image then uses it as a
+# preinstalled external toolchain (os/configs/toolchain.fragment), so a new
+# output folder does not build gcc, binutils and glibc again. A change to this
+# file, or a new Buildroot release, gives a new toolchain folder.
+# toolchain.fragment must say the same: Buildroot stops an image build whose
+# toolchain does not match it.
+BR2_x86_64=y
+BR2_DOWNLOAD_FORCE_CHECK_HASHES=y
+# Buildroot's own pinned 6.18 headers, with the hash in Buildroot. They are for
+# glibc only, so a new kernel point release does not need a new toolchain.
+BR2_KERNEL_HEADERS_6_18=y
+# Only the toolchain target is built, but these keep the config small.
+# BR2_PACKAGE_BUSYBOX is not set
+# BR2_TARGET_ROOTFS_TAR is not set

@@ -14,7 +14,7 @@ BUF     := go tool -modfile=tools/buf/go.mod buf
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check generate os kernel-config test test-vm build-machine
+.PHONY: cli agent check generate os toolchain kernel-config test test-vm build-machine
 
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh)
@@ -28,6 +28,9 @@ SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/
 # (decision 28, docs/research/buildroot-arm64-host.md). Buildroot needs a
 # case-sensitive filesystem, so its source, downloads and output live in the
 # build machine's home, not here.
+# Each worktree has its own output folders (output/<worktree folder>/<image>),
+# so sessions in different worktrees can build at the same time. All of them
+# share the downloads, one ccache and one toolchain (make toolchain).
 BOARD             ?= qemu-test
 BUILD_MACHINE     ?= fenice-build
 BUILDROOT_VERSION := 2026.11
@@ -37,13 +40,19 @@ BR_SRC            := $(BR_CACHE)/buildroot-$(BUILDROOT_VERSION)
 DEBUG             ?=
 ifeq ($(DEBUG),1)
 IMAGE             := $(BOARD)-debug
-CONFIGS            = $(DEFCONFIG) os/configs/debug.fragment
+CONFIGS            = $(DEFCONFIG) os/configs/toolchain.fragment os/configs/debug.fragment
 else
 IMAGE             := $(BOARD)
-CONFIGS            = $(DEFCONFIG)
+CONFIGS            = $(DEFCONFIG) os/configs/toolchain.fragment
 endif
-BR_OUT            := $(BR_CACHE)/output/$(IMAGE)
-BR_MAKE           := BR2_DL_DIR=$(BR_CACHE)/dl $(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/os \
+BR_OUT            := $(BR_CACHE)/output/$(notdir $(CURDIR))/$(IMAGE)
+# The toolchain folder is named by a hash of the Buildroot release and
+# os/configs/toolchain_defconfig, so a change to either builds a new one.
+# Recursive (=), so the Mac, which runs none of this, needs no sha256sum.
+TOOLCHAIN_DIR      = $(BR_CACHE)/toolchain/$(shell { echo $(BUILDROOT_SHA256); cat os/configs/toolchain_defconfig; } | sha256sum | cut -c1-16)
+BR_MAKE            = BR2_DL_DIR=$(BR_CACHE)/dl BR2_CCACHE_DIR=$(BR_CACHE)/ccache \
+                     $(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/os \
+                     FENICE_TOOLCHAIN=$(TOOLCHAIN_DIR)/host \
                      FENICE_VERSION=$(VERSION) FENICE_COMMIT=$(COMMIT) FENICE_COMMIT_TIME=$(COMMIT_TIME) \
                      SOURCE_DATE_EPOCH=$(COMMIT_TIME)
 DEFCONFIG         := os/configs/$(subst -,_,$(BOARD))_defconfig
@@ -100,14 +109,14 @@ build-machine:
 
 ifeq ($(shell uname -s),Darwin)
 # On the Mac, run the same target in the Linux build machine (scripts/build-machine).
-os kernel-config test:
+os toolchain kernel-config test:
 	orb -m $(BUILD_MACHINE) env BOOT_EXPECT="$$BOOT_EXPECT" BOOT_TIMEOUT="$$BOOT_TIMEOUT" \
 		BOOT_PLUG_AFTER="$$BOOT_PLUG_AFTER" \
 		make -C $(CURDIR) $@ BOARD=$(BOARD) DEBUG=$(DEBUG)
 else
 # The real build checks its own kernel config and the kernel's version string
 # (no builder name, the commit time), and a normal build its root file system, before the image is copied out.
-os: $(BR_SRC)/Makefile
+os: toolchain
 	@test -n "$(COMMIT_TIME)" || { echo "no commit time for the clock floor: build from a git checkout" >&2; exit 1; }
 	mkdir -p $(BR_OUT)
 	# Buildroot never removes files from output/target, so modules from a
@@ -126,6 +135,11 @@ endif
 	mkdir -p bin
 	cp $(BR_OUT)/images/fenice.efi bin/fenice-$(IMAGE).efi
 	cp $(BR_OUT)/images/fenice.img bin/fenice-$(IMAGE).img
+
+# The cross toolchain, built once per build machine (about 10 minutes) and
+# used by every image and worktree (os/configs/toolchain_defconfig).
+toolchain: $(BR_SRC)/Makefile
+	scripts/build-toolchain $(BR_SRC) os/configs/toolchain_defconfig $(TOOLCHAIN_DIR) $(BR_CACHE)/dl
 
 # The kernel config of BOARD without a build (about a minute; CI runs it).
 kernel-config:

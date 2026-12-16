@@ -21,9 +21,13 @@ worktree there can vanish with unpushed commits.
 
 - Gitignored files are missing from a new worktree. If the task needs
   `SITE.local.md`, read it from the main clone. It stays out of every commit.
-- The Buildroot output is shared: every worktree builds into
-  `~/.cache/fenice/output/<image>` in the build machine. Run one `make os` or
+- Each worktree has its own Buildroot output folders in the build machine,
+  `~/.cache/fenice/output/<worktree folder>/<image>`, so two worktrees can
+  build and boot at the same time. In one worktree, run one `make os` or
   `make test` for an image at a time.
+- The downloads, the ccache and the toolchain (`make toolchain`) are shared
+  by all worktrees. The first build in a new worktree takes about 5 minutes;
+  the toolchain is built once per machine, in about 10 minutes.
 
 ## Removing a worktree
 
@@ -35,4 +39,8 @@ request. Then:
 ```
 git worktree remove <path>
 git branch -D <branch>
+orb -m fenice-build rm -rf ~/.cache/fenice/output/<worktree folder>
 ```
+
+The last line removes the worktree's output folders, about 4 GB for each
+image.
