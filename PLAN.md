@@ -185,17 +185,17 @@ ssh fowl   -- SSH, pinned host key   |- SQLite state, reconcile loop
 ## 4. Decisions
 
 ADRs are written when a decision is settled and first shapes code. The ADR
-column names the milestone that writes it.
+column names the ADR in `docs/adr/`, or the milestone that will write it.
 
 | # | Decision | Why | ADR |
 |---|---|---|---|
-| 1 | Firecracker as the VMM; Cloud Hypervisor later for Windows, behind a driver interface | Smallest attack surface, fast boot; Linux guests are enough for v1 | M0 |
-| 2 | Host OS built with Buildroot as an EFI-stub kernel with the initramfs built in, running from RAM | One file to boot, sign and update; nothing on the host drifts | M0 |
+| 1 | Firecracker as the VMM; Cloud Hypervisor later for Windows, behind a driver interface | Smallest attack surface, fast boot; Linux guests are enough for v1 || 0002 |
+| 2 | Host OS built with Buildroot as an EFI-stub kernel with the initramfs built in, running from RAM | One file to boot, sign and update; nothing on the host drifts || 0003 |
 | 3 | Two-stage init: copy the initramfs to tmpfs, then `switch_root` | The jailer's `pivot_root` fails when root is the initramfs | |
 | 4 | One Buildroot board folder per machine; hardware found at boot (uplink by name pattern and carrier, partitions by label) | A new machine needs one new folder, not code changes | |
-| 5 | Go for `feniced` and `fenice`, with `CGO_ENABLED=0` | Pure-Go netlink, nftables and SQLite; static binaries; easy cross-builds from the Mac | M0 |
+| 5 | Go for `feniced` and `fenice`, with `CGO_ENABLED=0` | Pure-Go netlink, nftables and SQLite; static binaries; easy cross-builds from the Mac || 0004 |
 | 6 | Our own small Firecracker API client, no SDK | `firecracker-go-sdk` was archived on 2026-11-10; we need about 10 calls | |
-| 7 | API: Connect (connect-go v2) + protobuf, package `fenice.v1`, breaking-change check `WIRE_JSON`, declarative spec and status with a reconcile loop, a `host` field on every resource, a request id on every change | Typed clients, curl still works, self-repair after crashes | M0 |
+| 7 | API: Connect (connect-go v2) + protobuf, package `fenice.v1`, breaking-change check `WIRE_JSON`, declarative spec and status with a reconcile loop, a `host` field on every resource, a request id on every change | Typed clients, curl still works, self-repair after crashes || 0005 |
 | 8 | State in SQLite (`modernc.org/sqlite`); `feniced` adopts running VMs after a restart; a copy of the database before every schema migration | No cgo; a rollback must find a database it can read | |
 | 9 | Routed network: one `/30` per VM in its own netns, NAT out; `inet` tables with default drop; drop all private, link-local, CGNAT and multicast destinations; one source-address rule per TAP; IPv6 off on every VM-facing interface | A shared bridge needs many defenses on the LAN; these close the remaining leaks | M2 |
 | 10 | The Mac reaches the VMs through a route on the Mac (`networksetup -setadditionalroutes`) | The home router cannot set static routes; only the Mac gets access | |
@@ -207,20 +207,22 @@ column names the milestone that writes it.
 | 16 | Claude Code: a separate `/login` with the subscription in each VM (it works over SSH: a URL to open on the Mac and a code to paste back); the CLI reads `claude auth status` (JSON, field `loginExpiresAt`, Claude Code v2.1.318 or later) over SSH, shows when each login ends, and warns before it does. Logins end after a fixed time that the docs do not state, and use does not extend them. One VM's login can be signed out alone on claude.ai (question 4) | No shared long-lived token; `claude setup-token` would put a one-year secret that cannot be renewed in every VM; API keys cost too much | |
 | 17 | No guest agent in v1 | Crash-consistent backups and pre-boot setup cover v1; one program fewer to secure | |
 | 18 | Backups: pause, XFS reflink copy, resume, then restic to `rest-server --append-only --private-repos --tls` in a container on the NAS; the VM spec goes into the backup; the restic password is made on the Mac and kept in the password manager; prune runs only on the NAS, with `--keep-within` rules only | The host can add backups but not delete them; a lost host does not lose the backups | |
-| 19 | `feniced` and the CLI authenticate with pinned keys over TLS 1.3, like SSH; no CA, no expiring certificates. The pin is checked in `tls.Config.VerifyConnection`, which also runs on resumed sessions, never in `VerifyPeerCertificate` (`docs/research/connect-buf-api.md`). The key type is chosen in milestone 3: ML-DSA-65 if the Go line is 1.27 by then, otherwise Ed25519 with a switch before 2030 (NIST IR 8547 deprecates EdDSA after 2030). The hybrid post-quantum key exchange (Go's default) stays on | Nothing expires and locks you out; a CA key beside the client key added nothing | M0 |
+| 19 | `feniced` and the CLI authenticate with pinned keys over TLS 1.3, like SSH; no CA, no expiring certificates. The pin is checked in `tls.Config.VerifyConnection`, which also runs on resumed sessions, never in `VerifyPeerCertificate` (`docs/research/connect-buf-api.md`). The key type is chosen in milestone 3: ML-DSA-65 if the Go line is 1.27 by then, otherwise Ed25519 with a switch before 2030 (NIST IR 8547 deprecates EdDSA after 2030). The hybrid post-quantum key exchange (Go's default) stays on | Nothing expires and locks you out; a CA key beside the client key added nothing || 0006 |
 | 20 | Host updates: one EFI partition per slot; the new slot boots once with `BootNext`; it becomes the default only after `fenice host confirm` from the Mac within 10 minutes, otherwise the host reboots into the old slot; `panic=10` on the built-in command line; hardware watchdog where it works | A local health check cannot see "the Mac cannot reach me"; one partition per slot survives a power cut during an update | M1b |
 | 21 | Update images are accepted only with a valid GitHub attestation and a signature made with the Mac's key; the host checks the signature, the CLI checks both | A VM that can push to this repository cannot get an image onto the host | |
-| 22 | The repository lives in the `plumarius` organization. VM tokens for it belong to a separate machine account, `fenice-dev`: an organization member with the write role and no ruleset bypass. The owner is an organization admin and keeps the bypass. Rulesets protect `main` and `v*` tags; immutable releases are on | fenice is developed inside a fenice VM, whose token has Contents write. A fine-grained token can only reach repositories of its own account or of an organization the account belongs to, and an owner's token carries the owner's bypass (question 8) | M0 |
+| 22 | The repository lives in the `plumarius` organization. VM tokens for it belong to a separate machine account, `fenice-dev`: an organization member with the write role and no ruleset bypass. The owner is an organization admin and keeps the bypass. Rulesets protect `main` and `v*` tags; immutable releases are on | fenice is developed inside a fenice VM, whose token has Contents write. A fine-grained token can only reach repositories of its own account or of an organization the account belongs to, and an owner's token carries the owner's bypass (question 8) || 0001 |
 | 23 | Secure Boot off until milestone 10, then own keys enrolled together with Microsoft's (`sbctl --microsoft`) | Dell firmware may need Microsoft-signed option ROMs | |
-| 24 | Kernel command line built in (`CONFIG_CMDLINE_OVERRIDE`), with `noinitrd`; no bootconfig | Otherwise it can be changed at boot. One gap stays: the early microcode loader reads the firmware's line before the built-in line replaces it, so `dis_ucode_ldr` in a boot entry would skip the microcode without showing in `/proc/cmdline`. So boot entries carry no options (#49), and the health line will show the microcode revision (#44) | |
+| 24 | Kernel command line built in (`CONFIG_CMDLINE_OVERRIDE`), with `noinitrd`; no bootconfig | Otherwise it can be changed at boot. One gap stays: the early microcode loader reads the firmware's line before the built-in line replaces it, so `dis_ucode_ldr` in a boot entry would skip the microcode without showing in `/proc/cmdline`. So boot entries carry no options (#49), and the health line shows the microcode revision (#44) | |
 | 25 | Host clock never set earlier than the commit the image was built from (the clock floor); then SNTP from Go once the uplink has an address, and chrony with NTS later | TLS and logs break with a clock in the past. Plain SNTP is not authenticated, so it never marks the clock as synchronized | |
 | 26 | SMT stays on; core 0 is for the host; the other cores form a Shared pool, where a VM gets 4 vCPUs and 4 GB by default; `--cores N` gives a VM N Dedicated cores instead; every VM has its own core scheduling cookie, so two VMs never run on the same core at the same time | Idle VMs no longer hold whole cores, so more VMs can run; the laptop's CPU (906ED) has no MDS or L1TF, so SMT off would cost half the threads for little gain | 0010 |
 | 27 | Intel microcode built into the kernel (`CONFIG_EXTRA_FIRMWARE`); `kvm_intel.nested=0` | Side-channel fixes depend on microcode; VMs do not need nesting | |
 | 28 | Build on an OrbStack Linux machine on the Mac (arm64), with a toolchain that Buildroot builds from source. Proven 2026-12-14: a stock x86_64 image built in 20 minutes and boots (`docs/research/buildroot-arm64-host.md`). Since 2026-12-16 the toolchain is built once per machine (`make toolchain`) and each image uses it as an external toolchain, with a shared ccache: a new output folder takes about 5 minutes | Prebuilt toolchains need an x86_64 build host; a full build on the Mac costs no laptop memory | |
 | 29 | Public repository in the `plumarius` organization, MIT license, conventions in section 6 | On GitHub Free, rulesets (decision 22) and artifact attestations (decision 21) work only in public repositories | |
-| 30 | A general core: the host and the API know nothing about coding; GitHub, signing and Claude setup are optional CLI steps. The VM spec has a network policy field (`egress: internet`, `ingress: none`, the only values in v1), and per-VM `backup` and `autostart` settings | Other uses fit later by adding values and options, not by changing the API | M0 |
+| 30 | A general core: the host and the API know nothing about coding; GitHub, signing and Claude setup are optional CLI steps. The VM spec has a network policy field (`egress: internet`, `ingress: none`, the only values in v1), and per-VM `backup` and `autostart` settings | Other uses fit later by adding values and options, not by changing the API || 0007 |
 | 31 | The base image is minimal Debian 13 (sshd, ca-certificates, curl, tmux, unattended-upgrades); coding tools come from `guest/setup/dev.sh`, run over SSH only with `--repo` | A VM that is not for coding carries no extra software; long-lived VMs get security updates with few surprises. A prebuilt dev image can come later if setup time matters | |
 | 32 | The Rescue image also probes a new machine and writes a Hardware report; `make board-config` generates the Board's drivers and firmware list from it, and CI generates every Board again and compares. The Host stays built in only (`# CONFIG_MODULES is not set`) | People who are not fenice developers can add a Board without reading Kconfig, and one stick both probes and repairs (`docs/research/hardware-probe-usb.md`) | 0009 |
+| 33 | `/init` is `fenice-init`, a static Go program that stays PID 1; the normal image has no shell, no getty and no login | With no shell the boot cannot be shell scripts, and an attacker on the Host finds no shell to use | 0008 |
+| 34 | Every hardening item (kernel option, sysctl, command line parameter) has a Proof: code that tries the dangerous thing and must see it fail. fenice-init runs the proofs on every boot and reports `hardening=ok` on the health line; an item with no proof needs a written exception | The config check shows that a setting is there, not that it stops anything | 0011, 0012 |
 
 ## 5. Security model (summary)
 
@@ -229,7 +231,8 @@ column names the milestone that writes it.
 - **Main boundary:** a guest VM (assume fully hostile: root inside,
   malicious code, a misbehaving agent) versus the host, the other VMs, the Mac
   and the LAN. Enforced by KVM, Firecracker, the jailer, seccomp, cgroups,
-  netns, CPU pinning and the host firewall.
+  netns, core scheduling (ADR 0010) and the host firewall. Every hardening
+  item has a proof that runs on every boot (ADR 0011, 0012).
 - **The Mac's clients are part of the boundary.** Only clients that do not
   trust the VM are allowed: plain `ssh` with `ForwardAgent no` and
   `ForwardX11 no` and a pinned host key, and a browser for code-server.
@@ -274,6 +277,7 @@ fenice/
     api/server/          # Connect server; converts between api/gen and model (feniced only)
     api/client/          # Connect client (fenice only)
     boot/                # the boot steps of fenice-init: mounts, root, network, clock
+    hardening/           # the Proofs that fenice-init runs on every boot (ADR 0012)
     cli/                 # CLI commands and the steps that run on the Mac: SSH config,
                          #   GitHub tokens, signing keys, site config, the route
     core/                # reconcile loop; combines the packages below it
@@ -287,7 +291,8 @@ fenice/
   tools/protoc/go.mod    # protoc-gen-go and protoc-gen-connect-go
   os/                    # Buildroot BR2_EXTERNAL tree, name FENICE
     external.desc  Config.in  external.mk
-    configs/             # qemu_test_defconfig, dell_precision_5540_defconfig, rescue_defconfig
+    configs/             # qemu_test_defconfig, dell_precision_5540_defconfig, rescue_defconfig,
+                         # toolchain_defconfig (decision 28), debug.fragment
     board/               # common/, qemu-test/, dell-precision-5540/, rescue/
                          # a generated Board also holds reports/*.json, linux.generated.config
                          # and firmware.list (ADR 0009)
@@ -346,9 +351,10 @@ fenice/
     the lines above and to `tests/layers/layers.go`.
   - Linux-only packages carry `//go:build linux`. The checks build with
     `GOOS=linux go build ./...` and `GOOS=darwin go build ./cmd/fenice`.
-- **GLOSSARY.md** names the domain words: Host, VM, Base image, Board, Spec,
-  Status, Reconcile, Network policy, Slot, Site config, Debug build, Rescue
-  image, Hardware report, Role, Clock floor, Health line.
+- **GLOSSARY.md** names the domain words: Host, Host image, VM, Base image,
+  Board, Spec, Status, Reconcile, Network policy, Slot, Site config, Debug
+  build, Rescue image, Hardware report, Role, Clock floor, Health line, Boot
+  budget, Proof, Shared pool, Dedicated cores.
 - **Public repository hygiene:** no addresses, MACs, hostnames or keys of one
   home network in the repository. Each installation keeps its site config on
   the Mac in `~/.config/fenice/site.toml`.
@@ -361,7 +367,8 @@ fenice/
 - Firecracker integration tests on the runner (standard Linux runners have
   `/dev/kvm`).
 - The full OS build and the QEMU boot test: on a release tag, by hand, and
-  weekly. Locally with `make test`.
+  weekly. A pull request runs it with the label `build-image`. Locally with
+  `make test`.
 - Every job: minimal `permissions`, actions pinned to a commit SHA with a
   version comment, `persist-credentials: false`, a timeout.
 - Dependabot weekly for gomod and github-actions, 7-day cooldown. It does not
@@ -416,6 +423,9 @@ details; this table keeps one row per milestone. Each milestone has one
 "milestone check" issue that holds its "done when" and is blocked by all the
 other issues of the milestone.
 
+Done so far: milestone 0 (closed 2026-12-14) and milestone 1 (closed
+2026-12-16).
+
 Every issue says where its test runs: on the Mac (QEMU, no KVM, so no
 Firecracker), on the CI runner, in the test VM on Proxmox, or on the laptop.
 
@@ -451,7 +461,8 @@ Speed and efficiency work is spread over these milestones. Its research, and the
    does "power on after AC loss" work with no battery? Settled in milestone 1b.
 2. **Early microcode with a built-in initramfs.** The plan builds microcode
    into the kernel with `CONFIG_EXTRA_FIRMWARE`; check in milestone 1b that the
-   loader applies it (the revision in `/proc/cpuinfo`).
+   loader applies it. The health line already shows the revision from
+   `/proc/cpuinfo` (#44); in a VM it shows `none`.
 3. **Network namespace layout.** With each TAP in its own netns, where do the
    `/30` gateway, the NAT and dnsmasq live (veth pair to the root namespace,
    or the gateway inside the VM's namespace)? Settled in milestone 2.
@@ -481,9 +492,9 @@ Speed and efficiency work is spread over these milestones. Its research, and the
    only reaches repositories of its own account or of an organization the
    account belongs to. So the repository moved to the `plumarius`
    organization, and VM tokens come from a separate machine account with the
-   write role and no bypass. Still to do in milestone 0: create the machine
-   account (GitHub allows one free machine account per person), let the
-   organization accept fine-grained tokens, and set the rulesets.
+   write role and no bypass. Done in milestone 0: the machine account
+   `fenice-dev`, fine-grained tokens accepted by the organization, and the
+   rulesets (ADR 0001).
 9. **Which account holds the VM signing keys?** Decision 15 registers them
    on the owner's account with the Mac's `gh` login, so a stolen key can sign
    as the owner in every repository. Registered on the machine account, a
