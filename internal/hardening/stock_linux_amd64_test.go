@@ -23,6 +23,8 @@ var stock = map[string]string{
 	"finit_module -> ENOSYS": "fails",
 	// Ubuntu has IA32_EMULATION, so int 0x80 returns.
 	"int 0x80 -> SIGSEGV": "fails",
+	"syslog as non-root -> EPERM": "same: Ubuntu sets kernel.dmesg_restrict=1 too; " +
+		"and a non-root child needs root to start",
 	// The five calls exist on Ubuntu. As a user that is not root they give
 	// EPERM, except io_uring_setup, which gives EFAULT.
 	"kexec_load -> ENOSYS":      "fails",
@@ -32,8 +34,6 @@ var stock = map[string]string{
 	"swapon -> ENOSYS":          "fails",
 	// Ubuntu keeps the vsyscall page in mode XONLY, so the call returns.
 	"call vsyscall page -> SIGSEGV": "fails",
-	"syslog as non-root -> EPERM": "same: Ubuntu sets kernel.dmesg_restrict=1 too; " +
-		"and a non-root child needs root to start",
 }
 
 func TestEveryProofFailsOnAStockKernel(t *testing.T) {

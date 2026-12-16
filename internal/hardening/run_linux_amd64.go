@@ -66,19 +66,19 @@ func trySyslog() error {
 // kexec image that is loaded.
 const kexecUnknownFlag = 0x8000
 
-// tryKexecLoad loads no new kernel with kexec_load. With KEXEC off the call
-// does not exist.
+// tryKexecLoad calls kexec_load with no segments and a flag that no kernel
+// knows. With KEXEC off the call does not exist. A kernel with it answers
+// root with EINVAL, or EPERM to a user that is not root.
 func tryKexecLoad() error {
 	_, _, e := syscall.RawSyscall6(syscall.SYS_KEXEC_LOAD, 0, 0, 0, kexecUnknownFlag, 0, 0)
 	return wantErrno(errnoOf(e), syscall.ENOSYS)
 }
 
-// tryKexecFileLoad loads a kernel from fd -1. With KEXEC_FILE off the call
-// does not exist. A kernel with it answers root with EBADF.
+// tryKexecFileLoad loads a kernel from fd -1, with no command line. With
+// KEXEC_FILE off the call does not exist. A kernel with it answers root
+// with EBADF, or EPERM to a user that is not root.
 func tryKexecFileLoad() error {
-	params := []byte{0}
-	_, _, e := syscall.RawSyscall6(sysKexecFileLoad, ^uintptr(0), ^uintptr(0), 0,
-		uintptr(unsafe.Pointer(&params[0])), 0, 0)
+	_, _, e := syscall.RawSyscall6(sysKexecFileLoad, ^uintptr(0), ^uintptr(0), 0, 0, 0, 0)
 	return wantErrno(errnoOf(e), syscall.ENOSYS)
 }
 
@@ -94,15 +94,16 @@ func tryIOUringSetup() error {
 const bpfProgLoad = 5
 
 // tryBPF loads a BPF program with no attributes. With BPF_SYSCALL off the
-// call does not exist. A kernel with it answers EINVAL or EPERM.
+// call does not exist. A kernel with it answers root with EINVAL, or EPERM
+// to a user that is not root when kernel.unprivileged_bpf_disabled is set.
 func tryBPF() error {
 	_, _, e := syscall.RawSyscall(sysBPF, bpfProgLoad, 0, 0)
 	return wantErrno(errnoOf(e), syscall.ENOSYS)
 }
 
 // trySwapon turns on swap on /dev/null. With SWAP off the call does not
-// exist. A kernel with it answers root with EINVAL, because /dev/null is
-// neither a block device nor a file.
+// exist. A kernel with it answers root with EINVAL, because /dev/null
+// cannot be read page by page, or EPERM to a user that is not root.
 func trySwapon() error {
 	path := []byte("/dev/null\x00")
 	_, _, e := syscall.RawSyscall(syscall.SYS_SWAPON, uintptr(unsafe.Pointer(&path[0])), 0, 0)
