@@ -1,8 +1,9 @@
 #!/bin/sh
 # Makes the kernel .config of a board without building anything, for
 # scripts/check-kernel-config in CI. It follows Buildroot's steps: the arch
-# default config, then the board's fragments with merge_config.sh -m, then
-# olddefconfig, which resolves the dependencies.
+# default config, the board's fragments with merge_config.sh -m, olddefconfig
+# (which resolves the dependencies), Buildroot's fixups, and olddefconfig
+# again.
 #
 # Usage: resolve-kernel-config DEFCONFIG CACHE_DIR OUT
 #   DEFCONFIG  a Buildroot defconfig in os/configs
@@ -10,10 +11,14 @@
 #              tarball that Buildroot fetched is used again)
 #   OUT        where to write the .config
 #
-# The result can differ a little from the real build: Buildroot also changes
-# a few options itself (for example CONFIG_INITRAMFS_SOURCE), and its own
-# compiler can differ from this one. The real build checks its own .config
-# too (make os).
+# Two of the fixups (linux/linux.mk, LINUX_KCONFIG_FIXUP_CMDS) are made here,
+# because rules depend on them: the kernel compression that
+# BR2_LINUX_KERNEL_<format> names, and CONFIG_INITRAMFS_SOURCE when the
+# initramfs is built in.
+#
+# The result can still differ a little from the real build: Buildroot
+# changes a few other options, and its own compiler can differ from this
+# one. The real build checks its own .config too (make os).
 set -eu
 
 if [ "$#" -ne 3 ]; then
@@ -75,6 +80,33 @@ kmake() { make -s -C "$src" O="$build" ARCH=x86_64 CROSS_COMPILE="$cross" "$@"; 
 kmake defconfig
 # shellcheck disable=SC2086 # the fragment list is split on spaces on purpose
 "$src/scripts/kconfig/merge_config.sh" -m -O "$build" "$build/.config" $fragments >/dev/null
+# Buildroot runs olddefconfig after the merge and again after its fixups
+# (package/pkg-kconfig.mk). The first run already drops a fragment line
+# whose dependencies are not met yet, such as an INITRAMFS_COMPRESSION line
+# before the fixup sets INITRAMFS_SOURCE.
+kmake olddefconfig
+# Buildroot's compression choice: the BR2_LINUX_KERNEL_<format> that is y,
+# or gzip, the first entry of its choice, when none is. Only that
+# CONFIG_KERNEL_<format> stays on.
+compression=GZIP
+for format in GZIP LZ4 LZMA LZO XZ ZSTD; do
+	if [ "$(value "BR2_LINUX_KERNEL_$format")" = y ]; then
+		compression=$format
+	fi
+done
+for format in GZIP LZ4 LZMA LZO XZ ZSTD UNCOMPRESSED; do
+	if [ "$format" = "$compression" ]; then
+		"$src/scripts/config" --file "$build/.config" --enable "KERNEL_$format"
+	else
+		"$src/scripts/config" --file "$build/.config" --disable "KERNEL_$format"
+	fi
+done
+# Buildroot points CONFIG_INITRAMFS_SOURCE at an empty rootfs.cpio before
+# the first kernel build; the name is enough for Kconfig.
+if [ "$(value BR2_TARGET_ROOTFS_INITRAMFS)" = y ]; then
+	touch "$build/rootfs.cpio"
+	"$src/scripts/config" --file "$build/.config" --set-str INITRAMFS_SOURCE "$build/rootfs.cpio"
+fi
 kmake olddefconfig
 mkdir -p "$(dirname "$out")"
 cp "$build/.config" "$out"

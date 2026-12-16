@@ -29,6 +29,11 @@ BR2_PACKAGE_HOST_MTOOLS=y
 BR2_LINUX_KERNEL=y
 BR2_LINUX_KERNEL_CUSTOM_VERSION=y
 BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.18.67"
+# The kernel, with the initramfs inside it, is compressed once, with lz4
+# (#158; os/kernel/rules.txt). Buildroot turns this line into
+# CONFIG_KERNEL_LZ4 and turns the other formats off, so a kernel fragment
+# cannot choose the format.
+BR2_LINUX_KERNEL_LZ4=y
 BR2_LINUX_KERNEL_USE_ARCH_DEFAULT_CONFIG=y
 BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_FENICE_PATH)/kernel/efi.config $(BR2_EXTERNAL_FENICE_PATH)/kernel/kvm.config $(BR2_EXTERNAL_FENICE_PATH)/kernel/cgroups.config $(BR2_EXTERNAL_FENICE_PATH)/kernel/hardening.config $(BR2_EXTERNAL_FENICE_PATH)/board/dell-precision-5540/linux.config"
 BR2_LINUX_KERNEL_NEEDS_HOST_LIBELF=y
