@@ -367,8 +367,9 @@ a `virtio-rng` device (the `entropy` device in Firecracker's API).
 an XFS reflink clone of one Base image. If the Base image has an
 `/etc/machine-id` and a random seed, every VM starts with the same ones. The
 pre-boot step already writes the SSH host key and hostname; it should also
-empty `/etc/machine-id` (systemd makes a new one at first boot) and delete the
-random seed, and every VM should get an `entropy` device. The same applies to
+write a fresh `/etc/machine-id` and delete the random seed (an empty
+machine-id makes Debian 13 run `ssh-keygen -A` at first boot, see
+`speed-and-efficiency.md`), and every VM should get an `entropy` device. The same applies to
 `fenice restore` next to a running original: two VMs with the same SSH host
 key and machine-id. Test, in the style of #94: boot two VMs from one Base and
 check that `machine-id`, the SSH host key fingerprint and the first bytes of
@@ -993,7 +994,7 @@ Ranked by how much each one lowers risk or cost, per unit of work.
 | # | Idea | Milestone | In PLAN.md? | Main source |
 |---|---|---|---|---|
 | 1 | **Decide where credentials live.** Either a jailed per-VM proxy outside the VM adds the GitHub token and the Claude login to allowed requests (the VM holds a placeholder), or keep them in the VM for v1 and write the reason and the alternative into THREAT_MODEL.md and an ADR. Section 4.3 | Decide before M05; network room in M02 | No; ADR 0007 says the opposite | [Docker sbx](https://docs.docker.com/learn/content/run-your-first-sandbox/), [Vercel](https://vercel.com/docs/sandbox/concepts/credentials), [Fly tokenizer](https://fly.io/blog/tokenized-tokens/) |
-| 2 | **Make every clone unique.** Base image ships with an empty `/etc/machine-id` and no random seed; every VM gets an `entropy` device; a restore beside a running original gets a new SSH host key and machine-id. Test: two VMs from one Base differ | M04 (restore part M06) | No | [random-for-clones.md](https://github.com/firecracker-microvm/firecracker/blob/main/docs/snapshotting/random-for-clones.md) |
+| 2 | **Make every clone unique.** the pre-boot step writes a fresh `/etc/machine-id` and the Base image has no random seed; every VM gets an `entropy` device; a restore beside a running original gets a new SSH host key and machine-id. Test: two VMs from one Base differ | M04 (restore part M06) | No | [random-for-clones.md](https://github.com/firecracker-microvm/firecracker/blob/main/docs/snapshotting/random-for-clones.md) |
 | 3 | **Check every value written to `~/.ssh/config.d/fenice`.** Fixed charset for names, no wildcards, one-line host keys, addresses inside `10.200.0.0/16`, only an allowlist of options. Test with a name `*` and a name with a newline and `ProxyCommand` | M04 | No | [GHSA-x932](https://github.com/coder/coder/security/advisories/GHSA-x932-cjjg-377q), [GHSA-9c6q](https://github.com/coder/coder/security/advisories/GHSA-9c6q-59rp-6fcm) |
 | 4 | **Auth on every API path, tested per protocol.** One interceptor around every Connect handler, no gRPC reflection, refuse to start on a half-set TLS config, `crypto/subtle` for any compare. Test an unenrolled key over gRPC, gRPC-Web and Connect JSON | M03 | Partly (pinned keys, decision 19) | [flintlock#1237](https://github.com/liquidmetal-dev/flintlock/issues/1237), [#1238](https://github.com/liquidmetal-dev/flintlock/issues/1238) |
 | 5 | **Enrollment pins the Host key from the console.** Before enrollment the Host prints its key's pin on the serial console (next to the health line); `fenice` asks the user to compare it before it pins the key. Also: remove a client key, and enroll a new Mac key from the Rescue image | M03 | Partly (enrollment "designed first in milestone 3") | [Talos maintenance mode](https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/system-configuration/insecure), [Talos #9457](https://github.com/siderolabs/talos/discussions/9457) |
