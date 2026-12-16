@@ -125,11 +125,10 @@ func TestLinkEventsWakeOnALinkChange(t *testing.T) {
 
 	// A link goes up: the wait ends at once, long before its limit. The
 	// sockets belong to the namespace, so another thread can use them.
+	up := make(chan error, 1)
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		if err := rt.linkUp(lo.Index); err != nil {
-			t.Errorf("link up: %v", err)
-		}
+		up <- rt.linkUp(lo.Index)
 	}()
 	start = time.Now()
 	if !ev.wait(5 * time.Second) {
@@ -137,6 +136,11 @@ func TestLinkEventsWakeOnALinkChange(t *testing.T) {
 	}
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("wait took %v after the link changed", d)
+	}
+	// The event can come before linkUp has read its answer. rt is not safe
+	// for two goroutines at once, so wait for it before rt is used again.
+	if err := <-up; err != nil {
+		t.Fatalf("link up: %v", err)
 	}
 
 	// waitForUplink sets every matching link up on each pass. Setting up a

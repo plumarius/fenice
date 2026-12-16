@@ -167,11 +167,11 @@ func (e *linkEvents) wait(max time.Duration) bool {
 	}
 	buf := make([]byte, 8192)
 	_, _, err := syscall.Recvfrom(e.fd, buf, 0)
-	switch {
-	case err == nil, err == syscall.ENOBUFS:
+	switch err {
+	case nil, syscall.ENOBUFS:
 		// ENOBUFS: the kernel dropped messages because the queue was full,
 		// so links did change.
-	case err == syscall.EAGAIN, err == syscall.EINTR:
+	case syscall.EAGAIN, syscall.EINTR:
 		return false
 	default:
 		// A broken socket would return at once on every call; the limit
