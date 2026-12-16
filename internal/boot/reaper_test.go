@@ -12,11 +12,11 @@ import (
 	"time"
 )
 
-func TestReaperGivesEachStarterItsOwnStatus(t *testing.T) {
-	r := NewReaper()
+// reapAllTheTime reaps in a loop, like PID 1 on SIGCHLD, until the test ends.
+func reapAllTheTime(t *testing.T, r *Reaper) {
 	stop := make(chan struct{})
 	var loop sync.WaitGroup
-	loop.Go(func() { // reaps all the time, like PID 1 on SIGCHLD
+	loop.Go(func() {
 		for {
 			select {
 			case <-stop:
@@ -26,7 +26,12 @@ func TestReaperGivesEachStarterItsOwnStatus(t *testing.T) {
 			}
 		}
 	})
-	defer func() { close(stop); loop.Wait() }()
+	t.Cleanup(func() { close(stop); loop.Wait() })
+}
+
+func TestReaperGivesEachStarterItsOwnStatus(t *testing.T) {
+	r := NewReaper()
+	reapAllTheTime(t, r)
 
 	const n = 100
 	var starters sync.WaitGroup
@@ -68,5 +73,39 @@ func TestReaperCollectsAChildItDidNotStart(t *testing.T) {
 			t.Fatalf("child %d was not collected (last wait: %v)", pid, err)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestReaperRunGivesTheEndAndTheOutput(t *testing.T) {
+	r := NewReaper()
+	reapAllTheTime(t, r)
+	end, err := r.Run(exec.Command("sh", "-c", "echo armed; kill -SEGV $$"), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !end.Status.Signaled() || end.Status.Signal() != syscall.SIGSEGV || end.TimedOut {
+		t.Errorf("got status %#x, timed out %v; want killed by SIGSEGV", uint32(end.Status), end.TimedOut)
+	}
+	if string(end.Out) != "armed\n" {
+		t.Errorf("got output %q, want %q", end.Out, "armed\n")
+	}
+}
+
+func TestReaperRunKillsAChildAfterTheTimeout(t *testing.T) {
+	r := NewReaper()
+	reapAllTheTime(t, r)
+	start := time.Now()
+	end, err := r.Run(exec.Command("sh", "-c", "echo started; exec sleep 60"), 200*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !end.TimedOut || !end.Status.Signaled() || end.Status.Signal() != syscall.SIGKILL {
+		t.Errorf("got status %#x, timed out %v; want killed by SIGKILL after the timeout", uint32(end.Status), end.TimedOut)
+	}
+	if string(end.Out) != "started\n" {
+		t.Errorf("got output %q, want %q", end.Out, "started\n")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("Run took %v", d)
 	}
 }
