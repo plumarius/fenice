@@ -75,6 +75,13 @@ var stock = map[string]string{
 	"TIOCSTI as non-root -> EIO":          "same: the runner's kernel has the old TIOCSTI off too",
 	"TIOCSETD 8 as non-root -> EPERM": "same: the runner's kernel does not load line " +
 		"disciplines on demand either",
+	// Ubuntu sets fs.protected_fifos=1, which refuses the FIFO only in a
+	// folder that anyone may write to, and fs.suid_dumpable=2.
+	"O_CREAT open of a FIFO of another user in a sticky group folder -> EACCES": "fails",
+	"setuid from root -> not dumpable":                                          "fails",
+	"follow a symlink of another user in a sticky folder -> EACCES":             "same: Ubuntu sets fs.protected_symlinks=1 too",
+	"hard link to a file of another user that is not writable -> EPERM":         "same: Ubuntu sets fs.protected_hardlinks=1 too",
+	"O_CREAT open of a file of another user in a sticky group folder -> EACCES": "same: Ubuntu sets fs.protected_regular=2 too",
 	"/sys/module/kvm_amd -> ENOENT": "same: Ubuntu builds kvm_amd as a module, " +
 		"which the runner loads only on an AMD CPU",
 	"microcode reload file -> ENOENT": "same: the kernel turns off the microcode " +

@@ -72,6 +72,11 @@ var Proofs = []Proof{
 	{Name: "mmap at 0xF000 as non-root -> EPERM", Covers: []string{"CONFIG_DEFAULT_MMAP_MIN_ADDR", "vm.mmap_min_addr"}},
 	{Name: "TIOCSTI as non-root -> EIO", Covers: []string{"CONFIG_LEGACY_TIOCSTI", "dev.tty.legacy_tiocsti"}},
 	{Name: "TIOCSETD 8 as non-root -> EPERM", Covers: []string{"CONFIG_LDISC_AUTOLOAD", "dev.tty.ldisc_autoload"}},
+	{Name: "follow a symlink of another user in a sticky folder -> EACCES", Covers: []string{"fs.protected_symlinks"}},
+	{Name: "hard link to a file of another user that is not writable -> EPERM", Covers: []string{"fs.protected_hardlinks"}},
+	{Name: "O_CREAT open of a file of another user in a sticky group folder -> EACCES", Covers: []string{"fs.protected_regular"}},
+	{Name: "O_CREAT open of a FIFO of another user in a sticky group folder -> EACCES", Covers: []string{"fs.protected_fifos"}},
+	{Name: "setuid from root -> not dumpable", Covers: []string{"fs.suid_dumpable"}},
 	{Name: "clone(CLONE_NEWUSER) as non-root -> EINVAL", Covers: []string{"CONFIG_USER_NS"}},
 }
 
@@ -138,11 +143,6 @@ var Exceptions = map[string]Exception{
 	"kernel.randomize_va_space":              Pending(87),
 	"vm.mmap_rnd_bits":                       Pending(87),
 	"user.max_user_namespaces":               NoProof("USER_NS is off, so the kernel never reads it; the clone proof covers USER_NS"),
-	"fs.protected_symlinks":                  Pending(87),
-	"fs.protected_hardlinks":                 Pending(87),
-	"fs.protected_fifos":                     Pending(87),
-	"fs.protected_regular":                   Pending(87),
-	"fs.suid_dumpable":                       Pending(87),
 	"net.ipv4.conf.all.accept_redirects":     Pending(87),
 	"net.ipv4.conf.default.accept_redirects": Pending(87),
 	"net.ipv6.conf.all.disable_ipv6":         Pending(87),

@@ -26,6 +26,9 @@ func ChildMain(args []string) int {
 		return targetMain()
 	}
 	t, ok := run[args[0]]
+	if !ok {
+		t, ok = fixtureChecks[args[0]]
+	}
 	if !ok || t.where == inInit {
 		return setupError("no child try %q", args[0])
 	}
