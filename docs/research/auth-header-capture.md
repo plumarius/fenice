@@ -1,6 +1,7 @@
-# The real auth headers and paths of gh, git, Copilot CLI, Claude Code, Codex and opencode
+# The real auth headers and paths of gh, git, Copilot CLI, Claude Code, Codex, opencode, Antigravity CLI, Junie, Warp and Pi
 
-Date: 2026-12-16. Issue #111. Measures what
+Date: 2026-12-16. Issue #111; Antigravity CLI, Junie, Warp and Pi added
+for #187. Measures what
 [`tls-interception-proxy.md`](tls-interception-proxy.md) (#103) and
 [`coding-agent-auth.md`](coding-agent-auth.md) (#109) took from docs, source
 code and strings in a binary. Related parts of the TLS note: section 6.3
@@ -15,7 +16,9 @@ token for another token? Does Codex send its key on a WebSocket upgrade, and
 can WebSocket be turned off? Do the clients still work when the proxy offers
 only HTTP/1.1? Does Claude Code with Bedrock or Vertex AI really send no
 cloud credential when told to skip auth, and what does it send to an LLM
-gateway? How does opencode send each provider's key?
+gateway? How does opencode send each provider's key? (#187) What do
+Antigravity CLI (`agy`), Junie, Warp and Pi send, for each credential kind
+that works without a real login?
 
 ## How each claim is known
 
@@ -27,7 +30,8 @@ gateway? How does opencode send each provider's key?
 - **[tested, mocked]**: the same, but mitmproxy itself answered one request
   with a fake account (see the Copilot CLI section). That request never
   reached GitHub. The same mechanism answered every request to
-  `llm-gateway.test`, a name that exists only in the test setup.
+  `llm-gateway.test`, a name that exists only in the test setup, and (for
+  #187) `POST oauth2.googleapis.com /token` with a made-up access token.
 - **[code]**: read in the source at the version that ran.
 
 The log has the method, host, path, the query parameter names (not their
@@ -47,6 +51,10 @@ the value unchanged.
 | Claude Code | 2.1.348 (npm `@anthropic-ai/claude-code`) |
 | Codex CLI | 0.178.0 (npm `@openai/codex`; source tag `rust-v0.178.0`, commit `1009efd`) |
 | opencode | v2.5.1 (GitHub release `opencode-linux-arm64.tar.gz`, commit `d98c6c1`; npm `opencode-ai` is behind, at 1.19.6) |
+| Antigravity CLI (`agy`) | 1.5.32 (`cli_linux_arm64.tar.gz` from the installer's manifest, SHA-512 checked) |
+| Junie CLI | 26.12.2, build 4327.4 (`junie-release-4327.4-linux-aarch64.zip`, SHA-256 checked; it brings its own Java 21) |
+| Warp Agent CLI (`warp`) | v0.2026.12.09.08.19.stable_01 (`warp-tui-stable-linux-aarch64.tar.gz` from `releases.warp.dev`) |
+| Pi | 1.10.0 (npm `@earendil-works/pi-coding-agent`; source tag `v1.10.0`, commit `23b38e6`) |
 
 ## Result
 
@@ -94,6 +102,23 @@ the value unchanged.
    contacts by itself is `models.opencode.ai`, with no credential.
 10. **The full GitHub path list for a normal day is still missing.** It
    needs a real token, because each fake one stops at the first 401.
+11. **Antigravity CLI sends a Gemini API key as `x-goog-api-key: {p}`**, to
+   `generativelanguage.googleapis.com` or to the host in
+   `GOOGLE_GEMINI_BASE_URL`, and to no other host [tested].
+12. **Antigravity CLI accepts a token endpoint answer from the proxy**
+   [tested, mocked]. With ADC, it posts the refresh token (or a signed JWT)
+   to `oauth2.googleapis.com/token`. When mitmproxy answered with a made-up
+   access token, `agy` sent that token as `Bearer` to
+   `businessaicode.googleapis.com`, `www.googleapis.com` and
+   `play.googleapis.com/log`. This is the idea in section 6.3 of
+   `coding-agent-auth.md`, now shown for one client.
+13. **Junie, Warp and Pi send their keys in one form each** [tested]: Junie
+   `Authorization: Bearer {p}` to `ingrazzio-cloud-prod.labs.jb.gg`, Warp
+   `authorization: Bearer {p}` to `app.warp.dev`, Pi each provider's own
+   form. A Junie service account goes as `Basic` to JetBrains' token
+   endpoint.
+14. **None of the four opened a WebSocket, and HTTP/1.1-only changed
+   nothing** [tested]. Junie and Pi use HTTP/1.1 even when HTTP/2 is offered.
 
 ## gh
 
@@ -279,6 +304,10 @@ above were repeated, with the same fake credentials [tested]:
 | Claude Code | HTTP/1.1 already | the same eight paths with `x-api-key: {p}` |
 | Codex | HTTP/2 for HTTPS, HTTP/1.1 for the upgrade | HTTP/1.1 for all; the WebSocket upgrade, the fallback `POST`, `chatgpt.com` and the custom provider behave the same |
 | opencode | HTTP/1.1 already | the same requests and forms (below) |
+| Antigravity CLI (#187) | HTTP/2, except HTTP/1.1 to `businessaicode.googleapis.com` | HTTP/1.1 for all; the same requests and forms in cases b, c, f, g and a |
+| Junie (#187) | HTTP/1.1 already | the same requests and forms |
+| Warp (#187) | HTTP/2 | HTTP/1.1; the same requests and forms |
+| Pi (#187) | HTTP/1.1 already | the same requests and forms |
 
 The Codex upgrade got 401 from the server in both cases, because the key
 was fake. So this shows that the upgrade goes through an HTTP/1.1-only proxy
@@ -361,6 +390,114 @@ and `x-session-affinity`, all with a `ses_` session ID; none is a credential.
 The only host opencode contacted by itself was
 `GET models.opencode.ai /experimental/v2.0/api.json`, with no credential.
 I saw no share, telemetry or `opencode.ai` request.
+
+## Antigravity CLI (`agy`)
+
+Issue #187. Each run started with empty `~/.gemini`, `~/.config/antigravity`
+and `~/.config/gcloud`, and ran `agy -p hi` [tested]. The container had no
+D-Bus session, so `agy` used files instead of a keyring. The auto-updater
+skipped itself because `/usr/local/bin` was not writable for the test user.
+
+| Case | Setup (fake values) | Result |
+|---|---|---|
+| a. nothing | none | printed a Google sign-in URL and waited; no request with a credential |
+| b. Gemini API key | `{"modelProvider":"gemini"}` in `~/.gemini/antigravity-cli/settings.json`, `GEMINI_API_KEY=AIzaSy<33>` | one model request, 400 "API key not valid" |
+| c. key and custom endpoint | b plus `GOOGLE_GEMINI_BASE_URL=https://llm-gateway.test` | the same request to the mocked gateway, 401 |
+| d. ADC, no file | `AGY_ADC_AUTH=true` | asked `169.254.169.254`, then "authentication required" |
+| e. ADC, user file | d plus a fake `authorized_user` file in `~/.config/gcloud/application_default_credentials.json` | `POST oauth2.googleapis.com /token` -> 401, then stopped |
+| f. ADC, user file, mocked token endpoint | e, and mitmproxy answers `/token` with a made-up `ya29.` token | requests below [tested, mocked] |
+| g. ADC, service account, mocked token endpoint | d plus `GOOGLE_APPLICATION_CREDENTIALS` with a throwaway RSA key | the same as f [tested, mocked] |
+| h. stored Google login | a `golang.org/x/oauth2` token JSON in `~/.gemini/antigravity-cli/antigravity-oauth-token` | not accepted ("Unknown auth method"); printed the sign-in URL |
+
+Requests with a credential:
+
+| Case | Request | HTTP | Auth-related headers |
+|---|---|---|---|
+| b | `POST generativelanguage.googleapis.com /v1beta/models/gemini-3.1-pro-preview:streamGenerateContent?alt` | 2 | `x-goog-api-key: <39>`, the key as a bare value |
+| c | the same path on `llm-gateway.test` | 2 | `x-goog-api-key: <39>` |
+| e | `POST oauth2.googleapis.com /token` (form body) | 2 | none in headers; the refresh token is in the body |
+| f, g | `POST oauth2.googleapis.com /token` (mocked) | 2 | none in headers |
+| f, g | `GET www.googleapis.com /oauth2/v2/userinfo` | 2 | `authorization: Bearer ya29.<160>` |
+| f, g | `GET businessaicode.googleapis.com /v1beta:fetchDefaultConfig?vertexLocation` (4 to 6 times) | 1.1 | `Authorization: Bearer ya29.<160>`, `X-Goog-User-Project: fake-project-000` |
+| f, g | `POST play.googleapis.com /log` | 2 | `authorization: Bearer ya29.<160>` |
+
+Every run also sent `POST play.googleapis.com /log` (Clearcut telemetry)
+with no credential, before it had a token. In f and g the same host got the
+access token too. `businessaicode.googleapis.com` answered 401 to the
+made-up token, so `agy` had no model list and stopped with "plan model not
+specified". The user agent on that host names the mode:
+`antigravity/cli/1.5.32 (...; auth_method=adc; datacollection_opt_in=false; telemetry_force_disabled=true)`.
+
+The sign-in URL in a and h [tested]: `accounts.google.com/o/oauth2/auth`
+with PKCE (`code_challenge_method=S256`), `access_type=offline`,
+`prompt=consent`, client `1071006060591-tmhs....apps.googleusercontent.com`,
+redirect `https://antigravity.google/oauth-callback`, and the scopes
+`cloud-platform`, `userinfo.email`, `userinfo.profile`, `cclog`,
+`experimentsandconfigs`, `aicode` and `openid`. Its log said "Using
+file-based token storage because no D-Bus session bus detected"; `strace`
+showed it looking for `~/.gemini/antigravity-cli/antigravity-oauth-token`,
+the same name with `-unified-session`, and
+`~/.config/antigravity/credential-user-scope`.
+
+The only hosts `agy` contacted were the ones above. No request used
+WebSocket.
+
+## Junie, Warp and Pi
+
+Issue #187. Each run started with empty state directories for the client
+[tested].
+
+**Junie CLI.** `junie --trust-project "say hi"` in an empty directory. Its
+Java runtime does not read the system CA store, so the test added the
+mitmproxy CA to a copy of its `cacerts` and set
+`JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=...`. Every request went over
+HTTP/1.1, also when HTTP/2 was offered.
+
+| Case | Requests with the credential |
+|---|---|
+| no credential | none; "Cannot find authorization" |
+| `JUNIE_API_KEY=perm-<64>` | `GET ingrazzio-cloud-prod.labs.jb.gg /auth/reset` -> 401, then `POST ingrazzio-cloud-prod.labs.jb.gg /v1/decisions` -> 401 (3 times), all `Authorization: Bearer perm-<64>` |
+| `JUNIE_SERVICE_ACCOUNT_ID`, `JUNIE_SERVICE_ACCOUNT_SECRET` | `POST oauth.account.jetbrains.com /api/rest/oauth2/token` (form body) with `Authorization: Basic base64(fake-sa-0000:<32>)` -> 401 "invalid_client" |
+| `--provider=anthropic --anthropic-api-key=... --model=claude-sonnet-4-6` | `POST api.anthropic.com /v1/messages` -> 401 (3 times), `x-api-key: {p}` |
+| `JUNIE_ANTHROPIC_API_KEY` only, or `--anthropic-api-key` without `--provider` | no request with the key; "Cannot find authorization" |
+
+The `/v1/decisions` requests also carry `grazie-agent`,
+`jetbrains-llm-context`, `x-llm-model` and license headers
+(`x-accept-eap-license`, `x-accept-release-license`); none of them looked
+like a credential by name. Without a credential Junie still contacted
+`resources.jetbrains.com` (usage statistics configuration),
+`ingrazzio-cloud-prod.labs.jb.gg /api/feature-flags/ga` and
+`junie.jetbrains.com /api/public/no-auth/update-info`, all without a
+credential.
+
+**Warp Agent CLI.** `warp` has no one-shot mode, so the test ran it in a
+pseudo terminal (`script`), typed `hi` after 15 seconds, and stopped it after
+35 seconds, with `WARP_TUI_DISABLE_AUTOUPDATE=1` and
+`WARP_API_KEY=wk-<40>`.
+
+| Request | HTTP | Auth header |
+|---|---|---|
+| `POST app.warp.dev /graphql/v2?op` | 2 | `authorization: Bearer wk-<40>` -> 401 |
+| `POST app.warp.dev /api/v1/oauth/device/auth` | 2 | none (the CLI started a device login by itself after the 401) |
+| `POST app.warp.dev /api/v1/oauth/token` (polled, form body) | 2 | none -> 400 |
+| `POST warpianwzlfqdq.dataplane.rudderstack.com /v1/batch` | 2 | `Basic base64(<27>:)`, an analytics key built into the client, not the user's |
+
+All requests carry `x-warp-client-id`, `x-warp-client-version` and
+`x-warp-os-*` headers. BYOK was not run: it needs the key in the OS secret
+store.
+
+**Pi.** `pi --print --model {provider}/{model} "hi"` [tested]. All requests
+went over HTTP/1.1, also when HTTP/2 was offered.
+
+| Case | Request | Auth headers |
+|---|---|---|
+| `ANTHROPIC_API_KEY`, `anthropic/claude-sonnet-4-6` | `POST api.anthropic.com /v1/messages?beta` | `x-api-key: {p}` |
+| `OPENAI_API_KEY`, `openai/gpt-5.6` | `POST api.openai.com /v1/responses` | `authorization: Bearer {p}`, plus `session-id: <36>`, a session UUID |
+| `GEMINI_API_KEY`, `google/gemini-3.5-flash` | `POST generativelanguage.googleapis.com /v1beta/models/gemini-3.5-flash:streamGenerateContent?alt` | `x-goog-api-key: {p}` |
+
+Pi sent nothing else: no request to `pi.dev`, no telemetry, and no
+WebSocket upgrade for OpenAI. Subscription logins were not run, because
+each needs a real account.
 
 ## What fake tokens show of the GitHub path list, and what is missing
 
@@ -468,6 +605,19 @@ connection_strategy=lazy` for the gateway runs, so it can answer
 `extra_hosts: ["llm-gateway.test:10.232.0.2"]` and `strace`. opencode came
 from its GitHub release tarball, copied into the running client.
 
+For #187 the same containers ran again, with four more changes. A
+`request` hook answers `POST oauth2.googleapis.com /token` (and
+`www.googleapis.com /oauth2/v4/token`) with `{"access_token": "ya29.FAKE...",
+"expires_in": 3599, "token_type": "Bearer"}` when the file
+`/addon/mock-google-token` exists; that request never reaches Google. The
+addon also prints the values of `content-type` and `x-goog-api-client`.
+`agy`, Junie and Warp were copied into the running client from their
+checked downloads, and Pi came from npm. Junie got a copy of its own
+`cacerts` with the mitmproxy CA added. The service account key for case g
+was a fresh RSA key made on the Mac for the test and deleted after.
+Markers between runs were written from inside the proxy container, because
+lines appended from the Mac side of the bind mount were sometimes lost.
+
 Each fake value had a real prefix and length, and the rest was an obviously
 fake filler. The scripts and the full shape log stayed in
 the session scratchpad, not in this repository.
@@ -497,6 +647,15 @@ the session scratchpad, not in this repository.
   or Google account.
 - Two `TLS-FAIL` events for `api.githubcopilot.com` in the opencode Copilot
   run with HTTP/1.1 only; the requests in the table still went through.
+- Antigravity CLI after a real login or with a real Google Cloud project:
+  the model request, its host (`cloudcode-pa`, `businessaicode` or
+  `aiplatform.googleapis.com`) and whether it uses gRPC or WebSocket. The
+  made-up token stopped every run at `fetchDefaultConfig`. One HTTP/1.1
+  run of case f waited for the timeout instead of stopping; a second run
+  stopped as the others did.
+- Whether Google accepts a token that the proxy minted for `agy`: no Google
+  identity was used.
+- Junie, Warp and Pi after the first 401, and their account logins.
 
 ## What this changes in the two earlier notes
 
@@ -523,6 +682,12 @@ In [`tls-interception-proxy.md`](tls-interception-proxy.md):
 - "Could not verify": the `Authorization` forms of gh and git, and the
   Basic user name, are now verified, and so is HTTP/1.1-only for these six
   clients. The path list is still open.
+- (#187) Section 6.9 table: Antigravity CLI's Gemini key is a header swap
+  (`x-goog-api-key`); its ADC mode is a proxy that mints and also answers
+  `oauth2.googleapis.com/token`; its Google login stays in the VM. Junie
+  and Warp API keys are header swaps.
+- (#187) Decision 9: Antigravity CLI joins Claude and Gemini: its terms
+  forbid option B.
 
 In [`coding-agent-auth.md`](coding-agent-auth.md):
 
@@ -538,3 +703,5 @@ In [`coding-agent-auth.md`](coding-agent-auth.md):
   `ANTHROPIC_AUTH_TOKEN` gateway form are verified.
 - opencode: the header forms and the Copilot route without exchange are
   verified; it uses WebSocket for OpenAI by default.
+- (#187) Antigravity CLI, Junie, Warp and Pi: the new sections 6.4 to 6.8
+  and 7 of that note rest on the runs above.
