@@ -63,17 +63,16 @@ var stock = map[string]string{
 	"perf REGS_INTR as root -> EPERM":                  "fails",
 	"hardware module parameter write as root -> EPERM": "fails",
 	// The child of these runs as a user that is not root. Ubuntu keeps
-	// ptrace_scope 1, which lets it attach to its own child; leaves the old
-	// TIOCSTI on, where the child gets EPERM because the terminal is not its
-	// own; autoloads line disciplines, which gives EINVAL for one with no
-	// driver; and has user namespaces.
+	// ptrace_scope 1, which lets it attach to its own child, and has user
+	// namespaces. For the others, Ubuntu has the same hardening.
 	"ptrace attach to own child as non-root -> EPERM": "fails",
-	"TIOCSTI as non-root -> EIO":                      "fails",
-	"TIOCSETD 8 as non-root -> EPERM":                 "fails",
 	"clone(CLONE_NEWUSER) as non-root -> EINVAL":      "fails",
 	"perf kernel event as non-root -> EACCES": "same: 2 is the kernel default, and Ubuntu " +
 		"sets a higher level; both refuse it",
 	"mmap at 0xF000 as non-root -> EPERM": "same: Ubuntu sets vm.mmap_min_addr=65536 too",
+	"TIOCSTI as non-root -> EIO":          "same: the runner's kernel has the old TIOCSTI off too",
+	"TIOCSETD 8 as non-root -> EPERM": "same: the runner's kernel does not load line " +
+		"disciplines on demand either",
 	"/sys/module/kvm_amd -> ENOENT": "same: Ubuntu builds kvm_amd as a module, " +
 		"which the runner loads only on an AMD CPU",
 	"microcode reload file -> ENOENT": "same: the kernel turns off the microcode " +
