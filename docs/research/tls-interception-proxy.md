@@ -701,6 +701,82 @@ Scoping is the stronger limit, because GitHub enforces it. The path policy
 is a second layer, and it also catches a token that was scoped too widely
 by mistake.
 
+### 6.9 Onboarding a credential
+
+How a credential gets into the proxy depends on its kind. None of this
+section was tested; the client details are from memory and are checked in
+the coding agent research (see below).
+
+**A fixed token or API key** (a GitHub token, `ANTHROPIC_API_KEY`,
+`OPENAI_API_KEY`) does not change while the VM runs:
+
+```
+$ fenice token fowl --anthropic-key
+Paste the key: ****
+```
+
+1. The CLI on the Mac sends the real key to the Host's secret store for
+   that VM's proxy, never to the VM.
+2. The CLI writes a placeholder into the VM, for example
+   `ANTHROPIC_API_KEY=fenice-placeholder-anthropic-1`.
+3. The proxy gets one entry per secret:
+
+```
+gh:        hosts [github.com, api.github.com]  header Authorization  forms ["Bearer {p}", "token {p}", Basic <user>:{p}]
+anthropic: hosts [api.anthropic.com]           header x-api-key      forms ["{p}"]
+openai:    hosts [api.openai.com]              header Authorization  forms ["Bearer {p}"]
+```
+
+So the named header belongs to each secret's entry; it is not always
+`Authorization` (Anthropic API keys use `x-api-key`).
+
+**A subscription login** (Claude Code `/login`, Codex "Sign in with
+ChatGPT") is OAuth. The client receives an access token and a refresh token
+in a JSON response body, stores them in a file (`~/.claude/.credentials.json`,
+`~/.codex/auth.json`), and later sends the refresh token in a request body
+to get new tokens; the refresh token may change each time. That breaks the
+rules of section 6.3 in three places:
+
+1. The real tokens arrive in a response body, so the VM sees them before
+   the proxy could replace them.
+2. A refresh carries the token in a request body, where section 6.3 never
+   substitutes.
+3. The refresh token changes, so the proxy must track each new real value
+   for the same placeholder.
+
+Two ways to handle it:
+
+- **A. Rewrite the token endpoints.** Exact rules for each provider's login
+  and refresh endpoints: parse the JSON and swap named fields in both
+  directions. This is body rewriting, limited to a few endpoints and
+  fields. A client update that renames a field or moves an endpoint breaks
+  login, or worse, lets a real token through to the VM.
+- **B. fenice owns the login, and the VM never refreshes.** fenice runs the
+  OAuth flow on the Host and refreshes the tokens itself. It writes a
+  credentials file into the VM with placeholders and an expiry far in the
+  future, so the client never refreshes, and the proxy substitutes only
+  the header on API calls. This depends on each client's private file
+  format, and it means fenice runs another product's OAuth flow with that
+  product's client ID, which the provider's terms may not allow for
+  subscription logins.
+
+Until one of them is chosen, subscription logins stay in the VM, as in
+decision 16: a compromised VM can steal its Claude login, and the login can
+be signed out alone on claude.ai (question 4). Fixed tokens, starting with
+the GitHub token, can move behind the proxy first.
+
+Companies that would pay for fenice often do not use personal subscription
+logins at all. Their developers reach models through a company account:
+Claude for Teams or Enterprise with SSO, Amazon Bedrock, Google Vertex AI,
+Azure, or an internal LLM gateway with company-issued keys. Some of these
+do not fit a header swap either. For example, a Bedrock request is signed
+with AWS SigV4, so changing any signed header breaks the signature unless
+the proxy signs the request itself. Which agents such developers use
+(Claude Code, Codex, opencode, GitHub Copilot CLI, Gemini CLI, Cursor's
+CLI, Amazon Q or Kiro, and others), how each one authenticates, and which
+credentials a proxy can hold is the subject of a separate research note,
+`docs/research/coding-agent-auth.md` (in progress).
+
 ## 7. How others built it
 
 All [code] at the pinned commit, unless marked otherwise.
@@ -816,6 +892,10 @@ Ideas to copy:
    deny list of paths that create credentials (simpler, fails open on a
    path nobody listed). Either way it adds to token scoping, which is the
    main limit (section 6.8).
+9. **Subscription logins.** Keep them in the VM (decision 16), rewrite the
+   token endpoints (A), or let fenice own the login (B) (section 6.9).
+   Decide after the coding agent research, with real request logs from
+   each client.
 
 ## 10. Rules, each with a test that shows the dangerous thing fails
 
@@ -896,6 +976,8 @@ None of these is in PLAN.md today. Milestones are my suggestion.
 - The exact `Authorization` forms `gh` and `git` send (section 6.3), in
   particular the user name in git's Basic form. The code sketch has a
   `BasicUser` field for it; the rule 22 run would show the real value.
+- Section 6.9: the token endpoints, the credentials file fields, and the
+  headers each client sends with a subscription login. All from memory.
 - Which GitHub paths `gh` and `git` need (decision 8): not measured. The
   proxy's request log from the rule 22 run would list them.
 - The test scripts and raw outputs are in the session scratchpad
