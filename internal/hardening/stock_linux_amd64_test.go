@@ -65,7 +65,11 @@ var stock = map[string]string{
 	// ptrace_scope 1, which lets it attach to its own child, and has user
 	// namespaces. For the others, Ubuntu has the same hardening.
 	"ptrace attach to own child as non-root -> EPERM": "fails",
-	"clone(CLONE_NEWUSER) as non-root -> EINVAL":      "fails",
+	// Ubuntu's scope 1 lets root attach.
+	"ptrace attach to own child as root -> EPERM": "fails",
+	// A boot without SCHED_CORE fails it (#29, PR 4).
+	"prctl PR_SCHED_CORE_GET is there":           "same: Ubuntu has core scheduling too",
+	"clone(CLONE_NEWUSER) as non-root -> EINVAL": "fails",
 	"perf kernel event as non-root -> EACCES": "same: 2 is the kernel default, and Ubuntu " +
 		"sets a higher level; both refuse it",
 	"mmap at 0xF000 as non-root -> EPERM": "same: Ubuntu sets vm.mmap_min_addr=65536 too",

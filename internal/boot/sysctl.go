@@ -49,9 +49,14 @@ var Sysctls = []Sysctl{
 	{"kernel.ctrl-alt-del", "0"},
 	// Full address space randomization; already the default.
 	{"kernel.randomize_va_space", "2"},
-	// Only CAP_SYS_PTRACE may trace. 3, which cannot be lowered again, is
-	// milestone 10.
-	{"kernel.yama.ptrace_scope", "2"},
+	// No process may trace another, root included, and the value cannot be
+	// lowered again until a reboot (Yama locks it at its maximum). Yama
+	// checks only attach access: reading /proc/<pid>/stat and core
+	// scheduling (ADR 0010) still work.
+	{"kernel.yama.ptrace_scope", "3"},
+	// Panic after 100 kernel warnings: a kernel that warns that often is
+	// not trusted. The default is no limit.
+	{"kernel.warn_limit", "100"},
 	// No line discipline modules on demand, and no typing into another
 	// terminal with TIOCSTI. Also LDISC_AUTOLOAD and LEGACY_TIOCSTI off.
 	{"dev.tty.ldisc_autoload", "0"},
@@ -73,6 +78,17 @@ var Sysctls = []Sysctl{
 	// An ICMP redirect from the LAN does not change the Host's routes.
 	{"net.ipv4.conf.all.accept_redirects", "0"},
 	{"net.ipv4.conf.default.accept_redirects", "0"},
+	// The rest of the IPv4 lines are the kernel defaults, written so that a
+	// changed default fails the health line. No source routed packets: the
+	// kernel takes one only when all and the device both say 1, and
+	// default is 1.
+	{"net.ipv4.conf.all.accept_source_route", "0"},
+	{"net.ipv4.conf.default.accept_source_route", "0"},
+	// No answer to a broadcast ping, no log of bogus ICMP errors, and SYN
+	// cookies when the SYN queue is full.
+	{"net.ipv4.icmp_echo_ignore_broadcasts", "1"},
+	{"net.ipv4.icmp_ignore_bogus_error_responses", "1"},
+	{"net.ipv4.tcp_syncookies", "1"},
 	// A second layer for ipv6.disable_ipv6=1 on the built-in command line,
 	// which sets only default: all reads 0 without this line.
 	{"net.ipv6.conf.all.disable_ipv6", "1"},
