@@ -1,0 +1,90 @@
+package hardening
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"syscall"
+	"unsafe"
+)
+
+// tryKallsyms reads the start of /proc/kallsyms as root, for
+// judgeKallsyms. Root has CAP_SYSLOG, which shows the addresses at
+// kernel.kptr_restrict 0 or 1.
+func tryKallsyms() error {
+	f, err := os.Open("/proc/kallsyms")
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 64<<10))
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
+	if i := strings.LastIndexByte(string(data), '\n'); i >= 0 {
+		data = data[:i+1] // whole lines only
+	}
+	return judgeKallsyms(data)
+}
+
+// addressProbe, as the proof name, makes a proof child print its brk and
+// the address of a new mapping instead of running a try: see probeMain.
+const addressProbe = "address probe"
+
+// probeMain prints "brk X mmap Y" for judgeASLR.
+func probeMain() int {
+	brk, _, _ := syscall.RawSyscall(syscall.SYS_BRK, 0, 0, 0)
+	addr, _, e := syscall.RawSyscall6(syscall.SYS_MMAP, 0, pageSize, syscall.PROT_READ,
+		syscall.MAP_PRIVATE|syscall.MAP_ANONYMOUS, ^uintptr(0), 0)
+	if e != 0 {
+		return setupError("mmap: %v", e)
+	}
+	fmt.Printf("brk %#x mmap %#x\n", brk, addr)
+	return 0
+}
+
+// tryASLR starts three address probes and compares what they print. Each
+// is a new process from an exec, so the kernel lays out its memory anew.
+func tryASLR() error {
+	var lines []string
+	for range 3 {
+		cmd := exec.Command("/proc/self/exe", ChildArg, addressProbe)
+		cmd.Env = []string{}
+		out, err := cmd.Output()
+		if err != nil {
+			return fmt.Errorf("control: probe: %w: %s", err, out)
+		}
+		lines = append(lines, strings.TrimSpace(string(out)))
+	}
+	return judgeASLR(lines)
+}
+
+// The first getsockopt of iptables and ip6tables: IPT_SO_GET_INFO and
+// IP6T_SO_GET_INFO, on the levels SOL_IP and SOL_IPV6.
+const (
+	soGetInfo = 64
+	solIPv6   = 41
+)
+
+// tryIptables asks a raw socket of the family for the info of a table, as
+// iptables does first. The IP layer passes an option it does not know to
+// netfilter (nf_getsockopt). Only the legacy iptables interface
+// (IP_NF_IPTABLES_LEGACY, ip_tables.o) registers this option; without it
+// netfilter gives ENOPROTOOPT. A kernel with it answers ENOENT for the
+// table with no name. The raw socket needs root.
+func tryIptables(family, level int) func() error {
+	return func() error {
+		fd, err := syscall.Socket(family, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, syscall.IPPROTO_RAW)
+		if err != nil {
+			return fmt.Errorf("control: %w", err)
+		}
+		defer syscall.Close(fd)
+		var info [84]byte // struct ipt_getinfo; the name, all zero, is ""
+		size := uint32(len(info))
+		_, _, e := syscall.RawSyscall6(syscall.SYS_GETSOCKOPT, uintptr(fd), uintptr(level), soGetInfo,
+			uintptr(unsafe.Pointer(&info[0])), uintptr(unsafe.Pointer(&size)), 0)
+		return wantErrno(errnoOf(e), syscall.ENOPROTOOPT)
+	}
+}

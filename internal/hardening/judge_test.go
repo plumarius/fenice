@@ -113,11 +113,78 @@ func TestJudgeCgroups(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := ""
-			if err := judgeCgroups([]byte(tt.data)); err != nil {
+			if err := judgeCgroups([]byte(tt.data), v1OnlyControllers); err != nil {
 				got = err.Error()
 			}
 			if got != tt.want {
 				t.Errorf("judgeCgroups = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestJudgeCgroupsV1Files(t *testing.T) {
+	// memory and cpuset are listed only with MEMCG_V1 and CPUSETS_V1.
+	const fenice = "#subsys_name\thierarchy\tnum_cgroups\tenabled\n" +
+		"cpu\t0\t1\t1\ncpuacct\t0\t1\t1\npids\t0\t1\t1\n"
+	const v1 = fenice + "cpuset\t0\t1\t1\nmemory\t0\t1\t1\n"
+	for _, tt := range []struct{ name, data, want string }{
+		{"fenice", fenice, ""},
+		{"v1 files", v1, "got [memory cpuset]"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ""
+			if err := judgeCgroups([]byte(tt.data), v1FileControllers); err != nil {
+				got = err.Error()
+			}
+			if got != tt.want {
+				t.Errorf("judgeCgroups = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestJudgeKallsyms(t *testing.T) {
+	for _, tt := range []struct{ name, data, want string }{
+		{"hidden", "0000000000000000 T _stext\n0000000000000000 t foo\n", ""},
+		{"shown", "0000000000000000 A fixed_percpu_data\nffffffff81000000 T _stext\n",
+			"got ffffffff81000000 T _stext"},
+		{"empty", "", "control: no symbol in /proc/kallsyms"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ""
+			if err := judgeKallsyms([]byte(tt.data)); err != nil {
+				got = err.Error()
+			}
+			if got != tt.want {
+				t.Errorf("judgeKallsyms = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestJudgeASLR(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"random", []string{"brk 0x1a000 mmap 0x7f01", "brk 0x2b000 mmap 0x7f02", "brk 0x1a000 mmap 0x7f03"}, ""},
+		{"level 1", []string{"brk 0x1a000 mmap 0x7f01", "brk 0x1a000 mmap 0x7f02", "brk 0x1a000 mmap 0x7f03"},
+			"got the same brk in every process: 0x1a000"},
+		{"level 0", []string{"brk 0x1a000 mmap 0x7f01", "brk 0x1a000 mmap 0x7f01", "brk 0x1a000 mmap 0x7f01"},
+			"got the same brk in every process: 0x1a000"},
+		{"same mmap", []string{"brk 0x1a000 mmap 0x7f01", "brk 0x2b000 mmap 0x7f01", "brk 0x3c000 mmap 0x7f01"},
+			"got the same mmap in every process: 0x7f01"},
+		{"bad line", []string{"brk 0x1a000 mmap 0x7f01", "setup: oops"}, `control: probe said "setup: oops"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ""
+			if err := judgeASLR(tt.lines); err != nil {
+				got = err.Error()
+			}
+			if got != tt.want {
+				t.Errorf("judgeASLR = %q, want %q", got, tt.want)
 			}
 		})
 	}

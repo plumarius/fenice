@@ -39,6 +39,7 @@ jobs:
           CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/hardening.test" ./internal/hardening
           cd internal/hardening
           sudo modprobe msr # for the MSR proof; Ubuntu builds it as a module
+          sudo modprobe ip_tables ip6_tables # for the iptables proofs; modules too
           sudo CI="$CI" "$RUNNER_TEMP/hardening.test" -test.run 'DropsEveryPrivilege|Stock' -test.v
 
   lint:

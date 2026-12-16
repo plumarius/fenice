@@ -73,12 +73,14 @@ func tryDebugfs() error {
 }
 
 // tryCgroups reads /proc/cgroups for judgeCgroups.
-func tryCgroups() error {
-	data, err := os.ReadFile("/proc/cgroups")
-	if err != nil {
-		return err
+func tryCgroups(unwanted []string) func() error {
+	return func() error {
+		data, err := os.ReadFile("/proc/cgroups")
+		if err != nil {
+			return err
+		}
+		return judgeCgroups(data, unwanted)
 	}
-	return judgeCgroups(data)
 }
 
 // tryFilesystems reads /proc/filesystems for judgeFilesystems. It does not
