@@ -60,6 +60,13 @@ var run = map[string]try{
 	"/proc/sys/kernel/core_pattern -> ENOENT":                 {inInit, tryGone("/proc/sys/kernel/core_pattern", "/proc/sys/kernel/panic")},
 	"write through /proc/self/mem to a read-only page -> EIO": {asRoot, tryProcMemForce},
 	"kernel log says heap alloc:on, heap free:on":             {inInit, tryMemAutoInit},
+	// KFENCE shows 0 when it is off, also after a warning turned it off.
+	"KFENCE sample_interval as root is 100": {asRoot, tryParam("/sys/module/kfence/parameters/sample_interval", "100")},
+	"page_alloc shuffle as root is Y":       {asRoot, tryParam("/sys/module/page_alloc/parameters/shuffle", "Y")},
+	// The 16 random copies of each kmalloc cache, and the buckets of
+	// memdup_user, which copies buffers of any size from user space.
+	"/proc/slabinfo as root lists kmalloc-rnd- caches": {asRoot, trySlabinfo("kmalloc-rnd-")},
+	"/proc/slabinfo as root lists memdup_user- caches": {asRoot, trySlabinfo("memdup_user-")},
 	// The sysctl comes with OPTPROBES, which every x86 kernel with KPROBES
 	// has (kernel/kprobes.c).
 	"/proc/sys/debug/kprobes-optimization -> ENOENT": {inInit,

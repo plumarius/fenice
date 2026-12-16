@@ -370,3 +370,35 @@ func TestJudgeIRQRemap(t *testing.T) {
 		t.Errorf("judgeIRQRemap(off) = %q", got)
 	}
 }
+
+func TestJudgeParam(t *testing.T) {
+	tests := []struct{ data, want, err string }{
+		{"100\n", "100", ""},
+		{"0\n", "100", "got 0"},
+		{"Y\n", "Y", ""},
+		{"N\n", "Y", "got N"},
+	}
+	for _, tt := range tests {
+		if got := errText(judgeParam([]byte(tt.data), tt.want)); got != tt.err {
+			t.Errorf("judgeParam(%q, %q) = %q, want %q", tt.data, tt.want, got, tt.err)
+		}
+	}
+}
+
+func TestJudgeSlabinfo(t *testing.T) {
+	const head = "slabinfo - version: 2.1\n# name            <active_objs> <num_objs> <objsize>\n"
+	const plain = "kmalloc-8           1024   1024      8  512    1 : tunables    0    0    0\n"
+	tests := []struct{ name, data, prefix, want string }{
+		{"random caches", head + plain + "kmalloc-rnd-01-8    512    512      8  512    1\n", "kmalloc-rnd-", ""},
+		{"buckets", head + plain + "memdup_user-8       0      0        8  512    1\n", "memdup_user-", ""},
+		{"no random caches", head + plain, "kmalloc-rnd-", "no kmalloc-rnd- cache in /proc/slabinfo"},
+		{"no kmalloc", head, "kmalloc-rnd-", "control: no kmalloc- cache in /proc/slabinfo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := errText(judgeSlabinfo([]byte(tt.data), tt.prefix)); got != tt.want {
+				t.Errorf("judgeSlabinfo = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
