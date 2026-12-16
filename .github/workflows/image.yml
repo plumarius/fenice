@@ -2,6 +2,8 @@ name: Image
 
 # The full OS build and the QEMU boot test (PLAN.md section 6, CI): on a
 # release tag, by hand, and weekly. It is too slow for every pull request.
+# A push to main runs only the toolchain job, and only when a file that the
+# toolchain depends on changed.
 # A pull request runs it by hand in one of two ways:
 # - add the label "build-image" to the pull request (this also works before
 #   the workflow is on main), or
@@ -15,6 +17,14 @@ on:
     - cron: '17 4 * * 1'
   push:
     tags: ['v*']
+    # Not evaluated for tags: every release tag runs the image job.
+    branches: [main]
+    paths:
+      - Makefile
+      - os/configs/toolchain_defconfig
+      - scripts/build-toolchain
+      - scripts/fetch-buildroot
+      - .github/workflows/image.yml
   pull_request:
     types: [labeled]
 
@@ -22,16 +32,69 @@ on:
 permissions: {}
 
 # The label is in the group, so adding another label to a pull request does
-# not cancel a running build.
+# not cancel a running build. The event is in it, so a push to main does not
+# cancel the weekly run, or one started by hand.
 concurrency:
-  group: image-${{ github.ref }}-${{ github.event.label.name }}
+  group: image-${{ github.ref }}-${{ github.event_name }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
+  # Builds the toolchain for the cache when main has none for its key, so
+  # pull requests find it the first time, not after the next weekly run. It
+  # is the trusted job that keeps the cache warm: it runs only on a push to
+  # main, and with a hit it stops after the lookup.
+  toolchain:
+    name: toolchain cache
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find the toolchain key
+        id: toolchain-key
+        run: |
+          hash=$(make -s toolchain-hash)
+          [ -n "$hash" ] || { echo "::error::make toolchain-hash printed nothing"; exit 1; }
+          # ImageOS (ubuntu24) is the runner's, not in the env context.
+          [ -n "${ImageOS:-}" ] || { echo "::error::ImageOS is not set"; exit 1; }
+          echo "hash=$hash" >>"$GITHUB_OUTPUT"
+          echo "key=toolchain-$ImageOS-$hash" >>"$GITHUB_OUTPUT"
+      - name: Look up the toolchain
+        id: toolchain
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fenice-toolchain/${{ steps.toolchain-key.outputs.hash }}
+          key: ${{ steps.toolchain-key.outputs.key }}
+          lookup-only: true
+      # The same tools as the image job, less QEMU and OVMF.
+      - name: Install the build tools
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            build-essential file wget curl cpio unzip rsync bc git python3 perl \
+            libncurses-dev xz-utils cmake
+      - name: make toolchain
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        run: make toolchain BR_CACHE="$HOME/.cache/fenice" TOOLCHAIN_CACHE="$HOME/fenice-toolchain"
+      - name: Save the toolchain
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fenice-toolchain/${{ steps.toolchain-key.outputs.hash }}
+          key: ${{ steps.toolchain-key.outputs.key }}
+
   image:
     name: image build and boot test
-    # A pull request runs it only when the label is the one just added.
-    if: github.event_name != 'pull_request' || github.event.label.name == 'build-image'
+    # A pull request runs it only when the label is the one just added. A
+    # push runs it only for a tag.
+    if: >-
+      (github.event_name != 'pull_request' || github.event.label.name == 'build-image')
+      && (github.event_name != 'push' || github.ref_type == 'tag')
     runs-on: ubuntu-24.04
     # A first build with every download took 20 minutes on a 9-core Mac;
     # the runner has 4 cores. The two boots take up to 5 minutes each.
@@ -71,6 +134,11 @@ jobs:
             exit 1
           fi
           echo "BR_CACHE=$cache" >>"$GITHUB_ENV"
+          # The toolchain has a fixed path, not one under BR_CACHE: the
+          # Actions cache only restores an entry at the path it was saved
+          # from. It is on the root disk: about 7 GB while it builds, 300 MB
+          # after.
+          echo "TOOLCHAIN_CACHE=$HOME/fenice-toolchain" >>"$GITHUB_ENV"
 
       # Buildroot's host packages, and QEMU and OVMF for the boot test
       # (the same list as scripts/build-machine, less the cross compiler).
@@ -103,8 +171,49 @@ jobs:
           key: ${{ steps.key.outputs.prefix }}${{ hashFiles('os/configs/*', 'os/**/*.hash') }}
           restore-keys: ${{ steps.key.outputs.prefix }}
 
+      # The cross toolchain (make toolchain) takes about 10 minutes to build.
+      # Its key is the folder name the Makefile uses, so the two cannot
+      # drift apart, and the runner image, whose libraries the toolchain's
+      # programs use. Only runs on main save it (below). A release tag does
+      # not restore it: a release builds every part from source in its own
+      # run, and so shows that the toolchain still builds.
+      - name: Find the toolchain key
+        id: toolchain-key
+        run: |
+          hash=$(make -s toolchain-hash)
+          [ -n "$hash" ] || { echo "::error::make toolchain-hash printed nothing"; exit 1; }
+          # ImageOS (ubuntu24) is the runner's, not in the env context.
+          [ -n "${ImageOS:-}" ] || { echo "::error::ImageOS is not set"; exit 1; }
+          echo "hash=$hash" >>"$GITHUB_OUTPUT"
+          echo "key=toolchain-$ImageOS-$hash" >>"$GITHUB_OUTPUT"
+      - name: Restore the toolchain
+        id: toolchain
+        if: github.ref_type != 'tag'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fenice-toolchain/${{ steps.toolchain-key.outputs.hash }}
+          key: ${{ steps.toolchain-key.outputs.key }}
+
+      # ccache only helps when it keeps its files between runs, and CI does
+      # not keep them: with an empty ccache every compile costs more (the
+      # kernel took 841 s against 499 s, run 49824029509). BR2_USE_CCACHE=0
+      # turns it off for the cross compiler only; host packages call ccache
+      # directly, and CCACHE_DISABLE makes ccache run the compiler as is.
       - name: make os
+        env:
+          BR2_USE_CCACHE: '0'
+          CCACHE_DISABLE: '1'
         run: make os BOARD="$BOARD"
+
+      # Saved only by runs on main (the weekly run, or one started by hand),
+      # never by a pull request or a tag. A pull request with the label can
+      # restore it.
+      - name: Save the toolchain
+        if: github.ref == 'refs/heads/main' && steps.toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fenice-toolchain/${{ steps.toolchain-key.outputs.hash }}
+          key: ${{ steps.toolchain-key.outputs.key }}
 
       # Saved once the build has every download, also when the boot test
       # fails later.
@@ -147,3 +256,4 @@ jobs:
           df -h /
           ! mountpoint -q /mnt || df -h /mnt
           [ -z "${BR_CACHE:-}" ] || du -sh "$BR_CACHE"/* 2>/dev/null || true
+          [ -z "${TOOLCHAIN_CACHE:-}" ] || du -sh "$TOOLCHAIN_CACHE" 2>/dev/null || true
