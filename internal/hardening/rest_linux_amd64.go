@@ -96,3 +96,34 @@ func tryIptables(family, level int) func() error {
 		return wantErrno(errnoOf(e), syscall.ENOPROTOOPT)
 	}
 }
+
+// trySpectreV1 reads what the kernel says about Spectre v1, for
+// judgeSpectreV1. Every x86 CPU that Linux knows to speculate has it, also
+// QEMU's default CPU. With CPU_MITIGATIONS off the kernel leaves out the
+// swapgs barriers and says "Vulnerable".
+func trySpectreV1() error {
+	data, err := os.ReadFile("/sys/devices/system/cpu/vulnerabilities/spectre_v1")
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
+	return judgeSpectreV1(data)
+}
+
+// sysSyslogSizeBuffer is SYSLOG_ACTION_SIZE_BUFFER.
+const sysSyslogSizeBuffer = 10
+
+// tryMemAutoInit reads the kernel log, for judgeMemAutoInit. The kernel
+// says once, early in the boot, whether it clears memory when it hands it
+// out and when it takes it back.
+func tryMemAutoInit() error {
+	size, err := syscall.Klogctl(sysSyslogSizeBuffer, nil)
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
+	buf := make([]byte, size)
+	n, err := syscall.Klogctl(sysSyslogReadAll, buf)
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
+	return judgeMemAutoInit(buf[:n])
+}

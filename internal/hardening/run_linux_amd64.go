@@ -42,6 +42,8 @@ var run = map[string]try{
 	"ip6tables getsockopt as root -> ENOPROTOOPT":                    {asRoot, tryIptables(syscall.AF_INET6, solIPv6)},
 	"bind [::1] in a new network namespace as root -> EADDRNOTAVAIL": {asRoot, tryIPv6NewNetns},
 	"/proc/filesystems lists no tracefs":                             {inInit, tryFilesystems},
+	"spectre_v1 file says Mitigation":                                {inInit, trySpectreV1},
+	"kernel log says heap alloc:on, heap free:on":                    {inInit, tryMemAutoInit},
 	"active security modules are capability, lockdown and yama":      {inInit, tryLSMs},
 	// The perf PMU for kprobes, which KPROBE_EVENTS in the FTRACE menu adds.
 	// software is the PMU of the software events, always there.

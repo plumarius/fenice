@@ -286,3 +286,33 @@ func judgeNoNested(entries []byte) error {
 	}
 	return nil
 }
+
+// judgeSpectreV1 reads /sys/devices/system/cpu/vulnerabilities/spectre_v1
+// and wants the kernel's mitigation. "Not affected" proves nothing, so it
+// fails too.
+func judgeSpectreV1(data []byte) error {
+	line := strings.TrimSpace(string(data))
+	if !strings.HasPrefix(line, "Mitigation: ") {
+		return errors.New("got " + line)
+	}
+	return nil
+}
+
+// judgeMemAutoInit reads the kernel log and wants "heap alloc:on, heap
+// free:on" in its "mem auto-init: stack:" line.
+func judgeMemAutoInit(log []byte) error {
+	const prefix = "mem auto-init: stack:"
+	for line := range strings.Lines(string(log)) {
+		_, after, ok := strings.Cut(line, prefix)
+		if !ok {
+			continue
+		}
+		_, heap, _ := strings.Cut(after, ", ")
+		heap = strings.TrimSpace(heap)
+		if heap != "heap alloc:on, heap free:on" {
+			return errors.New("got " + heap)
+		}
+		return nil
+	}
+	return errors.New("control: no \"" + prefix + "\" line in the kernel log")
+}
