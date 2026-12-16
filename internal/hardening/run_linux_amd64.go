@@ -112,8 +112,9 @@ func tryIOUringSetup() error {
 const bpfProgLoad = 5
 
 // tryBPF loads a BPF program with no attributes. With BPF_SYSCALL off the
-// call does not exist. A kernel with it answers root with EINVAL, or EPERM
-// to a user that is not root when kernel.unprivileged_bpf_disabled is set.
+// call does not exist. A kernel with it answers root with an error such as
+// E2BIG (Ubuntu 24.04), or EPERM to a user that is not root when
+// kernel.unprivileged_bpf_disabled is set.
 func tryBPF() error {
 	_, _, e := syscall.RawSyscall(sysBPF, bpfProgLoad, 0, 0)
 	return wantErrno(errnoOf(e), syscall.ENOSYS)

@@ -22,8 +22,8 @@ import (
 // too; there more tries fail early with EPERM, which proves less.
 var stock = map[string]string{
 	// The calls exist on Ubuntu. Root gets EBADF from finit_module and
-	// kexec_file_load (fd -1), EINVAL from kexec_load (the unknown flag),
-	// bpf (no attributes) and swapon (/dev/null), and EFAULT from
+	// kexec_file_load (fd -1), EINVAL from kexec_load (the unknown flag) and
+	// swapon (/dev/null), E2BIG from bpf (no attributes), and EFAULT from
 	// io_uring_setup. Under lockdown the kexec calls give EPERM.
 	"finit_module -> ENOSYS":    "fails",
 	"kexec_load -> ENOSYS":      "fails",
