@@ -39,8 +39,8 @@ request. Then:
 ```
 git worktree remove <path>
 git branch -D <branch>
-orb -m fenice-build rm -rf ~/.cache/fenice/output/<worktree folder>
+orb -m fenice-build sh -c 'rm -rf ~/.cache/fenice/output/<worktree folder>'
 ```
 
 The last line removes the worktree's output folders, about 4 GB for each
-image.
+image. The quotes matter: without them the Mac expands `~` to its own home.
