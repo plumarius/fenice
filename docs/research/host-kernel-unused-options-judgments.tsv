@@ -1,0 +1,439 @@
+# Judgments for scripts/kernel-unused-options (#195). One line judges one
+# option, or a group of options with the same evidence. match: CONFIG_X,
+# name:GLOB, file:PREFIX (Kconfig file) or area:AREA; the most exact match
+# wins, and a Board name wins over *. proposal: off, keep, or "off with X"
+# when the option goes by itself once X goes. sure: high, medium or low.
+# "fenice-init" means the code in cmd/fenice-init, internal/boot and
+# internal/hardening (the proofs). "Firecracker" means v1.18.0 and its
+# seccomp filter (resources/seccomp/x86_64-unknown-linux-musl.json), which
+# lists every system call it may make after start.
+board	match	reach	host_use	milestone	proposal	sure	note
+*	area:network drivers	PCI or platform bus driver: only reached when its hardware is there	none: neither Board has this hardware		off	high	Ethernet card drivers for hardware that qemu-test (virtio-net) and the Dell (USB RTL8153) lack.
+*	name:NET_VENDOR_*	none by itself: a menu that shows the drivers of one vendor	none		off	high	A menu option. Off hides the drivers under it.
+*	name:WLAN*	none by itself: a menu	none: the Dell has no Wi-Fi card (PLAN.md section 8)		off	high
+*	CONFIG_RTL_CARDS	none by itself: a menu	none		off	high
+*	CONFIG_NETDEVICES	none by itself: the menu of all network device drivers	fenice-init: the uplink (virtio-net, RTL8153)	M02: TUN and veth are in this menu	keep	high	Every network driver and TUN depend on it.
+*	CONFIG_ETHERNET	none by itself: the menu of Ethernet card drivers	none: virtio-net, the RTL8153 driver and PHYLIB are not under it		off	medium	Off hides every card driver at once.
+*	CONFIG_NET_CORE	none by itself: a menu	M02 needs TUN and veth, which are in it	M02	keep	high
+*	CONFIG_PHYLIB	library for Ethernet PHY chips; no interface of its own	Dell: USB_RTL8152 selects it		keep	high	Forced by USB_RTL8152 on the Dell; on qemu-test only R8169 selects it, so it goes with R8169.
+qemu-test	CONFIG_PHYLIB	library for Ethernet PHY chips; no interface of its own	none on qemu-test		off with R8169	high
+*	name:MDIO_BUS	library for PHY management buses	Dell: needed by USB_RTL8152		keep	high
+qemu-test	name:MDIO_BUS	library for PHY management buses	none on qemu-test		off with R8169	high
+*	CONFIG_FIXED_PHY	library	none		off with R8169 and PHYLIB users	medium
+*	CONFIG_REALTEK_PHY	PHY driver	none: the RTL8153 has its PHY inside		off with R8169	medium
+*	CONFIG_NETCONSOLE	sends kernel messages as UDP packets; set up on the command line or in configfs	none		off	high	Not set up on the command line, but a way to send the kernel log out of the Host.
+qemu-test	CONFIG_VIRTIO_NET	virtio PCI driver for the QEMU network card; frames from the network	fenice-init: the uplink in QEMU and in the test VM		keep	high
+dell-precision-5540	CONFIG_VIRTIO_NET	virtio PCI driver; only with a virtio card	none: the Dell has no virtio devices		off	high
+qemu-test	name:*FAILOVER	library for virtio-net standby	selected by VIRTIO_NET		keep	high
+dell-precision-5540	name:*FAILOVER	library for virtio-net standby	none		off with VIRTIO_NET	high
+*	name:PTP_1588_CLOCK*	/dev/ptp* device nodes (ioctl), sysfs	none: nothing on the Host keeps time with PTP		off	medium	PTP_1588_CLOCK_KVM is for guests. Firecracker guests use their own kernel (#223).
+*	CONFIG_PPS	/dev/pps* (ioctl)	none		off with PTP_1588_CLOCK	high
+*	name:TIGON3*	PCI driver	none		off	high
+*	CONFIG_8139TOO_PIO	option of 8139TOO	none		off with 8139TOO	high
+*	CONFIG_E1000E_HWTS	option of E1000E	none		off with E1000E	high
+*	CONFIG_USB_NET_DRIVERS	none by itself: the menu of USB network adapters	Dell: USB_RTL8152 is in it		keep	high
+qemu-test	CONFIG_USB_NET_DRIVERS	none by itself: a menu	none on qemu-test		off	high
+*	area:network protocols	network protocol code: reached by packets or by sockets	none found		off	medium	Default for the area; most options have their own line.
+*	CONFIG_NET	the whole network stack	fenice-init (netlink, AF_PACKET, UDP), Firecracker (TAP, unix sockets), dnsmasq, nft		keep	high
+*	CONFIG_INET	TCP/IP: sockets and packets	fenice-init (SNTP, DHCP), feniced, dnsmasq, Firecracker guests' traffic		keep	high
+*	CONFIG_UNIX	AF_UNIX sockets	Firecracker API socket (AF_UNIX in its seccomp filter), Go programs		keep	high
+*	CONFIG_AF_UNIX_OOB	MSG_OOB on AF_UNIX stream sockets, any user	none		off	medium	Had several bugs (CVE-2024-26923 area); nothing uses MSG_OOB.
+*	CONFIG_PACKET	AF_PACKET sockets (root)	fenice-init: the DHCP client opens AF_PACKET (internal/boot/dhcpconn.go)		keep	high
+*	CONFIG_IPV6	IPv6 sockets (any user), IPv6 packets	fenice-init writes disable_ipv6; the proof binds [::1]	M02: NF_TABLES_INET (decision 9, inet tables) depends on IPV6	keep	high	Without IPV6 there are no inet tables in nftables (net/netfilter/Kconfig).
+*	name:INET6_*	IPsec AH and ESP for IPv6: packets and XFRM state	none: no IPsec on the Host		off	high
+*	CONFIG_XFRM_USER	NETLINK_XFRM: IPsec state and policy, CAP_NET_ADMIN	none		off	high	Large parser reached by root; had many bugs.
+*	name:IP_PNP*	kernel IP setup from the command line (ip=) at boot	none: fenice-init does DHCP itself; the guest kernel needs IP_PNP, not the Host		off	high
+*	CONFIG_IP_ADVANCED_ROUTER	none by itself: a menu	none		off	medium	Hides policy routing and multipath.
+*	CONFIG_IP_MULTIPLE_TABLES	policy routing: ip rule (netlink, CAP_NET_ADMIN)	none today	M02 may route per netns; decide there	off	low	Check open question 3 (namespace layout) first.
+*	CONFIG_IP_ROUTE_MULTIPATH	multipath routes (netlink)	none		off	medium
+*	CONFIG_IP_ROUTE_VERBOSE	extra log lines	none		off	medium
+*	name:IP_MROUTE*	multicast routing: socket options on raw IGMP sockets (CAP_NET_ADMIN)	none: VMs get no multicast (decision 9)		off	high
+*	name:IP_PIMSM*	PIM for multicast routing	none		off with IP_MROUTE	high
+*	CONFIG_IP_MULTICAST	multicast group membership on sockets, IGMP packets	none: decision 9 drops multicast		off	medium	dnsmasq does not need it for DNS. Check that nothing in M02 joins a group.
+*	CONFIG_SYN_COOKIES	TCP SYN flood defence	feniced listens for the Mac	M03	keep	high
+*	CONFIG_TCP_CONG_ADVANCED	none by itself: a menu	none		keep	low	Off still leaves CUBIC as the default; no attack surface either way.
+*	name:*CUBIC	TCP congestion control	every TCP connection		keep	high
+*	CONFIG_TCP_MD5SIG	TCP MD5 option (setsockopt, any user)	none: for BGP		off	high	Also removes the CRYPTO_MD5 select.
+*	name:NF_LOG_*	nftables log statement to the kernel log	none today	M02: connection logging (decision 11)	keep	medium	rules.txt already says to keep them. NF_LOG_ARP is not needed (no arp family rules); off, low.
+*	CONFIG_NF_LOG_ARP	log for the arp family	none		off	low
+*	name:NF_REJECT_*	reject statement	none today	M02 ruleset may reject	keep	medium
+*	CONFIG_NETFILTER	the netfilter hooks	none today	M02: nftables (decision 9)	keep	high
+*	name:NETFILTER_*GRESS	netdev ingress and egress hooks	none today	M02 may use netdev ingress for source address rules	keep	low
+*	CONFIG_NETFILTER_NETLINK_LOG	NFLOG to user space (netlink)	none today	M02: logging may go through NFLOG	keep	low	Decide with the M02 logging design.
+*	CONFIG_NF_CONNTRACK	connection tracking of every packet	none today	M02: NAT and "new connection" logging (decision 9, 11)	keep	high
+*	CONFIG_NF_NAT	NAT	none today	M02: NAT out (decision 9)	keep	high
+*	CONFIG_NF_CT_NETLINK	ctnetlink (CAP_NET_ADMIN)	none today	M02: conntrack events can log connections; decide there	keep	low
+*	name:NF_CONNTRACK_FTP	conntrack helper: parses FTP control traffic when a rule assigns it	none		off	high	Helpers parse untrusted traffic from VMs; no auto-assignment since 6.0, but the code is reachable once a rule names it.
+*	name:NF_CONNTRACK_IRC	conntrack helper for IRC	none		off	high
+*	name:NF_CONNTRACK_SIP	conntrack helper for SIP	none		off	high
+*	CONFIG_NF_CONNTRACK_SECMARK	security marks on connections	none: no LSM uses secmark		off	high
+*	CONFIG_NETWORK_SECMARK	security marks on packets	none: only SELinux, Smack and AppArmor use it, and rules.txt turned SELinux off		off	high	Left from the first pass: SELinux selected it.
+*	CONFIG_NETLABEL	NetLabel (genetlink, CAP_NET_ADMIN)	none: only SELinux and Smack use it		off	high
+*	CONFIG_SECURITY_NETWORK	LSM hooks for sockets	none: lockdown and yama use no socket hooks		off	medium	Off removes NETLABEL's dependency too.
+*	name:MAC80211*	802.11 stack	none: no Wi-Fi card		off	high
+*	name:CFG80211*	nl80211 genetlink family; reachable with no Wi-Fi card (any user can query)	none		off	high	Large (43k lines) and reachable without hardware. Also removes SYSTEM_DATA_VERIFICATION and its keyring.
+*	CONFIG_WIRELESS	none by itself: a menu	none		off with WLAN	high
+*	name:RFKILL*	/dev/rfkill (ioctl, read), sysfs	none		off	high
+*	name:NET_9P*	9P client transports (virtio, fd)	none		off	high
+*	CONFIG_NET_SCHED	traffic control: qdiscs and filters (rtnetlink, CAP_NET_ADMIN)	none today	M03b or the flood test may want a rate limit; Firecracker has its own rate limiters	off	medium	tc had many privilege escalation bugs; the default qdisc works without it.
+*	CONFIG_NET_CLS_ACT	tc actions	none		off with NET_SCHED	medium
+*	CONFIG_NET_EMATCH	tc extended matches	none		off with NET_SCHED	medium
+*	name:RPCSEC_GSS_KRB5*	Kerberos for NFS	none		off with NFS_FS	high
+*	CONFIG_DNS_RESOLVER	kernel DNS upcall key type	none		off with NFS_FS	high
+*	CONFIG_ETHTOOL_NETLINK	ethtool genetlink family; many queries need no privilege	none		off	medium	13k lines reachable by any user. The ioctl path stays for drivers.
+*	name:RPS	receive packet steering	none set; default off at run time		keep	low	Speed option; no attack surface beyond sysfs for root.
+*	name:RFS_ACCEL	hardware RFS	none		keep	low
+*	CONFIG_BQL	byte queue limits	every NIC queue		keep	medium
+*	CONFIG_NET_FLOW_LIMIT	softnet flow limit	none		keep	low
+*	CONFIG_PCPU_DEV_REFCNT	speed option	all network devices		keep	high
+*	CONFIG_FAILOVER	library	selected by NET_FAILOVER		keep	high	Goes with VIRTIO_NET on the Dell.
+*	area:file systems	file system type: mount(2) by root	none found		off	medium
+*	CONFIG_EXT4_FS	file system type ext4 (also ext2 and ext3): mount(2) by root, ioctls	none: M04 writes guest disks with debugfs or e2tools, without a mount	M04 says the Host never mounts a guest file system	off	high	59k lines of parser for on-disk data. The data partition is XFS (M03/M04), which no fragment has yet.
+*	name:EXT4_*	part of ext4	none		off with EXT4_FS	high
+*	CONFIG_MSDOS_FS	file system type msdos	fenice-init: the BLK_DEV_WRITE_MOUNTED proof mounts a FAT image as msdos (internal/hardening/bdev_linux_amd64.go)	M07 writes the EFI partitions; VFAT_FS is enough for that	off	medium	The proof must change in the same pull request: mount it as vfat, or NoProof.
+*	CONFIG_VFAT_FS	file system type vfat	none today	M07: a Host update writes the new image to its EFI system partition (decision 20)	keep	medium	Unless M07 writes FAT from user space (mtools-like) or writes the whole partition as an image. Then off.
+*	name:NLS_CODEPAGE_437	code page for FAT short names	none today	M07 with VFAT_FS	keep	medium	FAT's default code page (FAT_DEFAULT_CODEPAGE=437).
+*	name:NLS_ISO8859_1	FAT iocharset default	none today	M07 with VFAT_FS	keep	medium	FAT_DEFAULT_IOCHARSET is iso8859-1.
+*	name:NLS_ASCII	character set	none		off	medium
+*	name:NLS_UTF8	character set	none		off	medium
+*	CONFIG_NLS	library	selected by ACPI and others		keep	high	Forced by ACPI.
+*	name:ISO9660_FS	file system type iso9660	none		off	high
+*	CONFIG_JOLIET	part of iso9660	none		off with ISO9660_FS	high
+*	CONFIG_ZISOFS	part of iso9660 (decompression)	none		off with ISO9660_FS	high
+*	CONFIG_AUTOFS_FS	file system type autofs and /dev/autofs (ioctl)	none		off	high
+*	CONFIG_9P_FS	file system type 9p	none		off	high
+*	name:NFS_*	file system type nfs, nfs4	none		off	high	With SUNRPC, LOCKD and the Kerberos crypto they select: about 80k lines.
+*	CONFIG_ROOT_NFS	root on NFS	none		off with NFS_FS	high
+*	name:QUOTA*	quotactl(2), quota netlink	none: XFS has its own quota code	M04 sizes disks per file, not with quota	off	medium
+*	CONFIG_QFMT_V2	quota file format	none		off with QUOTA	medium
+*	CONFIG_HUGETLBFS	file system type hugetlbfs, MAP_HUGETLB, memfd MFD_HUGETLB	none today	The density work may give VMs huge pages (Firecracker huge_pages 2M; speed-and-efficiency.md section 3)	keep	low	Decide with the density work; off until then is also fine.
+*	CONFIG_TMPFS_POSIX_ACL	ACLs on tmpfs: setxattr by the owner	none		off	medium
+*	CONFIG_TMPFS_XATTR	xattrs on tmpfs	none		off with TMPFS_POSIX_ACL	medium
+*	CONFIG_MISC_FILESYSTEMS	none by itself: a menu	none		off	low	Hides nothing the Host uses.
+*	CONFIG_NETWORK_FILESYSTEMS	none by itself: a menu	none		off	medium
+*	CONFIG_BINFMT_ELF	exec of ELF programs	every program		keep	high
+*	CONFIG_BINFMT_SCRIPT	exec of #! scripts	none: the Host has no shell (ADR 0008); debug builds use BusyBox scripts only by hand		off	medium	Check that nothing in the debug build runs a #! script at boot.
+*	CONFIG_FILE_LOCKING	flock(2), fcntl locks	SQLite (modernc.org/sqlite) locks its database with fcntl	M03: SQLite state	keep	high
+*	CONFIG_DNOTIFY	F_NOTIFY fcntl	none		off	medium
+*	CONFIG_INOTIFY_USER	inotify syscalls, any user	none in fenice-init or Firecracker	M02: dnsmasq uses inotify only to watch resolv.conf and dhcp-hostsdir; decide with its options	keep	low
+*	CONFIG_PROC_FS	procfs	fenice-init, the jailer (/proc/mounts), Go		keep	high
+*	CONFIG_PROC_SYSCTL	/proc/sys	fenice-init writes sysctls (internal/boot/sysctl.go)		keep	high
+*	CONFIG_PROC_PAGE_MONITOR	/proc/pid/pagemap, smaps, clear_refs	none: Firecracker tracks dirty pages through KVM		off	medium	pagemap leaked physical addresses before (rowhammer); root only now.
+*	CONFIG_SYSFS	sysfs	fenice-init, the jailer (cgroup paths)		keep	high
+*	area:block	block device code	none found		off	medium
+*	CONFIG_BLOCK	the block layer	none today	M03/M04: the data partition	keep	high
+*	CONFIG_BLK_DEV	none by itself: a menu	none today	M03 on qemu-test: VIRTIO_BLK is in it	keep	high
+*	CONFIG_BLK_DEV_LOOP	/dev/loop-control, /dev/loop* (ioctl, root), file-backed block devices	fenice-init: the BLK_DEV_WRITE_MOUNTED proof uses a loop device	none: M04 clones with reflinks and Firecracker opens disk image files directly	off	high	The proof must become NoProof ("the Host can mount no block device but its own") or use the data partition.
+qemu-test	CONFIG_VIRTIO_BLK	virtio block driver: data from the virtual disk	the boot disk in QEMU (make test); M03 data partition in QEMU	M03	keep	high	The test VM uses virtio-scsi; QEMU uses if=virtio.
+dell-precision-5540	CONFIG_VIRTIO_BLK	virtio block driver	none: no virtio devices		off	high
+*	name:MD*	/dev/md* (ioctl), RAID autodetect at boot	none		off	high	RAID and its on-disk superblock parser; MD_AUTODETECT reads partitions at boot.
+*	CONFIG_BLK_DEV_MD	/dev/md* (ioctl)	none		off	high
+*	CONFIG_BLK_DEV_DM	/dev/mapper/control (ioctl, root)	none		off	high
+*	name:DM_*	device mapper targets	none		off with BLK_DEV_DM	high
+*	CONFIG_BLOCK_LEGACY_AUTOLOAD	mknod of a block device loads its driver	none		off with BLK_DEV_MD	high
+*	name:BLK_CGROUP*	cgroup v2 io controller files	none: the jailer writes cpuset, memory and pids only	M03 might limit disk I/O per VM; Firecracker has its own rate limiters	off	medium
+*	name:MQ_IOSCHED_*	I/O schedulers, chosen in sysfs	none		keep	low	NVMe uses none; harmless.
+*	area:storage drivers	disk controller driver	none		off	high
+qemu-test	name:SCSI*	SCSI core and virtio-scsi	the Proxmox test VM's disk is virtio-scsi (scsi0)	M03 data partition in the test VM	keep	medium
+qemu-test	CONFIG_BLK_DEV_SD	SCSI disks	the test VM's disk	M03	keep	medium
+qemu-test	CONFIG_SCSI_PROC_FS	/proc/scsi (root writes can add devices)	none		off	medium
+qemu-test	CONFIG_SCSI_CONSTANTS	error text	none		off	low
+qemu-test	CONFIG_SCSI_SPI_ATTRS	parallel SCSI	none		off	high
+qemu-test	CONFIG_SCSI_LOWLEVEL	menu	virtio-scsi is in it		keep	high
+*	CONFIG_CHR_DEV_SG	/dev/sg* (SG_IO ioctl)	none		off	high
+*	CONFIG_BLK_DEV_BSG	/dev/bsg/* (SG_IO)	none		off	high
+*	CONFIG_BLK_DEV_SR	CD-ROM driver, /dev/sr* (ioctl)	none		off	high
+*	name:ATA*	libata: SATA and PATA controllers	none: qemu-test boots from virtio; the Dell has NVMe only		off	high	q35 has an AHCI controller, but nothing is attached to it.
+*	name:SATA_*	SATA controller drivers	none		off	high
+*	name:PATA_*	PATA controller drivers	none		off	high
+*	area:sound	/dev/snd/* (ioctl), procfs	none: the Host plays no sound		off	high	The Dell has HD audio, which the Host does not need.
+*	area:graphics	DRM device nodes /dev/dri/* (ioctl)	none on qemu-test (serial console)		off	high
+dell-precision-5540	name:DRM_I915*	/dev/dri/card0 and renderD128 (ioctl): 213k lines	the Dell's screen after SIMPLEDRM	#204 decides the console of the Host	off	medium	SIMPLEDRM (asked for) shows the console without i915. i915 brings INPUT, I2C, ACPI_VIDEO, BACKLIGHT, RELAY, SHMEM and more by select.
+dell-precision-5540	CONFIG_DRM	DRM core and /dev/dri	SIMPLEDRM needs it	#204	keep	high	DRM_SIMPLEDRM depends on DRM.
+dell-precision-5540	name:DRM_CLIENT_DEFAULT_FBDEV	framebuffer console client	FRAMEBUFFER_CONSOLE (asked for)	#204	keep	high
+dell-precision-5540	name:FRAMEBUFFER_CONSOLE_DETECT_PRIMARY	console placement	FRAMEBUFFER_CONSOLE	#204	keep	high
+*	name:AGP*	/dev/agpgart (ioctl)	none: no AGP on either Board		off	high
+*	name:DRM_VIRTIO_GPU*	virtio GPU	none: QEMU runs with no virtio GPU		off	high
+*	CONFIG_VGA_CONSOLE	VGA text console	none: UEFI boot has no text mode		off	medium
+*	CONFIG_BACKLIGHT_CLASS_DEVICE	sysfs backlight	none		off with DRM_I915	high
+*	CONFIG_VGA_ARB	/dev/vga_arbiter (any user can open)	none		off	medium	Needed only with several GPUs and X servers.
+*	area:input and HID	input drivers: events from hardware, /dev/input/*	none on qemu-test (serial console)		off	high
+dell-precision-5540	area:input and HID	input drivers	the debug build's login on tty1 needs the keyboard	#204	off	medium	Keep only KEYBOARD_ATKBD, SERIO_I8042 and USB_HID with HID_GENERIC until #204 decides.
+dell-precision-5540	name:KEYBOARD_ATKBD	the built-in keyboard (i8042)	debug build on tty1	#204	keep	medium
+dell-precision-5540	name:SERIO*	i8042 and serio	debug build on tty1	#204	keep	medium	SERIO_SERPORT is a line discipline; off.
+dell-precision-5540	CONFIG_SERIO_SERPORT	serial mouse line discipline (TIOCSETD)	none		off	high
+*	CONFIG_SERIO_SERPORT	serial mouse line discipline (TIOCSETD)	none		off	high
+dell-precision-5540	name:INPUT	input core	keyboard for the debug build	#204	keep	medium
+dell-precision-5540	name:INPUT_KEYBOARD	menu	keyboard	#204	keep	medium
+dell-precision-5540	name:USB_HID	USB keyboards	a USB keyboard for the debug build	#204	keep	low
+dell-precision-5540	name:HID	HID core	USB keyboards	#204	keep	low
+dell-precision-5540	name:HID_SUPPORT	menu	USB keyboards	#204	keep	low
+dell-precision-5540	name:HID_GENERIC	generic HID	USB keyboards	#204	keep	low
+*	name:HIDRAW	/dev/hidraw* (ioctl)	none		off	high
+*	name:USB_HIDDEV	/dev/usb/hiddev* (ioctl)	none		off	high
+*	name:INPUT_EVDEV	/dev/input/event* (ioctl)	none		off	high
+*	area:TTY and console	terminal code: ioctls on tty device nodes	none found		off	medium
+*	CONFIG_TTY	ttys: /dev/tty*, /dev/console	fenice-init writes the health line to /dev/console		keep	high
+*	CONFIG_UNIX98_PTYS	/dev/ptmx, devpts	fenice-init: the TIOCSTI proof opens /dev/ptmx (it falls back to fd 2)		keep	medium	Firecracker and the jailer need no PTY. Off is possible if the proof keeps working without one.
+qemu-test	name:SERIAL_8250	8250 UART: the serial console	console=ttyS0; the boot test reads it; the hardware parameter proof writes /sys/module/8250/parameters/share_irqs		keep	high
+qemu-test	CONFIG_SERIAL_8250_CONSOLE	console on ttyS0	console=ttyS0		keep	high
+qemu-test	CONFIG_SERIAL_8250_PNP	finds the ISA UART through ACPI	QEMU's serial port		keep	high
+dell-precision-5540	name:SERIAL_8250*	8250 UART driver	the hardware parameter proof writes /sys/module/8250/parameters/share_irqs		keep	medium	The Dell has no serial port, but the proof uses this module's parameter. Off needs a new proof target.
+*	name:SERIAL_8250_*	more 8250 drivers and options	none		off	medium	PCI, Exar, LPSS, MID, Pericom UARTs and old options: hardware neither Board uses.
+*	CONFIG_SERIAL_NONSTANDARD	menu	none		off	high
+qemu-test	CONFIG_VT	virtual terminals /dev/tty0-63 (ioctl, keyboard input)	none: the console is ttyS0		off	medium	Debug builds on qemu-test use ttyS0 too.
+qemu-test	name:VT_CONSOLE	console on a VT	none		off with VT	medium
+qemu-test	CONFIG_CONSOLE_TRANSLATIONS	VT option	none		off with VT	medium
+dell-precision-5540	CONFIG_VT	virtual terminals	the screen console and the debug build's tty1	#204	keep	medium
+dell-precision-5540	name:VT_*	VT options	screen console	#204	keep	medium
+dell-precision-5540	CONFIG_CONSOLE_TRANSLATIONS	VT option	screen console	#204	keep	low
+*	area:USB	USB host and device drivers	none on qemu-test: QEMU and the test VM attach no USB device the Host uses		off	high
+dell-precision-5540	CONFIG_USB	USB core, /dev/bus/usb/* (usbfs ioctl, root)	the uplink adapter RTL8153		keep	high
+dell-precision-5540	CONFIG_USB_SUPPORT	menu	uplink		keep	high
+dell-precision-5540	CONFIG_USB_PCI	USB on PCI	uplink		keep	high
+dell-precision-5540	CONFIG_USB_XHCI_HCD	xHCI driver	uplink (both xHCI paths, laptop-hardware-check.md section 1.2)		keep	high
+dell-precision-5540	name:USB_DEFAULT_PERSIST	USB persist across suspend	none		keep	low
+dell-precision-5540	name:USB_ANNOUNCE_NEW_DEVICES	log line	shows the uplink replug in the log		keep	low
+dell-precision-5540	name:USB_EHCI*	EHCI	none: the Dell has only xHCI		off	medium	Unverified from memory: Cannon Lake PCH has no EHCI. Check lspci on the laptop.
+dell-precision-5540	name:USB_OHCI*	OHCI	none		off	high
+dell-precision-5540	name:USB_UHCI*	UHCI	none		off	high
+dell-precision-5540	CONFIG_USB_PCI_AMD	AMD USB quirks	none		off	high
+*	CONFIG_USB_MON	usbmon: /dev/usbmon* (root) reads all USB traffic	none		off	high
+*	CONFIG_USB_PRINTER	/dev/usb/lp* (ioctl)	none		off	high
+*	CONFIG_USB_STORAGE	USB mass storage: data from a USB stick, mounted by root	none: the Rescue image is a separate image		off	high	Also the classic way in with a bad USB stick.
+*	area:virtualization	virtio and KVM	see the lines below		keep	medium
+qemu-test	name:VIRTIO_PCI*	virtio over PCI	virtio-net, virtio-blk, virtio-scsi in QEMU and the test VM		keep	high
+qemu-test	CONFIG_VIRTIO_MENU	menu	virtio		keep	high
+dell-precision-5540	name:VIRTIO_*	virtio over PCI	none: the Dell has no virtio devices		off	high
+dell-precision-5540	CONFIG_VIRTIO_MENU	menu	none		off	high
+*	CONFIG_VIRTIO_INPUT	virtio input devices	none		off	high
+*	CONFIG_VIRTUALIZATION	menu of KVM	KVM is in it		keep	high
+*	CONFIG_KVM_WERROR	build option only	none at run time		keep	high	Selected by KVM_X86.
+*	name:VHOST_*	menu and an option of vhost	none: Firecracker uses no vhost		off	medium	No vhost driver is on; the menu is empty.
+*	area:other drivers	driver for hardware	none found		off	medium
+*	CONFIG_DEVTMPFS_MOUNT	the kernel mounts devtmpfs on /dev	none: fenice-init mounts devtmpfs itself, and the kernel mounts it only for a root from a disk		keep	low	No attack surface.
+*	CONFIG_STANDALONE	build option	none		keep	high
+*	CONFIG_PREVENT_FIRMWARE_BUILD	build option	none		keep	high
+*	CONFIG_FW_LOADER	firmware loading from files, and the firmware built into the kernel	the Dell: CONFIG_EXTRA_FIRMWARE (the microcode, decision 27) is inside "if FW_LOADER" (drivers/base/firmware_loader/Kconfig)		keep	high	A Board for real hardware names its microcode in EXTRA_FIRMWARE, so it needs FW_LOADER.
+qemu-test	CONFIG_FW_LOADER	firmware loading from files	none: qemu-test names no EXTRA_FIRMWARE		off with R8169 and CFG80211	low	Keeping it like the Dell is also fine; the Host has no /lib/firmware.
+*	CONFIG_FW_CACHE	firmware cache across suspend	none		off	medium
+*	CONFIG_ALLOW_DEV_COREDUMP	device coredumps in sysfs	none		off	medium
+*	CONFIG_DEBUG_DEVRES	debug log option	none		off	medium
+*	CONFIG_NVRAM	/dev/nvram (CMOS bytes, ioctl, root)	none		off	high	Root can write CMOS settings through it.
+*	CONFIG_HPET	/dev/hpet (ioctl, mmap)	none		off	medium	The clock source HPET_TIMER stays; this is only the char device.
+*	CONFIG_VIRTIO_CONSOLE	virtio console	none		off	high
+*	name:HW_RANDOM*	/dev/hwrng and entropy from hardware RNGs	none: RDRAND and the CPU jitter feed the RNG		keep	low	Feeds the RNG at boot in a VM (virtio-rng is not on, so little effect). Low value either way.
+*	CONFIG_PROC_EVENTS	process events over the connector (netlink, root)	none		off	medium
+*	CONFIG_CONNECTOR	kernel connector (netlink)	none		off	medium
+*	name:X86_ACPI_CPUFREQ*	CPU frequency through ACPI	none: intel_pstate drives the Dell; a VM has no frequency control		off	medium
+*	name:CPU_FREQ*	CPU frequency scaling	intel_pstate on the Dell (power and heat)		keep	high	Forced by SCHED_MC_PRIO.
+*	CONFIG_CPU_FREQ_GOV_ONDEMAND	governor	none		off	medium
+*	CONFIG_CPU_FREQ_GOV_USERSPACE	governor that lets root set the frequency in sysfs	none		off	low	Selected by the default-governor choice; choose schedutil or performance as default instead.
+*	CONFIG_CPU_FREQ_DEFAULT_GOV_USERSPACE	default governor	none	density work: frequency choice (speed-and-efficiency.md)	keep	low	Only matters if intel_pstate is not active.
+*	name:X86_INTEL_PSTATE	Intel P-states	the Dell (intel_pstate active under Proxmox)		keep	high
+*	name:X86_AMD_PSTATE	AMD P-states	none: Intel CPUs		off with SCHED_MC_PRIO	low	Selected by SCHED_MC_PRIO; cannot go alone.
+*	name:CPU_IDLE*	idle states	every CPU		keep	high
+*	CONFIG_HALTPOLL_CPUIDLE	guest-side halt polling	qemu-test as a guest		keep	medium
+dell-precision-5540	CONFIG_HALTPOLL_CPUIDLE	guest-side halt polling	none: bare metal		off	medium
+*	CONFIG_CPUFREQ_ARCH_CUR_FREQ	speed option	none		keep	high
+*	CONFIG_CRYPTO_HW	menu	none		off	high
+*	CONFIG_SYNC_FILE	sync_file fds (ioctl)	none		off with DRM	high
+dell-precision-5540	CONFIG_SYNC_FILE	sync_file fds (ioctl)	none; DRM selects it	#204	keep	high
+*	CONFIG_DMADEVICES	DMA engine menu	none		off	medium	SERIAL_8250_LPSS uses it; that goes too.
+*	CONFIG_HWMON	hardware sensors in sysfs	none		off with EEEPC_LAPTOP	medium
+*	CONFIG_I2C_HID	menu of I2C HID drivers	none: the Dell touchpad is not needed on a headless Host		off	medium
+*	name:I2C*	I2C core, /dev/i2c-* is off	the Dell: I2C_I801 registers the TCO watchdog (ITCO_WDT, decision 20)		keep	high	laptop-hardware-check.md section 1.3.
+qemu-test	name:I2C_I801	SMBus on the q35 chipset	none on qemu-test		keep	low	q35 has the ICH9 SMBus; harmless, and keeps the Boards alike.
+*	CONFIG_ACPI_I2C_OPREGION	ACPI access to I2C	firmware on the Dell		keep	medium
+*	name:*LEDS*	LED class in sysfs	none		off with EEEPC_LAPTOP and MAC80211_LEDS	high
+*	CONFIG_MAC_EMUMOUSEBTN	sysctl for Mac mice	none		off	high
+*	CONFIG_MACINTOSH_DRIVERS	menu	none		off	high
+*	name:PCC	ACPI platform channel	firmware (CPPC)		keep	medium	Selected by ACPI_CPPC_LIB.
+*	CONFIG_MAILBOX	mailbox library	PCC		keep	medium
+*	CONFIG_EEPROM_93CX6	library	none		off with SERIAL_8250_EXAR	high
+*	name:INTEL_MEI*	/dev/mei0 (ioctl): talks to the Intel Management Engine	none		off	high	A message channel to the ME firmware, open to root.
+*	name:NVMEM*	nvmem in sysfs	Dell: USB4 selects NVMEM		keep	high	On qemu-test only RTC_NVMEM selects it: off with RTC_NVMEM.
+qemu-test	name:NVMEM*	nvmem in sysfs	none		off with RTC_NVMEM	medium
+*	CONFIG_PNP_DEBUG_MESSAGES	log lines	none		off	low
+*	CONFIG_PNP	Plug and Play	selected by ACPI; finds the serial port and RTC		keep	high
+*	name:POWER_SUPPLY*	power supply class in sysfs	none		off with ACPI_AC and ACPI_BATTERY	medium
+*	name:RTC_*	RTC drivers and interfaces	the kernel reads the clock at boot (RTC_DRV_CMOS, RTC_CLASS); fenice-init reads the system clock, not /dev/rtc		keep	medium
+*	CONFIG_RTC_INTF_DEV	/dev/rtc* (ioctl)	none: fenice-init sets the clock with settimeofday	M07 power-on after AC loss is a firmware setting, not RTC wake	off	medium
+*	CONFIG_RTC_INTF_PROC	/proc/driver/rtc	none		off	medium
+*	CONFIG_RTC_NVMEM	CMOS bytes in sysfs	none		off	medium
+*	CONFIG_RTC_SYSTOHC	writes system time to the RTC every 11 minutes once NTP syncs	none: fenice never marks the clock as synchronized (decision 25)		keep	low	Useful once chrony with NTS arrives.
+*	name:THERMAL*	thermal zones and governors	the Dell: the kernel shuts down at a critical temperature		keep	high
+*	CONFIG_THERMAL_NETLINK	thermal genetlink family	none		off	medium	Left from the first pass: X86_PKG_TEMP_THERMAL selected it.
+*	CONFIG_THERMAL_HWMON	thermal in hwmon	none		off with HWMON	low
+dell-precision-5540	CONFIG_WATCHDOG	menu	ITCO_WDT (decision 20)		keep	high
+dell-precision-5540	CONFIG_WATCHDOG_CORE	/dev/watchdog*	ITCO_WDT	M07: watchdog	keep	high
+*	CONFIG_WATCHDOG	menu	none on qemu-test	M07: a watchdog in QEMU (i6300esb) could test the update path	keep	low
+*	CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED	kernel pets a watchdog the firmware started	decision 20	M07	keep	medium
+*	CONFIG_IOSF_MBI	SoC sideband	none		off with DRM_I915	high
+*	area:ACPI and firmware	ACPI and platform drivers	none found		off	medium
+*	CONFIG_ACPI	ACPI	every Board: devices, power off, the FPDT (asked for)		keep	high
+*	CONFIG_ACPI_EC	embedded controller	the Dell's firmware methods		keep	high
+*	CONFIG_ACPI_PROCESSOR	processor states	CPU idle and frequency		keep	high
+*	CONFIG_ACPI_THERMAL	thermal zones	critical temperature shutdown on the Dell		keep	high
+*	CONFIG_ACPI_FAN	fan devices	the Dell's fans may need ACPI control		keep	medium
+*	CONFIG_ACPI_BUTTON	power and lid buttons	none: nothing in user space acts on a button event	M07 or later may want a clean shutdown on the power button	off	low
+*	CONFIG_ACPI_AC	AC adapter in sysfs	none		off	medium
+*	CONFIG_ACPI_BATTERY	battery in sysfs	none: the Dell has no battery		off	high
+*	CONFIG_ACPI_DOCK	docking stations	none		off	high
+*	CONFIG_ACPI_BGRT	boot logo in sysfs	none		off	high
+*	CONFIG_ACPI_DEBUG	ACPICA debug output and parameters	none		off	medium
+*	CONFIG_ACPI_CONTAINER	container devices	selected by ACPI_HOTPLUG_CPU		keep	medium
+*	CONFIG_ACPI_PCC	PCC operation region	firmware		keep	medium
+*	CONFIG_ACPI_PRMT	firmware PRM handlers	firmware may call them		keep	low
+*	CONFIG_X86_PM_TIMER	ACPI PM timer clock source	every Board		keep	high
+*	CONFIG_ACPI_SPCR_TABLE	console from the SPCR table	none: the console is on the command line		keep	low
+*	CONFIG_ACPI_REV_OVERRIDE_POSSIBLE	acpi_rev_override for some Dell laptops	none known		keep	low	A Dell quirk; harmless.
+*	CONFIG_FIRMWARE_MEMMAP	/sys/firmware/memmap	none: only kexec used it		off	medium
+*	CONFIG_DMIID	/sys/class/dmi/id	none today	M07b: the probe runs on the Rescue image, not the Host	keep	low	Read-only.
+*	CONFIG_EFI_DXE_MEM_ATTRIBUTES	EFI stub sets memory attributes	boot		keep	high	A protection: no executable data at boot.
+*	CONFIG_SURFACE_PLATFORMS	menu	none		off	high
+*	CONFIG_EEEPC_LAPTOP	Asus Eee PC driver	none		off	high
+*	CONFIG_WMI_BMOF	WMI binary MOF in sysfs	none		off	medium
+*	CONFIG_ACPI_WMI	WMI	selected by DRM_I915		off with DRM_I915 and EEEPC_LAPTOP	medium
+*	CONFIG_ACPI_VIDEO	ACPI video	selected by DRM_I915		off with DRM_I915	medium
+*	CONFIG_X86_PLATFORM_DEVICES	menu	selected by DRM_I915		off with DRM_I915	medium
+dell-precision-5540	CONFIG_APPLE_PROPERTIES	Apple EFI properties	selected by USB4		keep	high	Cannot go while USB4 is on.
+*	area:PCI	PCI	every device		keep	high
+*	CONFIG_HOTPLUG_PCI	PCI hotplug core	Dell: HOTPLUG_PCI_PCIE (asked for) needs it		keep	high
+qemu-test	CONFIG_HOTPLUG_PCI	PCI hotplug core	none		off	low	Q35 PCIe hotplug is not used by the tests.
+*	CONFIG_PCIEPORTBUS	PCIe port services (AER, hotplug)	Dell: pciehp needs it		keep	high
+*	CONFIG_PCIEASPM	link power states	power		keep	medium
+*	area:IOMMU	IOMMU	INTEL_IOMMU (asked for)		keep	high
+*	CONFIG_INTEL_IOMMU_PERF_EVENTS	perf PMU for the IOMMU	none		off	medium
+*	area:crypto	kernel crypto algorithms; reachable from user space only through AF_ALG, which is off	selected by other options		off with the options that select them	medium	Most go with NFS (CRYPTO_KRB5), CFG80211 and MAC80211, XFRM and TCP_MD5SIG. The RNG ones stay.
+*	name:CRYPTO_DRBG_MENU	the kernel's DRBG	selected by CRYPTO_RNG_DEFAULT		keep	high
+*	CONFIG_CRYPTO_JITTERENTROPY	jitter RNG	the DRBG seeds from it		keep	high
+*	CONFIG_CRYPTO_SHA3	SHA-3	selected by CRYPTO_JITTERENTROPY		keep	high
+*	CONFIG_CRYPTO_HMAC	HMAC	the DRBG		keep	high
+*	CONFIG_CRYPTO_SHA512	SHA-512	the DRBG		keep	high
+*	CONFIG_CRYPTO_SHA256	SHA-256	the DRBG and others		keep	high
+*	CONFIG_CRYPTO	crypto core	RNG		keep	high
+*	CONFIG_CRYPTO_LZO	LZO compressor	none		off	medium	Left from the first pass (ZSWAP or hibernation selected it).
+*	area:library	library code; reached only through its users	none		keep	medium
+*	name:XZ_DEC*	XZ decompression	none: the kernel and initramfs use lz4 (#158)		off	medium	Left from the first pass: RD_XZ or KERNEL_XZ selected XZ_DEC.
+*	area:debug	debugging aid	none		off	medium
+*	CONFIG_DEBUG_KERNEL	menu	selected by EXPERT		keep	high	Forced by EXPERT (hardening.config).
+*	CONFIG_DEBUG_MISC	debug code	none		off	medium
+*	CONFIG_DEBUG_BUGVERBOSE	file and line in BUG reports	reading an oops		keep	high
+*	CONFIG_STACKTRACE	stack traces	KFENCE (asked for)		keep	high
+*	CONFIG_PAGE_EXTENSION	page_ext	PAGE_TABLE_CHECK (asked for)		keep	high
+*	CONFIG_UNWINDER_ORC	stack unwinder	readable oops		keep	high
+*	CONFIG_DEBUG_INFO_NONE	no debug info in the image	smaller image		keep	high
+*	CONFIG_IO_DELAY_0X80	I/O delay method	boot		keep	high	A choice; one entry must stay.
+*	CONFIG_PRINTK_TIME	time in log lines	the boot budget reads times		keep	high
+*	CONFIG_EARLY_PRINTK	early console	debugging a boot hang		keep	low
+*	CONFIG_EARLY_PRINTK_DBGP	early console over an EHCI debug port	none		off	high
+*	CONFIG_X86_VERBOSE_BOOTUP	boot messages	none		keep	low
+*	CONFIG_DEBUG_WX	warns about W+X mappings at boot	a check at every boot		keep	high	Hardening check; costs a little boot time.
+*	CONFIG_SYMBOLIC_ERRNAME	%pe prints error names	readable logs		keep	medium
+*	CONFIG_SECTION_MISMATCH_WARN_ONLY	build option	none		keep	high
+*	CONFIG_SLUB_DEBUG	slub_debug= support	none on the fixed command line		off	low	Costs memory per cache; KFENCE covers the sampling part.
+*	CONFIG_RUNTIME_TESTING_MENU	menu	none		off	high
+*	CONFIG_MAGIC_SYSRQ	SysRq: /proc/sysrq-trigger (root), the keyboard, a serial BREAK	none; hardening.config sets the default mask to 0		off	medium	The MAGIC_SYSRQ_DEFAULT_ENABLE and MAGIC_SYSRQ_SERIAL lines in hardening.config and rules.txt depend on it and must go in the same change. Then root cannot write /proc/sysrq-trigger at all, and kernel.sysrq can get a real proof.
+*	CONFIG_DEBUG_STACK_USAGE	stack use statistics	none		off	medium
+*	CONFIG_DEBUG_MEMORY_INIT	memory init checks	none		off	low	Left from the first pass (default !EXPERT).
+*	CONFIG_SCHEDSTATS	/proc/schedstat	none		off	medium
+*	CONFIG_DEBUG_ENTRY	entry code checks	none		off	medium
+*	CONFIG_X86_DEBUG_FPU	FPU checks	none		off	low
+*	area:core kernel	core kernel	none found		off	medium
+*	CONFIG_CGROUPS	cgroups	the jailer (cgroup v2)		keep	high
+*	CONFIG_CGROUP_SCHED	cpu controller (cpu.weight, cpu.max)	none today	M03 core allocator and the Shared pool (ADR 0010) may use cpu.weight	keep	medium
+*	CONFIG_FAIR_GROUP_SCHED	CFS group scheduling	with CGROUP_SCHED		keep	medium
+*	CONFIG_CGROUP_CPUACCT	cpuacct: a cgroup v1 only controller	none		off	high	The v1-only proof list (internal/hardening/judge.go) does not name cpuacct; add it when this goes.
+*	CONFIG_CGROUP_PERF	perf_event controller	none		off	high
+*	CONFIG_CGROUP_RDMA	rdma controller	none		off	high
+*	CONFIG_CGROUP_HUGETLB	hugetlb controller	none		off	medium	Needed only if VMs get hugetlbfs pages (density work).
+*	CONFIG_CGROUP_MISC	misc controller (SEV ASIDs)	none		off	high
+*	CONFIG_BLK_CGROUP	io controller	none		off	medium
+*	CONFIG_NAMESPACES	namespaces	the jailer: mount, PID and network namespaces		keep	high	Left from the first pass (default !EXPERT); put it in a fragment.
+*	CONFIG_PID_NS	PID namespaces	the jailer (--new-pid-ns)		keep	high
+*	CONFIG_NET_NS	network namespaces	the jailer (--netns, one per VM); the IPv6 proof		keep	high
+*	CONFIG_UTS_NS	UTS namespaces	none: the jailer does not use them		off	high
+*	CONFIG_IPC_NS	IPC namespaces	none		off	high
+*	CONFIG_TIME_NS	time namespaces	none		off	high
+*	CONFIG_SYSVIPC	System V IPC: msgget, semget, shmget, any user	none: not in Firecracker's seccomp list; Go does not use it		off	high	7k lines any user reaches.
+*	CONFIG_POSIX_MQUEUE	POSIX message queues: mq_open, mqueue file system, any user	none		off	high
+*	CONFIG_CROSS_MEMORY_ATTACH	process_vm_readv and process_vm_writev	none		off	high
+*	CONFIG_FHANDLE	name_to_handle_at, open_by_handle_at (CAP_DAC_READ_SEARCH)	none		off	high	open_by_handle_at was the "shocker" container escape.
+*	CONFIG_SGETMASK_SYSCALL	sgetmask, ssetmask	none		off	high
+*	CONFIG_COMPAT_32BIT_TIME	32-bit time system calls	none: no 32-bit programs (IA32_EMULATION is off)		off	high	Left from the first pass, when IA32_EMULATION was on.
+*	CONFIG_POSIX_TIMERS	timer_create, clock_* on other clocks	Go (CPU profiling timers), libc		keep	medium
+*	CONFIG_FUTEX	futex	every program		keep	high
+*	CONFIG_EPOLL	epoll	Firecracker (epoll_pwait), Go		keep	high
+*	CONFIG_TIMERFD	timerfd	Firecracker (timerfd_create)		keep	high
+*	CONFIG_EVENTFD	eventfd	Firecracker (eventfd2, KVM_IRQFD)		keep	high
+*	CONFIG_SIGNALFD	signalfd	none: not in Firecracker's seccomp list		off	medium	The jailer runs before seccomp; it uses no signalfd in its docs.
+*	CONFIG_SHMEM	shmem	TMPFS (rules.txt) depends on it		keep	high
+*	CONFIG_ADVISE_SYSCALLS	madvise, fadvise	Firecracker (madvise), Go		keep	high
+*	CONFIG_MEMBARRIER	membarrier	none: not in Firecracker's seccomp list; Go does not use it		off	medium
+*	CONFIG_KCMP	kcmp(2)	none		off with DRM	high
+dell-precision-5540	CONFIG_KCMP	kcmp(2)	none; DRM selects it, and SIMPLEDRM needs DRM	#204	keep	high	Goes if #204 drops the screen console.
+*	CONFIG_KALLSYMS	/proc/kallsyms, symbol names in an oops	the kallsyms proof reads /proc/kallsyms as its control; readable oops		keep	high
+*	CONFIG_KALLSYMS_ALL	symbols of data too	none		off	low
+*	CONFIG_PERF_EVENTS	perf_event_open	forced by X86 and KVM		keep	high
+*	CONFIG_PROFILING	profile= boot option	none		off	medium
+*	CONFIG_WERROR	build option	none at run time		keep	high
+*	CONFIG_LOCALVERSION_AUTO	build option	none		keep	high
+*	CONFIG_INITRAMFS_PRESERVE_MTIME	build option	none		keep	high
+*	CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE	build option	none		keep	high
+*	CONFIG_MULTIUSER	uids and capabilities	the jailer drops to one uid per VM		keep	high
+*	CONFIG_PRINTK	kernel log	the health line, the proofs that read the log		keep	high
+*	CONFIG_BUG	BUG()	PANIC_ON_OOPS		keep	high
+*	CONFIG_PCSPKR_PLATFORM	PC speaker	none		off	high
+*	CONFIG_AUDIT	audit netlink	rules.txt keeps it: it prints a seccomp kill of Firecracker		keep	high
+*	CONFIG_BSD_PROCESS_ACCT	acct(2) (root)	none		off	high
+*	name:TASK*	taskstats netlink family, /proc/pid/io	none		off	medium
+*	CONFIG_CPU_ISOLATION	isolcpus, nohz_full	none today	ADR 0010 Dedicated cores may use it	keep	low
+*	CONFIG_HZ_1000	timer frequency	scheduling		keep	high
+*	name:PREEMPT_*	preemption model	scheduling		keep	high
+*	CONFIG_TICK_CPU_ACCOUNTING	CPU time accounting	cgroup cpu.stat		keep	high
+*	name:NO_HZ*	tickless idle	power		keep	high
+*	CONFIG_HIGH_RES_TIMERS	hrtimers	KVM's timers		keep	high
+*	CONFIG_SUSPEND	suspend to RAM: root writes /sys/power/state	none: the Host never sleeps		off	medium	The /sys/power/disk proof uses /sys/power/state as its control; that file needs PM. With SUSPEND off, PM still has a prompt and can stay on.
+*	CONFIG_PM	runtime power management	device power		keep	medium	Keep PM when SUSPEND goes.
+*	CONFIG_PM_DEBUG	PM debug files	none		off	high
+*	CONFIG_PM_TRACE_RTC	writes suspend traces into the RTC	none		off	high	It overwrites the RTC time when used.
+*	CONFIG_RCU_TRACE	RCU trace events	none: tracing is off		off	low
+*	CONFIG_SYSTEM_TRUSTED_KEYRING	kernel keyring of trusted keys	selected by SYSTEM_DATA_VERIFICATION		off with CFG80211	medium
+*	CONFIG_RELAY	relayfs	selected by DRM_I915		off with DRM_I915	high
+*	area:memory	memory management	all		keep	high
+*	CONFIG_SECRETMEM	memfd_secret	none		off	medium
+*	CONFIG_COMPACTION	memory compaction	THP and huge pages		keep	high
+*	CONFIG_MIGRATION	page migration, move_pages (root)	compaction		keep	high
+*	CONFIG_MEMFD_CREATE	memfd_create	Firecracker (memfd_create in its seccomp list)		keep	high
+*	area:security	security	all		keep	high
+*	CONFIG_SECURITY	LSM framework	lockdown and yama (asked for)		keep	high
+*	CONFIG_KEYS	keyrings: add_key, keyctl, any user	none		off with NFS_V4 and CFG80211	high	keyctl had many bugs; nothing uses keys.
+*	area:arch x86	CPU and platform code	every Board		keep	high
+*	name:MITIGATION_*	CPU bug mitigations	every Board		keep	high
+*	CONFIG_SECCOMP	seccomp	Firecracker's filters (PLAN.md must have 9)		keep	high
+*	CONFIG_X86_VSYSCALL_EMULATION	the vsyscall page	none: LEGACY_VSYSCALL_NONE		off	medium	The vsyscall proof stays true with the code gone.
+*	CONFIG_X86_MCE_AMD	AMD machine checks	none: Intel CPUs		off	high
+*	CONFIG_NUMA	NUMA: mbind, set_mempolicy, migrate_pages	none: one node on both Boards		off	medium	The jailer writes cpuset.mems=0, which works without NUMA.
+*	CONFIG_AMD_NUMA	AMD NUMA detection	none		off with NUMA	high
+*	CONFIG_X86_64_ACPI_NUMA	ACPI NUMA	none		off with NUMA	medium
+*	CONFIG_X86_MPPARSE	MP tables	none: ACPI MADT is used		off	low
+*	CONFIG_X86_EXTENDED_PLATFORM	non-PC x86 platforms	none		off	high
+*	CONFIG_ISA_DMA_API	ISA DMA	none		off	low
+*	CONFIG_X86_CHECK_BIOS_CORRUPTION	low memory checks	none		off	low
+*	CONFIG_X86_BOOTPARAM_MEMORY_CORRUPTION_CHECK	default of that check	none		off with X86_CHECK_BIOS_CORRUPTION	low
+*	CONFIG_X86_REROUTE_FOR_BROKEN_BOOT_IRQS	IRQ quirk	none known		keep	low
+qemu-test	name:HYPERVISOR_GUEST	guest support	qemu-test runs as a guest: kvmclock in the test VM		keep	high
+qemu-test	CONFIG_PARAVIRT	paravirt ops	the guest		keep	high
+qemu-test	CONFIG_KVM_GUEST	kvmclock, PV features	the test VM		keep	high
+qemu-test	CONFIG_ARCH_CPUIDLE_HALTPOLL	guest halt polling	the guest		keep	medium
+dell-precision-5540	name:HYPERVISOR_GUEST	guest support	none: bare metal		off	medium
+dell-precision-5540	CONFIG_PARAVIRT	paravirt ops	none		off with HYPERVISOR_GUEST	medium
+dell-precision-5540	CONFIG_KVM_GUEST	guest code	none		off with HYPERVISOR_GUEST	high
+dell-precision-5540	CONFIG_ARCH_CPUIDLE_HALTPOLL	guest halt polling	none		off with KVM_GUEST	high
+*	name:PERF_EVENTS_*	perf PMUs (RAPL, cstate, uncore)	none		off	medium	Reached through perf_event_open, which perf_event_paranoid limits.
+*	CONFIG_X86_INTEL_MEMORY_PROTECTION_KEYS	pkey_alloc, pkey_mprotect	none		keep	low	A protection programs can use; small.
+*	CONFIG_X86_INTEL_TSX_MODE_OFF	TSX off	every Board		keep	high
+*	CONFIG_INPUT_LEDS	keyboard LEDs as LED class devices in sysfs	none		off	medium
+*	CONFIG_HW_RANDOM_VIA	RNG of VIA CPUs	none: Intel CPUs		off	high
+dell-precision-5540	CONFIG_CPU_IDLE_GOV_HALTPOLL	idle governor for guests	none: bare metal		off with HALTPOLL_CPUIDLE	medium

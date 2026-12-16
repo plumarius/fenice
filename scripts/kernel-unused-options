@@ -1,0 +1,758 @@
+#!/bin/sh
+# Lists every Host kernel option that is on although no fragment and no rule
+# asks for it, for each Board (#195). The result is a table with one row per
+# option per Board: docs/research/host-kernel-unused-options.tsv, which the
+# note docs/research/host-kernel-unused-options.md explains.
+#
+# Usage: kernel-unused-options CACHE_DIR JUDGMENTS OUT
+#   CACHE_DIR  as for resolve-kernel-config: the kernel tarball and its
+#              extracted source are there (~/.cache/fenice on the build
+#              machine)
+#   JUDGMENTS  the hand-written judgments, a TSV file (see below)
+#   OUT        the table to write
+#
+# Run it on Linux, such as the build machine:
+#   orb -m fenice-build scripts/kernel-unused-options ~/.cache/fenice \
+#     docs/research/host-kernel-unused-options-judgments.tsv \
+#     docs/research/host-kernel-unused-options.tsv
+# It takes about a minute, most of it to read the kernel source.
+#
+# Steps, per Board (every os/configs/*_defconfig with BR2_LINUX_KERNEL=y):
+#   1. scripts/resolve-kernel-config makes the .config, the same way the
+#      kernel config check does.
+#   2. kconfig-dump, a small C program built against the kernel's own Kconfig
+#      parser (scripts/kconfig of the same source), reads the Kconfig files
+#      and that .config, and prints each bool and tristate option: its value,
+#      whether it has a prompt that is visible, its Kconfig file and line,
+#      its help, its dependencies (and which of them it really needs: those
+#      whose change to n alone makes the dependency false), its active
+#      default, and every select and imply between options. For a string,
+#      int or hex option it prints only what it needs. The report checks
+#      that its values match the .config.
+#   3. report.py joins that with the fragments and rules.txt, with the
+#      Makefiles (which files each CONFIG_X builds, and their lines), with
+#      the C source (how often CONFIG_X is named, as in #ifdef), with a
+#      search of the built files for the ways user space reaches them
+#      (system calls, file system types, socket families, ioctls, netlink),
+#      and with the judgments. It prints the counts, which must add up, and
+#      every option that is proposed off although a chosen option needs it.
+#
+# The judgments file has the columns board, match, reach, host_use,
+# milestone, proposal, sure and note. board is * or a Board name. match is
+# one of:
+#   CONFIG_X     this option
+#   name:GLOB    options whose name matches GLOB, such as name:NET_VENDOR_*
+#   file:PREFIX  options defined in a Kconfig file that starts with PREFIX,
+#                such as file:drivers/net/wireless/
+#   area:AREA    options of an area of the table, such as area:sound
+# The most exact match wins (in that order; a longer GLOB or PREFIX wins over
+# a shorter one, a Board name over *). A new kernel version keeps every
+# judgment that still matches; rows that no line matches have an empty
+# proposal, and the report counts them.
+set -eu
+
+# The two programs that main copies out of this file.
+kconfig_dump_c() {
+	cat <<'EOF'
+/* Prints every option of a resolved .config with the facts report.py
+ * needs. Linked against the kernel's own Kconfig parser. */
+#include <stdio.h>
+#include <string.h>
+#include "lkc.h"
+#include "internal.h"
+
+static const char *tri(tristate t) { return t == yes ? "y" : t == mod ? "m" : "n"; }
+
+/* Prints an expression into gs, and the names of the symbols in it that are
+ * not n into syms (space separated). */
+struct pr { struct gstr *gs; struct gstr *syms; };
+static void pr_fn(void *data, struct symbol *sym, const char *str)
+{
+	struct pr *p = data;
+	str_append(p->gs, str);
+	if (sym && sym->name && p->syms && !(sym->flags & SYMBOL_CONST) &&
+	    (sym->type == S_BOOLEAN || sym->type == S_TRISTATE) &&
+	    sym_get_tristate_value(sym) != no) {
+		str_append(p->syms, sym->name);
+		str_append(p->syms, " ");
+	}
+}
+static void put_expr(struct expr *e, int with_syms)
+{
+	struct gstr gs = str_new(), syms = str_new();
+	struct pr p = { &gs, with_syms ? &syms : NULL };
+	expr_print(e, pr_fn, &p, E_NONE);
+	printf("\t%s", str_get(&gs));
+	if (with_syms)
+		printf("\t%s", str_get(&syms));
+	str_free(&gs);
+	str_free(&syms);
+}
+
+/* Kconfig keeps the value of each expression once computed; this drops
+ * the kept values of e and of the expressions inside it. */
+static void forget(struct expr *e)
+{
+	if (!e)
+		return;
+	e->val_is_valid = false;
+	switch (e->type) {
+	case E_AND:
+	case E_OR:
+		forget(e->left.expr);
+		forget(e->right.expr);
+		break;
+	case E_NOT:
+		forget(e->left.expr);
+		break;
+	default:
+		break;
+	}
+}
+
+/* Prints the options that the dependencies e of an option that is on
+ * really need: those whose change to n alone would make e false. For
+ * "A || B" with both on, neither is printed. */
+static void put_needed(struct expr *e)
+{
+	struct gstr gs = str_new(), syms = str_new();
+	struct pr p = { &gs, &syms };
+	char *names, *name;
+
+	putchar('\t');
+	if (!e || expr_calc_value(e) == no)
+		goto out;
+	expr_print(e, pr_fn, &p, E_NONE);
+	names = strdup(str_get(&syms));
+	for (name = strtok(names, " "); name; name = strtok(NULL, " ")) {
+		struct symbol *d = sym_find(name);
+		tristate saved = d->curr.tri, now;
+		int flags = d->flags;
+
+		/* VALID keeps sym_calc_value from computing d again, and
+		 * forget drops the values Kconfig keeps for e. */
+		d->flags |= SYMBOL_VALID;
+		d->curr.tri = no;
+		forget(e);
+		now = expr_calc_value(e);
+		d->curr.tri = saved;
+		d->flags = flags;
+		forget(e);
+		if (now == no)
+			printf("%s ", name);
+	}
+	free(names);
+out:
+	str_free(&gs);
+	str_free(&syms);
+}
+/* Help text on one line, with tabs and newlines as spaces. */
+static void put_text(const char *s)
+{
+	int space = 0;
+	putchar('\t');
+	if (!s)
+		return;
+	for (; *s; s++) {
+		if (*s == '\n' || *s == '\t' || *s == ' ' || *s == '\r') {
+			space = 1;
+			continue;
+		}
+		if (space)
+			putchar(' ');
+		space = 0;
+		putchar(*s);
+	}
+}
+
+int main(int argc, char **argv)
+{
+	struct symbol *sym;
+	struct property *prop;
+	struct menu *menu;
+
+	if (argc != 3) {
+		fprintf(stderr, "usage: kconfig-dump Kconfig CONFIG\n");
+		return 2;
+	}
+	conf_parse(argv[1]);
+	if (conf_read(argv[2])) {
+		fprintf(stderr, "kconfig-dump: cannot read %s\n", argv[2]);
+		return 1;
+	}
+	for_all_symbols(sym) {
+		if (sym->name)
+			sym_calc_value(sym);
+	}
+	for_all_symbols(sym) {
+		const char *file = "", *help = NULL, *prompt = "";
+		int line = 0, nprompts = 0;
+		struct property *def = NULL;
+
+		if (!sym->name || sym->flags & SYMBOL_CONST)
+			continue;
+		/* DEP name dir_dep_needed, for string, int and hex options: a
+		 * fragment can ask for one, such as CONFIG_EXTRA_FIRMWARE. */
+		if (sym->type != S_BOOLEAN && sym->type != S_TRISTATE) {
+			printf("DEP\t%s", sym->name);
+			put_needed(sym->dir_dep.expr);
+			putchar('\n');
+			continue;
+		}
+		list_for_each_entry(menu, &sym->menus, link) {
+			if (!*file) {
+				file = menu->filename;
+				line = menu->lineno;
+			}
+			if (!help && menu->help)
+				help = menu->help;
+		}
+		for_all_prompts(sym, prop) {
+			if (!nprompts++)
+				prompt = prop->text;
+		}
+		for_all_defaults(sym, prop) {
+			if (expr_calc_value(prop->visible.expr) != no) {
+				def = prop;
+				break;
+			}
+		}
+		/* SYM name type value visible nprompts choice file line prompt
+		 * dir_dep dir_dep_needed rev_dep_value implied_value default
+		 * default_on default_value help */
+		printf("SYM\t%s\t%s\t%s\t%s\t%d\t%d\t%s\t%d", sym->name,
+		       sym_type_name(sym->type), tri(sym_get_tristate_value(sym)),
+		       tri(sym->visible), nprompts, sym_is_choice_value(sym) ? 1 : 0,
+		       file, line);
+		put_text(prompt);
+		put_expr(sym->dir_dep.expr, 0);
+		put_needed(sym->dir_dep.expr);
+		printf("\t%s\t%s", tri(sym->rev_dep.tri), tri(sym->implied.tri));
+		if (def) {
+			put_expr(def->expr, 1);
+			printf("\t%s", tri(expr_calc_value(def->expr)));
+		} else {
+			printf("\t\t\tn");
+		}
+		put_text(help);
+		putchar('\n');
+
+		/* REL kind from to active */
+		for (prop = sym->prop; prop; prop = prop->next) {
+			struct symbol *to;
+			int active;
+
+			if (prop->type != P_SELECT && prop->type != P_IMPLY)
+				continue;
+			to = prop_get_symbol(prop);
+			active = sym_get_tristate_value(sym) != no &&
+				 expr_calc_value(prop->visible.expr) != no;
+			printf("REL\t%s\t%s\t%s\t%d\n",
+			       prop->type == P_SELECT ? "select" : "imply",
+			       sym->name, to->name, active);
+		}
+	}
+	return 0;
+}
+EOF
+}
+
+report_py() {
+	cat <<'EOF'
+#!/usr/bin/env python3
+# report.py SRC OS_DIR JUDGMENTS OUT_TSV BOARD=DEFCONFIG=CONFIG=DUMP...
+# Joins the Kconfig dump of each Board with the Makefiles and the source
+# tree, and with the hand-written judgments, into one table.
+import collections
+import fnmatch
+import os
+import re
+import sys
+
+src, osdir, judgments_path, out_path = sys.argv[1:5]
+boards = [a.split("=", 3) for a in sys.argv[5:]]
+
+SKIP_TOP = {"Documentation", "tools", "scripts", "samples", "LICENSES", ".git"}
+
+
+def walk(exts):
+    for top in sorted(os.listdir(src)):
+        p = os.path.join(src, top)
+        if top in SKIP_TOP or not os.path.isdir(p):
+            continue
+        for d, dirs, files in os.walk(p):
+            rel = os.path.relpath(d, src)
+            parts = rel.split(os.sep)
+            if parts[0] == "arch" and len(parts) > 1 and parts[1] != "x86":
+                dirs[:] = []
+                continue
+            dirs.sort()
+            for f in sorted(files):
+                if f.endswith(exts) or f in exts:
+                    yield os.path.join(rel, f)
+
+
+_lines = {}
+
+
+def nlines(rel):
+    if rel not in _lines:
+        try:
+            with open(os.path.join(src, rel), "rb") as f:
+                _lines[rel] = f.read().count(b"\n")
+        except OSError:
+            _lines[rel] = 0
+    return _lines[rel]
+
+
+def read(rel):
+    with open(os.path.join(src, rel), "r", errors="replace") as f:
+        return f.read()
+
+
+# --- Makefiles: which files and folders each CONFIG_X builds -------------
+ASSIGN = re.compile(r"^\s*([\w.\-/]+)-\$\(CONFIG_(\w+)\)\s*[:+]?=\s*(.*)$")
+COMPOSITE = re.compile(r"^\s*([\w.\-/]+)-(y|objs)\s*[:+]?=\s*(.*)$")
+NOT_OBJ = re.compile(r"(flags|FLAGS|SANITIZE|_SANITIZE|^always|^targets|^subdir|^hostprogs|^extra|^clean)")
+
+by_config = collections.defaultdict(list)  # name -> [(dir, target)]
+composites = {}  # (dir, name) -> [targets]
+for mk in ["Makefile", "Kbuild"] + list(walk(("Makefile", "Kbuild"))):
+    d = os.path.dirname(mk)
+    text = read(mk).replace("\\\n", " ")
+    for line in text.split("\n"):
+        line = line.split("#", 1)[0]
+        m = COMPOSITE.match(line)
+        if m and not NOT_OBJ.search(m.group(1)):
+            composites.setdefault((d, m.group(1)), []).extend(m.group(3).split())
+        m = ASSIGN.match(line)
+        if m and not NOT_OBJ.search(m.group(1)):
+            for t in m.group(3).split():
+                if t.endswith(".o") or t.endswith("/"):
+                    by_config[m.group(2)].append((d, t))
+
+_dirlines = {}
+
+
+def dirlines(rel):
+    if rel not in _dirlines:
+        n = 0
+        for dd, _, files in os.walk(os.path.join(src, rel)):
+            for f in files:
+                if f.endswith((".c", ".h", ".S", ".rs")):
+                    n += nlines(os.path.relpath(os.path.join(dd, f), src))
+        _dirlines[rel] = n
+    return _dirlines[rel]
+
+
+def resolve(d, target, seen):
+    """The source files (and folders) behind one Makefile target."""
+    files, dirs = set(), set()
+    if target.endswith("/"):
+        p = os.path.normpath(os.path.join(d, target))
+        if os.path.isdir(os.path.join(src, p)):
+            dirs.add(p)
+        return files, dirs
+    base = target[:-2]
+    key = (d, base)
+    if key in composites and key not in seen:
+        seen.add(key)
+        for t in composites[key]:
+            if t.endswith(".o"):
+                f2, d2 = resolve(d, t, seen)
+                files |= f2
+                dirs |= d2
+        return files, dirs
+    for ext in (".c", ".S", ".rs"):
+        p = os.path.normpath(os.path.join(d, base + ext))
+        if os.path.isfile(os.path.join(src, p)):
+            files.add(p)
+            break
+    return files, dirs
+
+
+built = {}
+for name, targets in by_config.items():
+    files, dirs = set(), set()
+    for d, t in targets:
+        f2, d2 = resolve(d, t, set())
+        files |= f2
+        dirs |= d2
+    built[name] = (sorted(files), sorted(dirs))
+
+# --- References to CONFIG_X in C code (#ifdef, IS_ENABLED) ---------------
+REF = re.compile(r"\bCONFIG_(\w+)")
+refs = collections.Counter()
+for f in walk((".c", ".h", ".S")):
+    for name in REF.findall(read(f)):
+        refs[name] += 1
+
+# --- What reaches the code: marks found in the built files --------------
+MARKS = [
+    ("syscall", r"\bSYSCALL_DEFINE\d|\bCOMPAT_SYSCALL_DEFINE"),
+    ("filesystem", r"\bregister_filesystem\s*\("),
+    ("socket-family", r"\bsock_register\s*\("),
+    ("net-protocol", r"\b(proto_register|inet6?_add_protocol|dev_add_pack|inet6?_register_protosw)\s*\("),
+    ("netlink", r"\b(genl_register_family|rtnl_register\w*|netlink_kernel_create|nfnetlink_subsys_register)\s*\("),
+    ("netdev-type", r"\b(rtnl_link_register|register_netdevice|alloc_netdev\w*|alloc_etherdev\w*)\s*\("),
+    ("netfilter", r"\b(nft_register_\w+|xt_register_\w+|nf_register_net_hooks?|nf_conntrack_helper_register)\s*\("),
+    ("char-device", r"\b(misc_register|register_chrdev\w*|cdev_add|cdev_device_add|alloc_chrdev_region)\s*\("),
+    ("block-device", r"\b(register_blkdev|add_disk|device_add_disk|blk_mq_alloc_disk)\s*\("),
+    ("ioctl", r"\.(unlocked_ioctl|compat_ioctl)\s*="),
+    ("procfs", r"\bproc_create\w*\s*\("),
+    ("sysctl", r"\bregister_(net_)?sysctl\w*\s*\("),
+    ("sysfs", r"\b(sysfs_create_\w+|DEVICE_ATTR\w*|kobject_create_and_add)\b"),
+    ("module-param", r"\bmodule_param\w*\s*\("),
+    ("bus-driver", r"\b(pci_register_driver|module_pci_driver|usb_register\w*|module_usb_driver|platform_driver_register|module_platform_driver|acpi_bus_register_driver|module_acpi_driver|hid_register_driver|module_hid_driver|module_i2c_driver|i2c_add_driver|serio_register_driver|module_serio_driver|register_virtio_driver|module_virtio_driver|spi_register_driver|module_spi_driver|pnp_register_driver|module_pnp_driver|hda_codec_driver|module_hda_codec_driver)\b"),
+    ("crypto-alg", r"\bcrypto_register_\w+\s*\("),
+    ("binfmt", r"\bregister_binfmt\s*\("),
+    ("lsm", r"\bDEFINE_LSM\s*\("),
+]
+MARKS = [(n, re.compile(p)) for n, p in MARKS]
+_marks = {}
+
+
+def marks_of(files, dirs):
+    found = collections.Counter()
+    todo = list(files)
+    for d in dirs:
+        for dd, _, fs in os.walk(os.path.join(src, d)):
+            todo += [os.path.relpath(os.path.join(dd, f), src) for f in fs if f.endswith(".c")]
+    for f in todo:
+        if f not in _marks:
+            text = read(f)
+            _marks[f] = {n for n, p in MARKS if p.search(text)}
+        for n in _marks[f]:
+            found[n] += 1
+    return " ".join(sorted(found))
+
+
+# --- Areas, by the Kconfig file ---------------------------------------
+AREAS = [
+    ("drivers/block/", "block"), ("block/", "block"), ("drivers/md/", "block"),
+    ("drivers/nvme/", "storage drivers"), ("drivers/ata/", "storage drivers"),
+    ("drivers/scsi/", "storage drivers"), ("drivers/cdrom/", "storage drivers"),
+    ("drivers/mmc/", "storage drivers"), ("drivers/memstick/", "storage drivers"),
+    ("drivers/ufs/", "storage drivers"),
+    ("fs/", "file systems"),
+    ("drivers/net/", "network drivers"), ("drivers/ptp/", "network drivers"),
+    ("drivers/net/wireless/", "network drivers"),
+    ("net/", "network protocols"),
+    ("drivers/gpu/", "graphics"), ("drivers/video/", "graphics"), ("drivers/char/agp/", "graphics"),
+    ("sound/", "sound"),
+    ("drivers/usb/", "USB"), ("drivers/thunderbolt/", "USB"),
+    ("drivers/hid/", "input and HID"), ("drivers/input/", "input and HID"),
+    ("drivers/tty/", "TTY and console"),
+    ("drivers/virtio/", "virtualization"), ("arch/x86/kvm/", "virtualization"),
+    ("virt/", "virtualization"), ("drivers/hv/", "virtualization"),
+    ("drivers/xen/", "virtualization"), ("arch/x86/xen/", "virtualization"),
+    ("drivers/acpi/", "ACPI and firmware"), ("drivers/firmware/", "ACPI and firmware"),
+    ("drivers/platform/", "ACPI and firmware"),
+    ("drivers/pci/", "PCI"),
+    ("drivers/iommu/", "IOMMU"),
+    ("drivers/", "other drivers"),
+    ("crypto/", "crypto"), ("arch/x86/crypto/", "crypto"), ("lib/crypto/", "crypto"),
+    ("lib/Kconfig.debug", "debug"), ("lib/Kconfig.kfence", "debug"), ("lib/Kconfig.ubsan", "debug"),
+    ("lib/Kconfig.kasan", "debug"), ("lib/Kconfig.kcsan", "debug"), ("lib/Kconfig.kmsan", "debug"),
+    ("mm/Kconfig.debug", "debug"), ("kernel/trace/", "debug"), ("arch/x86/Kconfig.debug", "debug"),
+    ("kernel/rcu/", "core kernel"), ("kernel/gcov/", "debug"),
+    ("lib/", "library"),
+    ("security/", "security"),
+    ("mm/", "memory"),
+    ("arch/x86/", "arch x86"), ("arch/", "arch x86"),
+    ("kernel/", "core kernel"), ("init/", "core kernel"), ("usr/", "core kernel"),
+    ("certs/", "core kernel"), ("io_uring/", "core kernel"), ("ipc/", "core kernel"),
+    ("Kconfig", "core kernel"),
+]
+
+
+def area_of(path):
+    best = None
+    for prefix, area in AREAS:
+        if path.startswith(prefix) and (best is None or len(prefix) > len(best[0])):
+            best = (prefix, area)
+    return best[1] if best else "other"
+
+
+# --- Judgments ----------------------------------------------------------
+judgments = []
+if os.path.exists(judgments_path):
+    with open(judgments_path) as f:
+        head = None
+        for line in f:
+            if line.startswith("#") or not line.strip():
+                continue
+            cols = line.rstrip("\n").split("\t")
+            if head is None:
+                head = cols
+                continue
+            cols += [""] * (len(head) - len(cols))
+            judgments.append(dict(zip(head, cols)))
+
+
+def judge(board, name, kfile, area):
+    best, best_rank = None, None
+    for j in judgments:
+        if j["board"] not in ("*", board):
+            continue
+        m = j["match"]
+        if m == "CONFIG_" + name:
+            rank = (4, 0)
+        elif m.startswith("name:") and fnmatch.fnmatchcase(name, m[5:]):
+            rank = (3, len(m))
+        elif m.startswith("file:") and kfile.startswith(m[5:]):
+            rank = (2, len(m))
+        elif m == "area:" + area:
+            rank = (1, 0)
+        else:
+            continue
+        rank = rank + (j["board"] != "*",)
+        if best_rank is None or rank > best_rank:
+            best, best_rank = j, rank
+    return best or {}
+
+
+# --- One Board ------------------------------------------------------------
+def config_lines(path):
+    on, off = {}, set()
+    for line in open(path):
+        m = re.match(r"^CONFIG_(\w+)=(.*)$", line.strip())
+        if m:
+            on[m.group(1)] = m.group(2)
+        m = re.match(r"^# CONFIG_(\w+) is not set", line.strip())
+        if m:
+            off.add(m.group(1))
+    return on, off
+
+
+def short(text, n=220):
+    text = text.strip()
+    m = re.match(r"(.+?\.)(\s|$)", text)
+    if m and len(m.group(1)) <= n:
+        return m.group(1)
+    return text[:n] + ("..." if len(text) > n else "")
+
+
+arch_defconfig, _ = config_lines(os.path.join(src, "arch/x86/configs/x86_64_defconfig"))
+rules_on, _ = config_lines(os.path.join(osdir, "kernel/rules.txt"))
+
+COLS = ["board", "option", "class", "area", "why_on", "forced_by", "needed_by",
+        "kconfig", "prompt", "help", "built_files", "built_dirs", "lines", "refs",
+        "reach_hints", "reach", "host_use", "milestone", "proposal", "sure", "note",
+        "judged_by", "goes_if_proposals_taken"]
+rows = []
+summary = []
+for board, defconfig, config, dump in boards:
+    text = open(defconfig).read()
+    frag = re.search(r'^BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="(.*)"', text, re.M).group(1)
+    asked = {}
+    for fpath in frag.split():
+        fpath = fpath.replace("$(BR2_EXTERNAL_FENICE_PATH)", osdir)
+        on, _ = config_lines(fpath)
+        for k in on:
+            asked.setdefault(k, os.path.relpath(fpath, os.path.dirname(osdir)))
+    syms, sel, imp = {}, collections.defaultdict(list), collections.defaultdict(list)
+    selects_of = collections.defaultdict(list)
+    other_deps = {}
+    for line in open(dump):
+        c = line.rstrip("\n").split("\t")
+        if c[0] == "SYM":
+            (name, typ, val, vis, nprompts, choice, kfile, kline, prompt, dep,
+             dep_on, rev, impl, dflt, dflt_on, dflt_val, help_) = c[1:18]
+            syms[name] = dict(val=val, vis=vis, nprompts=int(nprompts), choice=choice == "1",
+                              kfile=kfile, kline=kline, prompt=prompt, dep=dep,
+                              dep_on=dep_on.split(), rev=rev, impl=impl, dflt=dflt,
+                              dflt_on=dflt_on.split(), dflt_val=dflt_val, help=help_)
+        elif c[0] == "DEP":
+            other_deps[c[1]] = c[2].split()
+        elif c[0] == "REL" and c[4] == "1":
+            (sel if c[1] == "select" else imp)[c[3]].append(c[2])
+            if c[1] == "select":
+                selects_of[c[2]].append(c[3])
+    on = sorted(n for n, s in syms.items() if s["val"] in ("y", "m"))
+    # kconfig-dump computed every value again: it must agree with the .config.
+    resolved, _ = config_lines(config)
+    if set(on) != {k for k, v in resolved.items() if v in ("y", "m")}:
+        sys.exit("report.py: %s: kconfig-dump and the .config disagree" % board)
+    onset = set(on)
+    asked_on = [n for n in on if n in asked]
+    rule_on = [n for n in on if n not in asked and n in rules_on]
+    chosen = set(asked_on) | set(rule_on)
+    # What the chosen options need: their direct dependencies that are on,
+    # and what they select, followed through.
+    needed = {}
+    # Options with a value, such as CONFIG_EXTRA_FIRMWARE, count too.
+    todo = [(n, n) for n in sorted(chosen)]
+    todo += [(n, n) for n in sorted(set(asked) | set(rules_on)) if n in other_deps]
+    while todo:
+        n, root = todo.pop(0)
+        deps = syms[n]["dep_on"] if n in syms else other_deps[n]
+        for d in deps + selects_of.get(n, []):
+            if d in onset and d not in chosen and d not in needed:
+                needed[d] = root
+                todo.append((d, root))
+    n_noprompt = n_listed = 0
+    for n in on:
+        if n in chosen:
+            continue
+        s = syms[n]
+        selectors = sorted(x for x in sel.get(n, []) if x in onset)
+        impliers = sorted(x for x in imp.get(n, []) if x in onset)
+        hidden = s["nprompts"] == 0 or s["vis"] == "n"
+        if hidden:
+            cls = "noprompt"
+            n_noprompt += 1
+        else:
+            cls = "listed"
+            n_listed += 1
+        if s["rev"] != "n" and selectors:
+            why = "selected"
+        elif s["choice"]:
+            why = "choice: arch defconfig" if n in arch_defconfig else "choice: default"
+        elif not hidden and n in arch_defconfig:
+            why = "arch defconfig"
+        elif impliers and s["impl"] != "n":
+            why = "implied"
+        elif not hidden and s["dflt_val"] == "n":
+            # resolve-kernel-config starts from "make defconfig" and merges
+            # the fragments into that .config: a value from that first pass
+            # stays, also when its default is n after the merge (such as an
+            # option whose default is !EXPERT).
+            why = "first pass; default now n (%s)" % (s["dflt"] or "no default")
+        elif hidden and s["nprompts"] > 0:
+            why = "default (prompt hidden)"
+        else:
+            why = "default " + (s["dflt"] or "?")
+        if selectors:
+            forced = "selected by " + " ".join(selectors)
+        elif impliers:
+            forced = "implied by " + " ".join(impliers)
+        elif hidden:
+            forced = "default " + (s["dflt"] or "?")
+            deps = [d for d in s["dep_on"] if d not in s["dflt_on"]]
+            if deps:
+                forced += "; depends on " + " ".join(deps)
+        else:
+            forced = ""
+        files, dirs = built.get(n, ([], []))
+        lines = sum(nlines(f) for f in files)
+        shown = files[:8] + (["+%d more" % (len(files) - 8)] if len(files) > 8 else [])
+        area = area_of(s["kfile"])
+        j = judge(board, n, s["kfile"], area) if cls == "listed" else {}
+        rows.append({
+            "board": board, "option": "CONFIG_" + n, "class": cls, "area": area,
+            "why_on": why, "forced_by": forced,
+            "needed_by": ("CONFIG_" + needed[n]) if n in needed else "",
+            "kconfig": "%s:%s" % (s["kfile"], s["kline"]), "prompt": s["prompt"],
+            "help": short(s["help"]), "built_files": " ".join(shown),
+            "built_dirs": " ".join("%s (%d)" % (d, dirlines(d)) for d in dirs),
+            "lines": str(lines), "refs": str(refs.get(n, 0)),
+            "reach_hints": marks_of(files, []) if cls == "listed" else "",
+            "reach": j.get("reach", ""), "host_use": j.get("host_use", ""),
+            "milestone": j.get("milestone", ""), "proposal": j.get("proposal", ""),
+            "sure": j.get("sure", ""), "note": j.get("note", ""),
+            "judged_by": j.get("match", ""),
+        })
+    # An option with no prompt goes by itself when every option that
+    # selects it goes: follow the "off" proposals through the selects.
+    mine = {r["option"][7:]: r for r in rows if r["board"] == board}
+    gone = {n for n, r in mine.items() if r["class"] == "listed" and r["proposal"].startswith("off")}
+    changed = True
+    while changed:
+        changed = False
+        for n, r in mine.items():
+            if r["class"] == "noprompt" and n not in gone and r["forced_by"].startswith("selected by "):
+                if all(x in gone for x in r["forced_by"][len("selected by "):].split()):
+                    gone.add(n)
+                    changed = True
+    for n, r in mine.items():
+        r["goes_if_proposals_taken"] = "yes" if r["class"] == "noprompt" and n in gone else ""
+    n_follow = sum(1 for n, r in mine.items() if r["goes_if_proposals_taken"])
+    summary.append((board, len(on), len(asked_on), len(rule_on), n_listed, n_noprompt,
+                    sum(1 for r in rows if r["board"] == board and r["class"] == "listed" and r["needed_by"]),
+                    sum(1 for r in rows if r["board"] == board and r["class"] == "listed" and not r["proposal"]),
+                    n_follow))
+
+with open(out_path, "w") as f:
+    f.write("\t".join(COLS) + "\n")
+    for r in rows:
+        f.write("\t".join(r[c].replace("\t", " ") for c in COLS) + "\n")
+for board, total, a, r, listed, noprompt, need, unjudged, follow in summary:
+    ok = "ok" if total == a + r + listed + noprompt else "MISMATCH"
+    print("%s: on %d = fragments %d + rules only %d + listed %d + no prompt %d (%s); "
+          "listed and needed by a chosen option %d; listed without a judgment %d; "
+          "no prompt and gone with the off proposals %d"
+          % (board, total, a, r, listed, noprompt, ok, need, unjudged, follow))
+    props = collections.Counter(
+        "off with ..." if x["proposal"].startswith("off with") else x["proposal"] or "none"
+        for x in rows if x["board"] == board and x["class"] == "listed")
+    print("%s: proposals %s" % (board, ", ".join("%s %d" % kv for kv in sorted(props.items()))))
+    for x in rows:
+        if x["board"] == board and x["class"] == "listed" and x["needed_by"] and x["proposal"].startswith("off"):
+            print("%s: %s is proposed off, but %s needs it" % (board, x["option"], x["needed_by"]))
+EOF
+}
+
+main() {
+	if [ "$#" -ne 3 ]; then
+		echo "usage: kernel-unused-options CACHE_DIR JUDGMENTS OUT" >&2
+		exit 2
+	fi
+	cache=$1
+	judgments=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+	out=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
+	root=$(cd "$(dirname "$0")/.." && pwd)
+
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT
+
+	cross=
+	if [ "$(uname -m)" != x86_64 ]; then
+		cross=x86_64-linux-gnu-
+	fi
+
+	boards=
+	version=
+	for defconfig in "$root"/os/configs/*_defconfig; do
+		grep -q '^BR2_LINUX_KERNEL=y$' "$defconfig" || continue
+		name=$(basename "$defconfig" _defconfig | tr _ -)
+		v=$(sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\(.*\)"$/\1/p' "$defconfig")
+		if [ -n "$version" ] && [ "$v" != "$version" ]; then
+			echo "kernel-unused-options: the Boards use different kernel versions ($version, $v)" >&2
+			exit 2
+		fi
+		version=$v
+		"$root/scripts/resolve-kernel-config" "$defconfig" "$cache" "$tmp/$name.config"
+		boards="$boards $name=$defconfig=$tmp/$name.config=$tmp/$name.dump"
+	done
+	src="$cache/kernel-config/linux-$version"
+
+	# The Kconfig parser, built by the kernel's own make, and kconfig-dump
+	# linked against it.
+	make -s -C "$src" O="$tmp/build" ARCH=x86_64 CROSS_COMPILE="$cross" defconfig
+	k="$tmp/build/scripts/kconfig"
+	kconfig_dump_c >"$tmp/kconfig-dump.c"
+	report_py >"$tmp/report.py"
+	gcc -O1 -I"$src/scripts/kconfig" -I"$src/scripts/include" -I"$k" -o "$tmp/kconfig-dump" "$tmp/kconfig-dump.c" \
+		"$k/confdata.o" "$k/expr.o" "$k/lexer.lex.o" "$k/menu.o" "$k/parser.tab.o" \
+		"$k/preprocess.o" "$k/symbol.o" "$k/util.o"
+
+	# Kconfig asks the compiler and other tools what they support, through
+	# these variables, which the kernel's Makefile sets for its own runs.
+	for board in $boards; do
+		name=${board%%=*}
+		(
+			cd "$src"
+			CC_VERSION_TEXT=$("${cross}gcc" --version | head -n 1)
+			export CC_VERSION_TEXT srctree="$src" ARCH=x86_64 SRCARCH=x86 KERNELVERSION="$version" \
+				CC="${cross}gcc" LD="${cross}ld" NM="${cross}nm" OBJCOPY="${cross}objcopy" \
+				HOSTCC=gcc HOSTCXX=g++ RUSTC=rustc BINDGEN=bindgen PAHOLE=pahole CLANG_FLAGS=
+			"$tmp/kconfig-dump" Kconfig "$tmp/$name.config" >"$tmp/$name.dump" 2>"$tmp/$name.dump.log"
+		)
+	done
+
+	# shellcheck disable=SC2086 # the Board list is split on spaces on purpose
+	python3 -I "$tmp/report.py" "$src" "$root/os" "$judgments" "$out" $boards
+}
+
+main "$@"
