@@ -140,6 +140,37 @@ func judgeFilesystems(data []byte) error {
 	return nil
 }
 
+// lsmNames are the security modules by their LSM_ID_ number
+// (include/uapi/linux/lsm.h).
+var lsmNames = map[uint64]string{
+	100: "capability", 101: "selinux", 102: "smack", 103: "tomoyo", 104: "apparmor",
+	105: "yama", 106: "loadpin", 107: "safesetid", 108: "lockdown", 109: "bpf",
+	110: "landlock", 111: "ima", 112: "evm", 113: "ipe",
+}
+
+// judgeLSMs wants the active security modules, as lsm_list_modules gives
+// their ids, to be capability, lockdown and yama, and no other.
+// Capability is always active, so it is the control.
+func judgeLSMs(ids []uint64) error {
+	active := map[string]bool{}
+	var names []string
+	for _, id := range ids {
+		name, ok := lsmNames[id]
+		if !ok {
+			name = strconv.FormatUint(id, 10)
+		}
+		active[name] = true
+		names = append(names, name)
+	}
+	if !active["capability"] {
+		return errors.New("control: capability is not active")
+	}
+	if len(ids) != 3 || !active["lockdown"] || !active["yama"] {
+		return errors.New("got " + strings.Join(names, " "))
+	}
+	return nil
+}
+
 // capSysRawio is the bit of CAP_SYS_RAWIO in a capability set.
 const capSysRawio = 17
 

@@ -1,6 +1,7 @@
 package hardening
 
 import (
+	"fmt"
 	"syscall"
 	"unsafe"
 )
@@ -34,7 +35,8 @@ var run = map[string]try{
 	// loader in a virtual machine. Real on the laptop.
 	"microcode reload file -> ENOENT": {inInit,
 		tryGone("/sys/devices/system/cpu/microcode/reload", "/sys/devices/system/cpu")},
-	"/proc/filesystems lists no tracefs": {inInit, tryFilesystems},
+	"/proc/filesystems lists no tracefs":                        {inInit, tryFilesystems},
+	"active security modules are capability, lockdown and yama": {inInit, tryLSMs},
 	// The perf PMU for kprobes, which KPROBE_EVENTS in the FTRACE menu adds.
 	// software is the PMU of the software events, always there.
 	"/sys/bus/event_source/devices/kprobe -> ENOENT": {inInit,
@@ -57,10 +59,11 @@ var run = map[string]try{
 // arch/x86/entry/syscalls/syscall_64.tbl. A wrong number gives ENOSYS and
 // would look like a pass; the stock kernel test catches that.
 const (
-	sysFinitModule   = 313
-	sysKexecFileLoad = 320
-	sysBPF           = 321
-	sysIOUringSetup  = 425
+	sysFinitModule    = 313
+	sysKexecFileLoad  = 320
+	sysBPF            = 321
+	sysIOUringSetup   = 425
+	sysLSMListModules = 461
 )
 
 // errnoOf is nil for 0, so wantErrno sees a success as one.
@@ -150,3 +153,16 @@ func trySwapon() error {
 // SIGSEGV. A read of the page is not enough: in mode XONLY a read fails
 // too, but the call works. In crash_linux_amd64.s.
 func callVsyscall()
+
+// tryLSMs asks the kernel for its active security modules (Linux 6.8 and
+// later), for judgeLSMs. 16 ids is more than the kernel has.
+func tryLSMs() error {
+	ids := make([]uint64, 16)
+	size := uint32(len(ids) * 8)
+	n, _, e := syscall.RawSyscall(sysLSMListModules, uintptr(unsafe.Pointer(&ids[0])),
+		uintptr(unsafe.Pointer(&size)), 0)
+	if e != 0 {
+		return fmt.Errorf("control: lsm_list_modules: %w", e)
+	}
+	return judgeLSMs(ids[:n])
+}
