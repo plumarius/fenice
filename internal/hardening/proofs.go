@@ -61,6 +61,7 @@ var Proofs = []Proof{
 	{Name: "brk and mmap differ between processes", Covers: []string{"kernel.randomize_va_space"}},
 	{Name: "iptables getsockopt as root -> ENOPROTOOPT", Covers: []string{"CONFIG_IP_NF_IPTABLES_LEGACY"}},
 	{Name: "ip6tables getsockopt as root -> ENOPROTOOPT", Covers: []string{"CONFIG_IP6_NF_IPTABLES_LEGACY"}},
+	{Name: "bind [::1] in a new network namespace as root -> EADDRNOTAVAIL", Covers: []string{"cmdline:ipv6.disable_ipv6=1"}},
 	{Name: "/proc/filesystems lists no tracefs", Covers: []string{"CONFIG_TRACING", "CONFIG_FTRACE"}},
 	{Name: "/sys/bus/event_source/devices/kprobe -> ENOENT", Covers: []string{"CONFIG_FTRACE"}},
 	{Name: "/proc/cgroups lists no v1-only controller", Covers: []string{
@@ -139,13 +140,12 @@ var Exceptions = map[string]Exception{
 	"CONFIG_MICROCODE":                       Pending(87),
 	"cmdline:kvm_intel.nested=0":             Pending(87),
 	"cmdline:noinitrd":                       Pending(87),
-	"cmdline:ipv6.disable_ipv6=1":            Pending(87),
 	"kernel.sysrq":                           Pending(87),
 	"kernel.panic_on_oops":                   Pending(87),
 	"vm.mmap_rnd_bits":                       NoProof("32 bits of randomness instead of 28 shows only over many samples, and the address range a sample may fall in depends on the stack limit and more; the brk and mmap proof shows that mmap moves"),
 	"user.max_user_namespaces":               NoProof("USER_NS is off, so the kernel never reads it; the clone proof covers USER_NS"),
 	"net.ipv4.conf.all.accept_redirects":     Pending(87),
 	"net.ipv4.conf.default.accept_redirects": Pending(87),
-	"net.ipv6.conf.all.disable_ipv6":         Pending(87),
-	"net.ipv6.conf.default.disable_ipv6":     Pending(87),
+	"net.ipv6.conf.all.disable_ipv6":         NoProof("the ipv6 field of the health line checks it: after the uplink is up, /proc/net/if_inet6 must be empty. The command line parameter disables the Host's devices too, so only both together fail it"),
+	"net.ipv6.conf.default.disable_ipv6":     NoProof("it reaches only devices made after boot, such as the TAP devices of Firecracker; TUN is off, so the Host makes none yet. Give it a proof when TUN comes"),
 }
