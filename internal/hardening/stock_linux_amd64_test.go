@@ -50,6 +50,15 @@ var stock = map[string]string{
 	"/sys/firmware/efi/runtime-map -> ENOENT": "fails",
 	// Ubuntu builds devices, freezer, net_cls and net_prio in.
 	"/proc/cgroups lists no v1-only controller": "fails",
+	// The runner has no lockdown (root opened /dev/mem above), so root
+	// gets: iopl works, the MSR write gives EINVAL (7 bytes; CI loads the
+	// msr module), the PCI write gives 0, the perf event opens, and the
+	// trace file opens.
+	"iopl(3) as root -> EPERM":          "fails",
+	"MSR write as root -> EPERM":        "fails",
+	"PCI config write as root -> EPERM": "fails",
+	"perf REGS_INTR as root -> EPERM":   "fails",
+	"tracefs open as root -> EPERM":     "fails",
 	"/sys/module/kvm_amd -> ENOENT": "same: Ubuntu builds kvm_amd as a module, " +
 		"which the runner loads only on an AMD CPU",
 	"microcode reload file -> ENOENT": "same: the kernel turns off the microcode " +

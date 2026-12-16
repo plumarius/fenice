@@ -194,7 +194,7 @@ func writeSysctls(health *boot.Health) {
 func proveHardening(health *boot.Health, reaper *boot.Reaper) {
 	// The kernel prints a line for each crash try that it kills, such as
 	// "traps: exe[61] general protection fault".
-	say(fmt.Sprintf("hardening: %d proofs; kernel lines about a fault in exe are expected", len(hardening.Proofs)))
+	say(fmt.Sprintf("hardening: %d proofs; kernel lines about a fault or lockdown in exe are expected", len(hardening.Proofs)))
 	failures := hardening.Run(reaper)
 	if len(failures) == 0 {
 		say("hardening: every proof holds")

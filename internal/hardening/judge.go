@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -117,4 +118,30 @@ func judgeCgroups(data []byte) error {
 		return fmt.Errorf("got %v", found)
 	}
 	return nil
+}
+
+// capSysRawio is the bit of CAP_SYS_RAWIO in a capability set.
+const capSysRawio = 17
+
+// wantCap is nil when the CapEff line of a /proc/self/status text has the
+// bit. A try that a missing capability refuses with the same error as the
+// hardening, such as iopl, checks it first: else the proof would hold for
+// the wrong reason.
+func wantCap(status string, bit uint, name string) error {
+	for line := range strings.Lines(status) {
+		value, ok := strings.CutPrefix(line, "CapEff:")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		caps, err := strconv.ParseUint(value, 16, 64)
+		if err != nil {
+			return fmt.Errorf("need %s, CapEff is %q: %w", name, value, err)
+		}
+		if caps&(1<<bit) == 0 {
+			return fmt.Errorf("need %s, CapEff is %s", name, value)
+		}
+		return nil
+	}
+	return fmt.Errorf("need %s, no CapEff line", name)
 }

@@ -122,3 +122,28 @@ func TestJudgeCgroups(t *testing.T) {
 		})
 	}
 }
+
+func TestWantCap(t *testing.T) {
+	// CapEff lines from /proc/self/status: root, and root without
+	// CAP_SYS_RAWIO (bit 17).
+	const root = "Name:\tfenice-proof\nCapEff:\t000001ffffffffff\n"
+	const noRawio = "Name:\tfenice-proof\nCapEff:\t000001fffffdffff\n"
+	tests := []struct {
+		name, status, want string
+	}{
+		{"root", root, ""},
+		{"no CAP_SYS_RAWIO", noRawio, "need CAP_SYS_RAWIO, CapEff is 000001fffffdffff"},
+		{"no CapEff line", "Name:\tx\n", "need CAP_SYS_RAWIO, no CapEff line"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ""
+			if err := wantCap(tt.status, capSysRawio, "CAP_SYS_RAWIO"); err != nil {
+				got = err.Error()
+			}
+			if got != tt.want {
+				t.Errorf("wantCap = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
