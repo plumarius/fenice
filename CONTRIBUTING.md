@@ -83,7 +83,8 @@ fenice: FAILED hardening: finit_module -> ENOSYS: got bad file descriptor
 To add a proof:
 
 1. Pick where the try runs (ADR 0012). `inInit` is only for one system call
-   in PID 1 that cannot block and changes nothing when it works by mistake.
+   in PID 1, or reads such as a stat or a file in `/proc`, that cannot block
+   and change nothing when they work by mistake.
    `asNobody` is for hardening that limits only users that are not root.
    `asRoot` is for anything else that root may try. `mustCrash` is for a try
    that the kernel must kill with `SIGSEGV`.
@@ -91,8 +92,10 @@ To add a proof:
    judge wants exactly one error: any other error means the call exists, so
    the hardening is gone.
 3. Add the proof to the `stock` table in `stock_linux_amd64_test.go`: `fails`
-   when the try fails on the stock Ubuntu kernel of CI, or `same: ` and why
-   not. A proof that cannot fail proves nothing, and the stock test also
+   when the try fails on the stock Ubuntu kernel of CI as root, or `same: `
+   and why not. The try must get to the dangerous step there: a refusal of
+   an earlier step, such as `mknod` for a user that is not root, proves
+   nothing. A proof that cannot fail proves nothing, and the stock test also
    catches a system call number written wrong by hand.
 4. When CI cannot show the failure (`same: `), boot once with the hardening
    removed, and put the `fenice: FAILED hardening: ...` line in the pull

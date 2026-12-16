@@ -94,3 +94,31 @@ func TestJudgeCrash(t *testing.T) {
 		})
 	}
 }
+
+func TestJudgeCgroups(t *testing.T) {
+	// Parts of /proc/cgroups from a fenice kernel and an Ubuntu 24.04 kernel.
+	const fenice = "#subsys_name\thierarchy\tnum_cgroups\tenabled\n" +
+		"cpuset\t0\t1\t1\ncpu\t0\t1\t1\ncpuacct\t0\t1\t1\npids\t0\t1\t1\n"
+	const ubuntu = "#subsys_name\thierarchy\tnum_cgroups\tenabled\n" +
+		"cpuset\t0\t95\t1\ncpu\t0\t95\t1\ndevices\t0\t95\t1\nfreezer\t0\t95\t1\n" +
+		"net_cls\t0\t95\t1\nperf_event\t0\t95\t1\nnet_prio\t0\t95\t1\npids\t0\t95\t1\n"
+	tests := []struct {
+		name, data, want string
+	}{
+		{"fenice", fenice, ""},
+		{"ubuntu", ubuntu, "got [devices freezer net_cls net_prio]"},
+		{"no pids", "#subsys_name\thierarchy\tnum_cgroups\tenabled\ncpu\t0\t1\t1\n",
+			"control: pids is not in /proc/cgroups"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ""
+			if err := judgeCgroups([]byte(tt.data)); err != nil {
+				got = err.Error()
+			}
+			if got != tt.want {
+				t.Errorf("judgeCgroups = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

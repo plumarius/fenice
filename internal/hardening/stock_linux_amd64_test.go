@@ -8,43 +8,46 @@ import (
 	"github.com/plumarius/fenice/internal/boot"
 )
 
-// stock says what each proof does on a kernel without fenice's hardening,
-// such as the Ubuntu kernel of the CI runner, as a user that is not root:
+// stock says what each proof does on a kernel without fenice's hardening:
+// the Ubuntu kernel of the CI runner, where this test runs as root:
 //
-//	fails        the try runs and the proof fails, as it must
+//	fails        the try gets to the dangerous step and the proof fails,
+//	             as it must
 //	same: why    the proof holds on the stock kernel too, for the reason why
 //
 // A proof that cannot fail proves nothing. This test runs every "fails"
 // proof on the stock kernel and wants it to fail. It also catches a wrong
 // system call number written by hand: that gives ENOSYS, which would look
-// like a pass on the Host.
+// like a pass on the Host. make check runs it as a user that is not root
+// too; there more tries fail early with EPERM, which proves less.
 var stock = map[string]string{
-	// As a user that is not root: EPERM, because the call exists.
-	"finit_module -> ENOSYS": "fails",
-	// Ubuntu has IA32_EMULATION, so int 0x80 returns.
-	"int 0x80 -> SIGSEGV": "fails",
-	"syslog as non-root -> EPERM": "same: Ubuntu sets kernel.dmesg_restrict=1 too; " +
-		"and a non-root child needs root to start",
-	// The five calls exist on Ubuntu. As a user that is not root they give
-	// EPERM, except io_uring_setup, which gives EFAULT.
+	// The calls exist on Ubuntu. Root gets EBADF from finit_module and
+	// kexec_file_load (fd -1), EINVAL from kexec_load (the unknown flag),
+	// bpf (no attributes) and swapon (/dev/null), and EFAULT from
+	// io_uring_setup. Under lockdown the kexec calls give EPERM.
+	"finit_module -> ENOSYS":    "fails",
 	"kexec_load -> ENOSYS":      "fails",
 	"kexec_file_load -> ENOSYS": "fails",
 	"io_uring_setup -> ENOSYS":  "fails",
 	"bpf -> ENOSYS":             "fails",
 	"swapon -> ENOSYS":          "fails",
+	// Ubuntu has IA32_EMULATION, so int 0x80 returns.
+	"int 0x80 -> SIGSEGV": "fails",
 	// Ubuntu keeps the vsyscall page in mode XONLY, so the call returns.
 	"call vsyscall page -> SIGSEGV": "fails",
-	// As a user that is not root, mknod gives EPERM.
+	"syslog as non-root -> EPERM":   "same: Ubuntu sets kernel.dmesg_restrict=1 too",
+	// Ubuntu has the drivers: root opens the node, or gets EPERM under
+	// lockdown.
 	"open char 1:1 (mem) -> ENXIO":  "fails",
 	"open char 1:4 (port) -> ENXIO": "fails",
+	// Ubuntu has debugfs, so root can mount it.
+	"mount debugfs -> ENODEV": "fails",
 	// Ubuntu has these files.
 	"/proc/kcore -> ENOENT":                   "fails",
 	"/proc/bootconfig -> ENOENT":              "fails",
 	"/sys/kernel/kexec_loaded -> ENOENT":      "fails",
 	"/sys/power/disk -> ENOENT":               "fails",
 	"/sys/firmware/efi/runtime-map -> ENOENT": "fails",
-	// As a user that is not root, mount gives EPERM.
-	"mount debugfs -> ENODEV": "fails",
 	// Ubuntu builds devices, freezer, net_cls and net_prio in.
 	"/proc/cgroups lists no v1-only controller": "fails",
 	"/sys/module/kvm_amd -> ENOENT": "same: Ubuntu builds kvm_amd as a module, " +

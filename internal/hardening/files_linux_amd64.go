@@ -1,8 +1,6 @@
 package hardening
 
 import (
-	"bufio"
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -27,13 +25,15 @@ func tryGone(path, control string) func() error {
 	}
 }
 
-// inTempDir runs f in a new folder under /tmp, then removes the folder.
+// inTempDir runs f in a new folder under /tmp, then removes the folder. f
+// removes what it made. os.Remove, not os.RemoveAll: if a mount on the
+// folder is still there, the remove fails instead of walking into it.
 func inTempDir(f func(dir string) error) error {
 	dir, err := os.MkdirTemp("", "fenice-proof-")
 	if err != nil {
 		return err
 	}
-	return errors.Join(f(dir), os.RemoveAll(dir))
+	return errors.Join(f(dir), os.Remove(dir))
 }
 
 // tryCharDevice makes a node for the character device major:minor in a new
@@ -52,9 +52,9 @@ func tryCharDevice(major, minor int) func() error {
 			}
 			fd, err := syscall.Open(node, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
 			if err == nil {
-				return errors.Join(wantErrno(nil, syscall.ENXIO), syscall.Close(fd))
+				return errors.Join(errors.New("got success"), syscall.Close(fd), os.Remove(node))
 			}
-			return wantErrno(err, syscall.ENXIO)
+			return errors.Join(wantErrno(err, syscall.ENXIO), os.Remove(node))
 		})
 	}
 }
@@ -66,42 +66,17 @@ func tryDebugfs() error {
 	return inTempDir(func(dir string) error {
 		err := syscall.Mount("none", dir, "debugfs", 0, "")
 		if err == nil {
-			return errors.Join(wantErrno(nil, syscall.ENODEV), syscall.Unmount(dir, 0))
+			return errors.Join(errors.New("got success"), syscall.Unmount(dir, 0))
 		}
 		return wantErrno(err, syscall.ENODEV)
 	})
 }
 
-// v1OnlyControllers are the cgroup controllers that exist only for cgroup
-// v1. NET_CLS_CGROUP turns on net_cls.
-var v1OnlyControllers = []string{"debug", "devices", "freezer", "net_cls", "net_prio"}
-
-// tryCgroups reads /proc/cgroups. In Linux 6.18 it lists each controller
-// that has cgroup v1 files, so a v1-only controller that is built in shows
-// up there. pids is the control: it has v1 files and the jailer needs it.
-// memory is no control: with MEMCG_V1 off it has no v1 files.
+// tryCgroups reads /proc/cgroups for judgeCgroups.
 func tryCgroups() error {
 	data, err := os.ReadFile("/proc/cgroups")
 	if err != nil {
 		return err
 	}
-	listed := map[string]bool{}
-	lines := bufio.NewScanner(bytes.NewReader(data))
-	for lines.Scan() {
-		name, _, _ := bytes.Cut(lines.Bytes(), []byte("\t"))
-		listed[string(name)] = true
-	}
-	if !listed["pids"] {
-		return errors.New("control: pids is not in /proc/cgroups")
-	}
-	var found []string
-	for _, c := range v1OnlyControllers {
-		if listed[c] {
-			found = append(found, c)
-		}
-	}
-	if len(found) > 0 {
-		return fmt.Errorf("got %v", found)
-	}
-	return nil
+	return judgeCgroups(data)
 }

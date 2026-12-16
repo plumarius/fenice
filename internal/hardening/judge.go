@@ -4,6 +4,8 @@ package hardening
 // their tests run on the Mac.
 
 import (
+	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"strings"
@@ -85,4 +87,34 @@ func describe(end boot.ChildEnd) error {
 		return errors.New(how + ": " + out)
 	}
 	return errors.New(how)
+}
+
+// v1OnlyControllers are the cgroup controllers that exist only for cgroup
+// v1. NET_CLS_CGROUP turns on net_cls.
+var v1OnlyControllers = []string{"debug", "devices", "freezer", "net_cls", "net_prio"}
+
+// judgeCgroups reads /proc/cgroups. In Linux 6.18 it lists each controller
+// that has cgroup v1 files, so a v1-only controller that is built in shows
+// up there. pids is the control: it has v1 files and the jailer needs it.
+// memory is no control: with MEMCG_V1 off it has no v1 files.
+func judgeCgroups(data []byte) error {
+	listed := map[string]bool{}
+	lines := bufio.NewScanner(bytes.NewReader(data))
+	for lines.Scan() {
+		name, _, _ := bytes.Cut(lines.Bytes(), []byte("\t"))
+		listed[string(name)] = true
+	}
+	if !listed["pids"] {
+		return errors.New("control: pids is not in /proc/cgroups")
+	}
+	var found []string
+	for _, c := range v1OnlyControllers {
+		if listed[c] {
+			found = append(found, c)
+		}
+	}
+	if len(found) > 0 {
+		return fmt.Errorf("got %v", found)
+	}
+	return nil
 }

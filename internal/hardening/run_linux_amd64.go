@@ -17,13 +17,14 @@ var run = map[string]try{
 	"bpf -> ENOSYS":                      {inInit, tryBPF},
 	"swapon -> ENOSYS":                   {inInit, trySwapon},
 	"call vsyscall page -> SIGSEGV":      {mustCrash, func() error { callVsyscall(); return nil }},
-	"open char 1:1 (mem) -> ENXIO":       {inInit, tryCharDevice(1, 1)},
-	"open char 1:4 (port) -> ENXIO":      {inInit, tryCharDevice(1, 4)},
+	"open char 1:1 (mem) -> ENXIO":       {asRoot, tryCharDevice(1, 1)},
+	"open char 1:4 (port) -> ENXIO":      {asRoot, tryCharDevice(1, 4)},
 	"/proc/kcore -> ENOENT":              {inInit, tryGone("/proc/kcore", "/proc/version")},
 	"/proc/bootconfig -> ENOENT":         {inInit, tryGone("/proc/bootconfig", "/proc/version")},
-	"mount debugfs -> ENODEV":            {inInit, tryDebugfs},
+	"mount debugfs -> ENODEV":            {asRoot, tryDebugfs},
 	"/sys/kernel/kexec_loaded -> ENOENT": {inInit, tryGone("/sys/kernel/kexec_loaded", "/sys/kernel")},
-	"/sys/power/disk -> ENOENT":          {inInit, tryGone("/sys/power/disk", "/sys/power/state")},
+	// /sys/power/state needs PM, which SUSPEND turns on now.
+	"/sys/power/disk -> ENOENT": {inInit, tryGone("/sys/power/disk", "/sys/power/state")},
 	"/sys/firmware/efi/runtime-map -> ENOENT": {inInit,
 		tryGone("/sys/firmware/efi/runtime-map", "/sys/firmware/efi")},
 	// kvm_amd is built in on a kernel that has it, so its parameters show

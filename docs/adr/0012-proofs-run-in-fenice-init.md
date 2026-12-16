@@ -23,7 +23,7 @@ Each try has a place:
 
 | Place | Where | Example |
 |---|---|---|
-| `inInit` | in PID 1: one system call that cannot block and changes nothing when it works by mistake | `finit_module(-1, "", 0)` |
+| `inInit` | in PID 1: one system call, or reads such as a stat or a file in `/proc`, that cannot block and change nothing when they work by mistake | `finit_module(-1, "", 0)` |
 | `asRoot` | a child that stays root | `iopl(3)` |
 | `asNobody` | a child with uid and gid 65532, no groups, no capabilities, `no_new_privs` | `syslog(SYSLOG_ACTION_READ_ALL)` |
 | `mustCrash` | a child that the kernel must kill with `SIGSEGV` | `int $0x80` |
