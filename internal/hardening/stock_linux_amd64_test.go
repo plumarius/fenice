@@ -97,6 +97,9 @@ var stock = map[string]string{
 		"which the runner loads only on an AMD CPU",
 	"microcode reload file -> ENOENT": "same: the kernel turns off the microcode " +
 		"loader in a virtual machine, such as the runner",
+	// The runner is a VM with no IOMMU.
+	"every PCI device is in an IOMMU group of type DMA": "fails",
+	"kernel log says DMAR-IR: Enabled IRQ remapping":    "fails",
 	// Ubuntu clears memory on alloc but not on free.
 	"kernel log says heap alloc:on, heap free:on": "fails",
 	"spectre_v1 file says Mitigation":             "same: Ubuntu has the mitigations on too",
