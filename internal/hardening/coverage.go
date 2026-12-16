@@ -1,7 +1,6 @@
 package hardening
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,20 +38,17 @@ func readItems(root string) ([]string, error) {
 		filepath.Join(root, "os/kernel/hardening.config"),
 	}, boards...)
 	for _, file := range files {
-		f, err := os.Open(file)
+		b, err := os.ReadFile(file)
 		if err != nil {
 			return nil, err
 		}
 		board := slices.Contains(boards, file)
-		lines := bufio.NewScanner(f)
-		for lines.Scan() {
-			line := lines.Text()
+		for _, line := range strings.Split(string(b), "\n") {
 			if board {
 				// Only the command line of a Board fragment holds items.
 				if cmdline, ok := strings.CutPrefix(line, "CONFIG_CMDLINE="); ok {
 					params, err := strconv.Unquote(cmdline)
 					if err != nil {
-						f.Close()
 						return nil, fmt.Errorf("%s: CONFIG_CMDLINE: %w", file, err)
 					}
 					for _, param := range strings.Fields(params) {
@@ -66,10 +62,6 @@ func readItems(root string) ([]string, error) {
 			} else if m := optionUnset.FindStringSubmatch(line); m != nil {
 				add(m[1])
 			}
-		}
-		f.Close()
-		if err := lines.Err(); err != nil {
-			return nil, err
 		}
 	}
 	for _, s := range boot.Sysctls {
