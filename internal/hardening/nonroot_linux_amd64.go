@@ -142,8 +142,15 @@ const nMasc = 8
 func tryTIOCSETD() error {
 	return withTerminal(func(fd int) error {
 		disc := int32(nMasc)
-		_, _, e := syscall.RawSyscall(syscall.SYS_IOCTL, uintptr(fd), syscall.TIOCSETD, uintptr(unsafe.Pointer(&disc)))
-		return wantErrno(errnoOf(e), syscall.EPERM)
+		// Before the change, tty_ioctl waits for the output to drain and
+		// gives EINTR if a signal is pending, such as the SIGURG with which
+		// the Go runtime preempts a thread. Then the kernel did nothing yet.
+		for {
+			_, _, e := syscall.RawSyscall(syscall.SYS_IOCTL, uintptr(fd), syscall.TIOCSETD, uintptr(unsafe.Pointer(&disc)))
+			if e != syscall.EINTR {
+				return wantErrno(errnoOf(e), syscall.EPERM)
+			}
+		}
 	})
 }
 

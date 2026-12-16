@@ -302,3 +302,36 @@ func TestJudgeNoNested(t *testing.T) {
 		})
 	}
 }
+
+func TestJudgeSpectreV1(t *testing.T) {
+	tests := []struct{ data, want string }{
+		{"Mitigation: usercopy/swapgs barriers and __user pointer sanitization\n", ""},
+		{"Vulnerable: __user pointer sanitization and usercopy barriers only; no swapgs barriers\n",
+			"got Vulnerable: __user pointer sanitization and usercopy barriers only; no swapgs barriers"},
+		{"Not affected\n", "got Not affected"},
+	}
+	for _, tt := range tests {
+		if got := errText(judgeSpectreV1([]byte(tt.data))); got != tt.want {
+			t.Errorf("judgeSpectreV1(%q) = %q, want %q", tt.data, got, tt.want)
+		}
+	}
+}
+
+func TestJudgeMemAutoInit(t *testing.T) {
+	// Lines as syslog(2) gives them: a level, then the time.
+	const before = "<6>[    0.000000] Linux version 6.18.67\n"
+	tests := []struct{ name, log, want string }{
+		{"both on", before + "<6>[    0.012345] mem auto-init: stack:all(zero), heap alloc:on, heap free:on\n" +
+			"<6>[    0.012346] mem auto-init: clearing system memory may take some time...\n", ""},
+		{"Ubuntu", before + "<6>[    0.012345] mem auto-init: stack:off, heap alloc:on, heap free:off\n",
+			"got heap alloc:on, heap free:off"},
+		{"no line", before, `control: no "mem auto-init: stack:" line in the kernel log`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := errText(judgeMemAutoInit([]byte(tt.log))); got != tt.want {
+				t.Errorf("judgeMemAutoInit = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

@@ -97,6 +97,9 @@ var stock = map[string]string{
 		"which the runner loads only on an AMD CPU",
 	"microcode reload file -> ENOENT": "same: the kernel turns off the microcode " +
 		"loader in a virtual machine, such as the runner",
+	// Ubuntu clears memory on alloc but not on free.
+	"kernel log says heap alloc:on, heap free:on": "fails",
+	"spectre_v1 file says Mitigation":             "same: Ubuntu has the mitigations on too",
 	// Ubuntu builds KVM with SMM, Xen and Hyper-V emulation, and kvm_intel
 	// and kvm_amd with nested on, and the runner has /dev/kvm.
 	"KVM_SMI on a vCPU -> ENOTTY":               "fails",
