@@ -119,6 +119,7 @@ var Exceptions = map[string]Exception{
 	"CONFIG_INITRAMFS_COMPRESSION_NONE":          NotHardening("the image is decompressed once, at boot (#158)"),
 	"CONFIG_KERNEL_LZ4":                          NotHardening("the image is decompressed once, at boot (#158)"),
 	"CONFIG_KERNEL_GZIP":                         NotHardening("the image is decompressed once, at boot (#158)"),
+	"CONFIG_DEFERRED_STRUCT_PAGE_INIT":           NotHardening("init_on_free zeroes boot memory on every CPU (#157)"),
 	"CONFIG_CMDLINE_BOOL":                        NotHardening("CMDLINE_OVERRIDE needs it; the override is the hardening"),
 	"CONFIG_KVM":                                 NotHardening("Firecracker needs /dev/kvm"),
 	"CONFIG_KVM_INTEL":                           NotHardening("Firecracker needs /dev/kvm"),

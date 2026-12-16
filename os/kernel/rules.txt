@@ -48,6 +48,14 @@ CONFIG_ACPI_FPDT=y
 CONFIG_INITRAMFS_COMPRESSION_NONE=y
 CONFIG_KERNEL_LZ4=y
 # CONFIG_KERNEL_GZIP is not set
+# init_on_free (below) zeroes all RAM at boot, as the kernel first frees
+# it. Without deferred struct page init, one CPU does that before the other
+# CPUs start: 3.3 to 5.7 s for 16 GB in the test VM (#157). With it, every
+# CPU zeroes most of the RAM above 4 GB in parallel, and the kernel waits
+# for that before it runs /init (page_alloc_init_late() in mm/mm_init.c,
+# 6.18.67). A page is still zeroed when it is first freed, before anything
+# can allocate it.
+CONFIG_DEFERRED_STRUCT_PAGE_INIT=y
 
 # Stack protection. Buildroot turns it off by itself when its compiler
 # lacks support (linux/linux.mk), with no fragment change on our side.
