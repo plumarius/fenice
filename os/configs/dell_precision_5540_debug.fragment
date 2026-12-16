@@ -1,0 +1,4 @@
+# The Dell debug build (make os BOARD=dell-precision-5540 DEBUG=1), after
+# os/configs/debug.fragment. The laptop has no serial port, so the login
+# prompt goes on the first virtual terminal, on the screen.
+BR2_TARGET_GENERIC_GETTY_PORT="tty1"

@@ -1,0 +1,105 @@
+#!/bin/sh
+# Prints every read-only result the milestone 1b laptop checks need, in one
+# run, so they can be pasted into docs/research/laptop-hardware-check.md.
+# It changes nothing on the machine: the watchdog reset, BootNext and the
+# power cut are done by hand (#213, #214, #215).
+#
+# It runs on a Debian live USB and on the fenice debug build (BusyBox sh), as
+# root. A tool or file that is missing prints "(missing)" and the run goes
+# on. To bring the output back from the debug build, which has no serial
+# port and no ssh, send it to the Mac with BusyBox nc:
+#   Mac:     nc -l 9000 > laptop-check.txt
+#   laptop:  sh laptop-check | nc MAC-ADDRESS 9000
+#
+# Usage: laptop-check
+set -u
+
+section() {
+	printf '\n## %s\n' "$1"
+}
+
+# show FILE...: prints each file as "name: content", or "(missing)".
+show() {
+	for f in "$@"; do
+		if [ -r "$f" ]; then
+			printf '%s: %s\n' "$f" "$(cat "$f" 2>&1)"
+		else
+			printf '%s: (missing)\n' "$f"
+		fi
+	done
+}
+
+# run CMD ARG...: runs a command if it exists.
+run() {
+	if command -v "$1" >/dev/null 2>&1; then
+		"$@" 2>&1
+	else
+		printf '%s: (missing)\n' "$1"
+	fi
+}
+
+section "system"
+run uname -a
+show /sys/class/dmi/id/product_name /sys/class/dmi/id/bios_version \
+	/sys/class/dmi/id/bios_date /proc/cmdline
+if [ -d /sys/firmware/efi ]; then echo "boot: UEFI"; else echo "boot: not UEFI"; fi
+
+# Open question 2 and #216: the revision the early loader applied.
+section "cpu and microcode"
+grep -m4 -E '^(model name|stepping|microcode|cpu family)' /proc/cpuinfo
+dmesg | grep -i -E 'microcode' | head -n 5
+
+# #77: every side channel, GDS first.
+section "vulnerabilities"
+grep . /sys/devices/system/cpu/vulnerabilities/* 2>&1
+dmesg | grep -i -E 'GDS|mitigations:' | head -n 5
+
+# #174: speed and idle cost.
+section "cpu frequency and idle"
+show /sys/devices/system/cpu/cpu0/cpufreq/scaling_driver \
+	/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor \
+	/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference \
+	/sys/devices/system/cpu/intel_pstate/status \
+	/sys/devices/system/cpu/cpuidle/current_driver \
+	/sys/kernel/mm/transparent_hugepage/enabled \
+	/sys/module/kvm/parameters/halt_poll_ns
+
+# #213: which watchdogs exist, and whether the last reset was one.
+section "watchdog"
+for w in /sys/class/watchdog/watchdog*; do
+	[ -e "$w" ] || { echo "no watchdog devices"; break; }
+	show "$w/identity" "$w/timeout" "$w/max_timeout" "$w/bootstatus" "$w/state"
+done
+dmesg | grep -i -E 'iTCO|watchdog|wdt' | head -n 10
+
+# #214: the boot entries and BootNext.
+section "efi boot entries"
+run efibootmgr -v
+
+# #215: no battery is expected.
+section "power supplies"
+for p in /sys/class/power_supply/*; do
+	[ -e "$p" ] || { echo "no power supplies"; break; }
+	show "$p/type"
+done
+
+# #212: the uplink, its driver and where it sits on the bus.
+section "network"
+for n in /sys/class/net/*; do
+	name=${n##*/}
+	# bonding_masters is a file here, not an interface.
+	[ -d "$n" ] && [ "$name" != lo ] || continue
+	dev=$(readlink -f "$n/device" 2>/dev/null)
+	drv=$(readlink -f "$n/device/driver" 2>/dev/null)
+	printf '%s: mac=%s carrier=%s driver=%s path=%s\n' "$name" \
+		"$(cat "$n/address" 2>/dev/null)" "$(cat "$n/carrier" 2>/dev/null)" \
+		"${drv##*/}" "$dev"
+done
+dmesg | grep -i -E 'r8152|pciehp|thunderbolt' | head -n 10
+
+section "thunderbolt"
+show /sys/bus/thunderbolt/devices/domain0/security
+for d in /sys/bus/thunderbolt/devices/*-*; do
+	[ -e "$d" ] || { echo "no thunderbolt devices"; break; }
+	show "$d/vendor_name" "$d/device_name" "$d/authorized"
+done

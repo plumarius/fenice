@@ -40,7 +40,10 @@ BR_SRC            := $(BR_CACHE)/buildroot-$(BUILDROOT_VERSION)
 DEBUG             ?=
 ifeq ($(DEBUG),1)
 IMAGE             := $(BOARD)-debug
-CONFIGS            = $(DEFCONFIG) os/configs/toolchain.fragment os/configs/debug.fragment
+# A board can add its own debug lines in os/configs/<board>_debug.fragment,
+# such as a getty on the screen for a board with no serial port.
+CONFIGS            = $(DEFCONFIG) os/configs/toolchain.fragment os/configs/debug.fragment \
+                     $(wildcard os/configs/$(subst -,_,$(BOARD))_debug.fragment)
 else
 IMAGE             := $(BOARD)
 CONFIGS            = $(DEFCONFIG) os/configs/toolchain.fragment

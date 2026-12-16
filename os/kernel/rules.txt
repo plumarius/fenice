@@ -57,6 +57,10 @@ CONFIG_STACKPROTECTOR_STRONG=y
 # Firecracker process from its own guest; it exists only when KVM is on.
 CONFIG_CPU_MITIGATIONS=y
 CONFIG_MITIGATION_VMSCAPE=y
+# GDS (Downfall) can leak on one thread, so core scheduling does not
+# cover it (ADR 0010). Proxmox builds its kernel without it, which is
+# why its sysfs says "Vulnerable" on the laptop (#77).
+CONFIG_MITIGATION_GDS=y
 
 # The command line is built in and replaces the one from the firmware
 # (decision 24). The line itself differs per board, so each board's fragment
