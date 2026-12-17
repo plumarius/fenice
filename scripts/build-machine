@@ -4,6 +4,15 @@
 # x86_64 cross compiler are for scripts/resolve-kernel-config, which runs the
 # kernel's own config tools outside Buildroot. With cmake (3.18 or newer),
 # Buildroot does not build its own, which takes about 150 s per output folder.
+# mmdebstrap, uidmap, arch-test and e2fsprogs build the guest Base image as a
+# normal user (make guest-image): mmdebstrap runs in a user namespace, and
+# needs a subuid and subgid range for the user. mke2fs reads a tarball
+# through libarchive, which e2fsprogs only suggests, so it is named here.
+# The image is amd64 and the machine is arm64, but no emulator is installed:
+# OrbStack runs amd64 programs through Rosetta, its x86_64 binfmt handler.
+# Do not add qemu-user-static or binfmt-support. binfmt_misc looks shared by
+# every OrbStack machine, so they could replace Rosetta's entry for all of
+# them (docs/research/lab-verification.md section 13).
 # Usage: build-machine NAME (the Makefile passes BUILD_MACHINE: make build-machine)
 set -eu
 
@@ -16,4 +25,13 @@ orb -m "$name" sudo apt-get update -qq
 orb -m "$name" sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
 	build-essential file wget curl cpio unzip rsync bc git python3 perl \
 	libncurses-dev xz-utils qemu-system-x86 ovmf \
-	flex bison gcc-x86-64-linux-gnu cmake
+	flex bison gcc-x86-64-linux-gnu cmake \
+	mmdebstrap uidmap arch-test e2fsprogs libarchive13t64
+
+user=$(orb -m "$name" id -un)
+if ! orb -m "$name" grep -q "^$user:" /etc/subuid; then
+	orb -m "$name" sudo usermod --add-subuids 100000-165535 "$user"
+fi
+if ! orb -m "$name" grep -q "^$user:" /etc/subgid; then
+	orb -m "$name" sudo usermod --add-subgids 100000-165535 "$user"
+fi

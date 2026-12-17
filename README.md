@@ -61,6 +61,7 @@ make os BOARD=dell-precision-5540  # the Dell laptop: microcode, no drivers yet
 make test BOARD=qemu-test   # boot the host image in QEMU and wait for BOOT_EXPECT
 make test-vm                # boot it in a Proxmox test VM (Site config: docs/site.example.toml)
 make os test DEBUG=1        # the debug build, with a login prompt, for QEMU only
+make guest-image            # the Debian 13 Base image for VMs, bin/debian-13-*.ext4, and its manifest
 ```
 
 ## License
