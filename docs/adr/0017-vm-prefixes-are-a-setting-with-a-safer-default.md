@@ -10,10 +10,9 @@ problems with fixed prefixes:
 
 - Google Cloud's default subnet for `europe-west9` is `10.200.0.0/20`.
   Since PR #321 the Host refuses that lease, so it gets no address.
-- In the cloud, the Mac reaches the VMs through a tunnel and routes the
-  VM prefix into it. The Mac moves between networks (home, office, a
-  cafe). A VM prefix that overlaps the Mac's current network breaks one
-  of the two.
+- Any network a Host is installed on can use a range that fenice keeps
+  for itself: a company LAN, a cloud VPC, a server provider's private
+  network. With a fixed prefix the user has no way out.
 
 No prefix is safe everywhere, so the prefixes become a setting. The
 default should still work for almost everyone.
@@ -55,10 +54,8 @@ default should still work for almost everyone.
   the prefix and its short id (ADR 0013, ADR 0014) and reaches the guest
   on its kernel command line, so after a change every VM starts with its
   new address.
-- **The Mac checks too.** Before `fenice` adds the route to the VM prefix,
-  it reads the Mac's routing table and refuses a route that overlaps a
-  network the Mac is on, and says which one. The user then picks another
-  prefix.
+- **The Mac needs no check.** ADR 0020 removes the route on the Mac, so
+  the VM prefixes never meet the Mac's networks.
 - **Nothing outside Go hard-codes the prefixes.** The nftables ruleset
   (#134) and the start script (#315) get them from `feniced`, which
   renders them from the setting.
@@ -70,9 +67,9 @@ default should still work for almost everyone.
   out for the user.
 - **A setting with no default.** Every install would need a choice that
   most users cannot make well.
-- **Pick a prefix at install by looking at the networks.** The Host sees
-  only its own network, not the Mac's future ones. A fixed default plus
-  the two checks is easier to explain and to test.
+- **Pick a prefix at install by looking at the networks.** The network
+  can change after install (a new subnet in the VPC, a moved server). A
+  fixed default plus the boot check is easier to explain and to test.
 - **`198.18.0.0/15` (the benchmark range, RFC 2544).** Not routed on the
   internet, but OrbStack, which fenice's own build uses, takes
   `198.19.249.0/24`, and some proxy tools use the whole range.
@@ -86,8 +83,5 @@ default should still work for almost everyone.
   ADR.
 - #319 and this ADR share the Host-side settings file, so that file's
   location is decided once, in #319.
-- A test on the Mac: with a fake routing table that has
-  `10.122.5.0/24`, `fenice` refuses to add the route and names the
-  overlap.
 - A boot test: a setting of `10.122.0.0/16` (not a `/15`) is refused, and
   the console says why.
