@@ -136,6 +136,9 @@ The maintainer decided on 2026-12-17:
    the common cloud, container and home network ranges.
 3. **AMD is a must.** `KVM_AMD` comes in, with its own kernel rules.
 4. **Disk encryption is required before cloud support.**
+5. **The Mac reaches the VMs through `feniced`'s TLS connection**, not
+   WireGuard (ADR 0020). This file's WireGuard proposals are replaced by
+   that ADR.
 
 Each still needs an ADR. The text below is kept as the input to them.
 
