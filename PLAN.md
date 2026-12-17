@@ -129,7 +129,7 @@ about to expire, low disk space, an update waiting for confirmation.
   exceptions to the "no LAN access" rule. The spec's network policy field
   (decision 30) is where these go later.
 - An offsite backup copy.
-- Access from outside the home network.
+- Access from outside the home network, until milestone 12 (ADR 0016).
 - Disk encryption for the VM data partition.
 - A web UI, more than one host, live migration, GPU passthrough.
 
@@ -477,7 +477,8 @@ milestone 7b. The install in milestone 8 goes onto a
 | 9 | **Switch over.** Check that the decision 22 rules are in place before any VM gets a token for the fenice repository. Push the work in the old VMs to GitHub, then create the project VMs on the new host | Project VMs run on the new host |
 | 10 | **Hardening.** Secure Boot with own keys; logs to the NAS (designed first); weekly CVE report; scheduled kernel point-release rebuilds; reproducible builds (two builds, same output); an ADR for disk encryption | The 30-day test passes, counted from a start date written in its issue (laptop) |
 | 11 | **Agent access.** For an agent on the Mac that drives VMs (`docs/research/agent-sandbox-interfaces.md`, #148): THREAT_MODEL.md section 2 for an agent that reads VM output (#182), `fenice exec` and `fenice cp` with `--json` (#183), scoped client keys that allow some calls on some VMs, with an ADR (#184), `fenice mcp`, a stdio MCP server (#185), and a fenice backend for `defending-code-reference-harness` (#186). Needs milestones 3b and 4 | An agent on the Mac creates, runs and deletes VMs through `fenice mcp` with a scoped client key, and cannot touch a VM that key did not create (test VM) |
-| later | Windows on Cloud Hypervisor; a guest agent (application-consistent backups); offsite backups; remote access (Tailscale subnet router); RAUC; UKI and TPM; more than one host | |
+| 12 | **Cloud: AWS** (ADR 0016). The `aws-nitro` Board, `fenice host create --cloud aws` from the Mac with the user's own credentials, WireGuard access from the Mac, backups to a versioned bucket, the rollback fallback where `BootNext` is lost, and the isolation test against the platform addresses. Needs disk encryption (ADR 0019) and the VM prefix setting (ADR 0017) | Every condition of ADR 0016 holds on an AWS instance (AWS) |
+| later | Windows on Cloud Hypervisor; a guest agent (application-consistent backups); offsite backups; Hetzner and OVHcloud dedicated servers, then Google Cloud (ADR 0016); RAUC; UKI and TPM; more than one host | |
 
 Speed and efficiency work is spread over these milestones. Its research, and the list of speed ideas fenice does not use and why, is in `docs/research/speed-and-efficiency.md`.
 
