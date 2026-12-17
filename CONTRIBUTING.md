@@ -49,7 +49,8 @@ cd - && git worktree remove ../fenice-readme
 
 `make check` runs what CI runs, except the image build: shellcheck, the
 script tests, `buf lint` and `buf format`, the generated-code check, builds
-for Linux and macOS, `go vet` and `go test`. Go code is formatted with
+for Linux and macOS, `go vet`, `go test`, and `golangci-lint` (`make lint`,
+pinned in `tools/golangci-lint/go.mod`). Go code is formatted with
 `gofmt` and `goimports`.
 
 The image build runs in its own workflow, `Image`

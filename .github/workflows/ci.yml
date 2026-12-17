@@ -64,9 +64,12 @@ jobs:
         with:
           go-version: 1.27.x
           check-latest: true
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: v2.16.0
+          cache-dependency-path: |
+            go.sum
+            tools/golangci-lint/go.sum
+      # The version is pinned in tools/golangci-lint/go.mod, the same one
+      # that make check runs on the Mac.
+      - run: make lint
 
   breaking:
     name: buf breaking
