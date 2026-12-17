@@ -219,6 +219,14 @@ jobs:
           CCACHE_MAXSIZE: 2G
         run: make os BOARD="$BOARD"
 
+      # The kernel's numbers against os/kernel/metrics.txt, which comes from
+      # the build machine (#373): a difference is a warning, not a failure.
+      # continue-on-error also keeps a build that cannot be measured from
+      # failing the job.
+      - name: Compare the kernel metrics
+        continue-on-error: true
+        run: make -s kernel-metrics-compare BOARD="$BOARD"
+
       # How many compiles the ccache saved, to see that it works.
       - name: Show the ccache statistics
         if: always()

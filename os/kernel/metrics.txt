@@ -1,4 +1,4 @@
 # Made by make kernel-metrics. Do not edit by hand.
-board	options_on
-dell-precision-5540	1576
-qemu-test	1541
+board	options_on	text	rodata	data	bss	syscalls	functions
+dell-precision-5540	1576	18933112	5722800	1693440	2592768	337	117378
+qemu-test	1541	18482552	5488952	1685440	700416	337	114534

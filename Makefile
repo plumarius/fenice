@@ -19,7 +19,7 @@ LINT     = $(shell go tool -n -modfile=tools/golangci-lint/go.mod golangci-lint)
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check check-linux lint generate os toolchain toolchain-hash kernel-config kernel-metrics guest-kernel-config test test-vm build-machine guest-image jail-tools
+.PHONY: cli agent check check-linux lint generate os toolchain toolchain-hash kernel-config kernel-metrics kernel-metrics-compare guest-kernel-config test test-vm build-machine guest-image jail-tools
 
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh) \
@@ -166,7 +166,7 @@ build-machine:
 
 ifeq ($(shell uname -s),Darwin)
 # On the Mac, run the same target in the Linux build machine (scripts/build-machine).
-os toolchain kernel-config kernel-metrics guest-kernel-config guest-image test:
+os toolchain kernel-config kernel-metrics kernel-metrics-compare guest-kernel-config guest-image test:
 	orb -m $(BUILD_MACHINE) env BOOT_EXPECT="$$BOOT_EXPECT" BOOT_TIMEOUT="$$BOOT_TIMEOUT" \
 		BOOT_PLUG_AFTER="$$BOOT_PLUG_AFTER" \
 		make -C $(CURDIR) $@ BOARD=$(BOARD) DEBUG=$(DEBUG)
@@ -223,17 +223,29 @@ kernel-config:
 # name (qemu_test_defconfig -> qemu-test).
 KERNEL_BOARDS     := $(subst _,-,$(patsubst os/configs/%_defconfig,%,$(shell grep -l '^BR2_LINUX_KERNEL=y$$' os/configs/*_defconfig)))
 
-# The options that are on in each Board's Host kernel config, written to
-# os/kernel/metrics.txt (scripts/kernel-metrics). A change to the Host
-# kernel config runs it and commits the file. make kernel-config checks the
-# file, so this target resolves the configs itself instead of calling it.
+# The options that are on in each Board's Host kernel config, and the size
+# and the system calls of its kernel, written to os/kernel/metrics.txt
+# (scripts/kernel-metrics). A change to the Host kernel config builds every
+# Board with make os, then runs this and commits the file. The numbers come
+# from each Board's normal build in this worktree, which must be of the
+# current config. make kernel-config checks the file, so this target
+# resolves the configs itself instead of calling it. Each Board's build
+# folder is named by the kernel version in its own defconfig.
+board_kernel_version = $(shell sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\(.*\)"/\1/p' os/configs/$(subst -,_,$(1))_defconfig)
 kernel-metrics:
 	for board in $(KERNEL_BOARDS); do \
 		scripts/resolve-kernel-config os/configs/$$(echo $$board | tr - _)_defconfig $(BR_CACHE) \
 			$(BR_CACHE)/kernel-config/$$board.config || exit 1; \
 	done
 	scripts/kernel-metrics write os/kernel/metrics.txt \
-		$(foreach b,$(KERNEL_BOARDS),$(b) $(BR_CACHE)/kernel-config/$(b).config)
+		$(foreach b,$(KERNEL_BOARDS),$(b) $(BR_CACHE)/kernel-config/$(b).config \
+			$(BR_CACHE)/output/$(notdir $(CURDIR))/$(b)/build/linux-$(call board_kernel_version,$(b)))
+
+# The numbers of BOARD's build against its line in os/kernel/metrics.txt,
+# printed as ::warning:: lines; a difference does not fail. The Image
+# workflow runs it after make os.
+kernel-metrics-compare:
+	scripts/kernel-metrics compare $(BOARD) $(BR_OUT)/build/linux-$(KERNEL_VERSION) os/kernel/metrics.txt
 
 # The guest kernel's config without a build, the same way (CI runs it). The
 # version comes from BOARD's defconfig, and the tarball's hash from

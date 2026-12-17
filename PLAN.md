@@ -300,7 +300,7 @@ fenice/
                          # and firmware.list (ADR 0009)
     kernel/              # fragments by feature: kvm, hardening, efi, net, microcode, ...
                          # and rules.txt, the rules for the final config (check-kernel-config)
-                         # and metrics.txt, the options on per Board (make kernel-metrics)
+                         # and metrics.txt, the options on, kernel size and syscalls per Board (make kernel-metrics)
     package/             # fenice-init, guest-kernel, feniced, firecracker (pinned version and hash)
     patches/             # also the hashes of pinned packages, such as the kernel
                          # (Buildroot itself is not in git: the Makefile downloads the pinned
