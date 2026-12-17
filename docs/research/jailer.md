@@ -115,7 +115,7 @@ mkdir -m 0700 "$jail"
 mount -t tmpfs -o size=16m,nr_inodes=256,mode=0700,nosuid "jail-$id" "$jail"
 mkdir -m 0700 "$jail/root"
 touch "$jail/root/vmlinux" "$jail/root/rootfs.ext4"
-mount --bind /data/kernels/vmlinux-6.18 "$jail/root/vmlinux"
+mount --bind /usr/share/fenice/vmlinux-6.18 "$jail/root/vmlinux"   # in the Host image (PLAN.md section 7); the path is #223's choice
 mount -o remount,bind,ro,nosuid,nodev,noexec "$jail/root/vmlinux"
 chown $uid:$gid /data/vms/3/rootfs.ext4 && chmod 0600 /data/vms/3/rootfs.ext4
 mount --bind /data/vms/3/rootfs.ext4 "$jail/root/rootfs.ext4"

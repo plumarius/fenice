@@ -435,9 +435,11 @@ reserving the core.
 In Go without cgo:
 
 ```go
-// One new cookie for the jailer process and every thread it creates later.
+// One new cookie for Firecracker and every thread it creates later.
+// The jailer runs without --daemonize and --new-pid-ns (ADR 0015), so
+// the pid feniced got from clone is Firecracker's pid.
 err := unix.Prctl(62 /* PR_SCHED_CORE */, 1 /* CREATE */,
-	uintptr(jailerPID), 1 /* SCOPE_THREAD_GROUP */, 0)
+	uintptr(firecrackerPID), 1 /* SCOPE_THREAD_GROUP */, 0)
 ```
 
 `feniced` needs `PTRACE_MODE_READ_REALCREDS` access to the process
