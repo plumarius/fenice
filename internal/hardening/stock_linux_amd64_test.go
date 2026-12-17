@@ -158,7 +158,20 @@ var stock = map[string]string{
 	"nft ct helper \"ftp\" as root -> ENOENT": "fails",
 	"nft ct helper \"irc\" as root -> ENOENT": "fails",
 	"nft ct helper \"sip\" as root -> ENOENT": "fails",
-	"nft add flowtable as root -> ENOENT":     "fails",
+	// Ubuntu builds the other helpers as modules too. Each proof gets
+	// "got success" only with the protocol its helper registers.
+	"nft ct helper \"tftp\" as root -> ENOENT":       "fails",
+	"nft ct helper \"amanda\" as root -> ENOENT":     "fails",
+	"nft ct helper \"RAS\" as root -> ENOENT":        "fails",
+	"nft ct helper \"Q.931\" as root -> ENOENT":      "fails",
+	"nft ct helper \"netbios-ns\" as root -> ENOENT": "fails",
+	"nft ct helper \"snmp\" as root -> ENOENT":       "fails",
+	"nft ct helper \"pptp\" as root -> ENOENT":       "fails",
+	"nft ct helper \"sane\" as root -> ENOENT":       "fails",
+	// Ubuntu builds GRE tracking into the nf_conntrack module, which CI
+	// loads.
+	"/proc/sys/net/netfilter/nf_conntrack_gre_timeout -> ENOENT": "fails",
+	"nft add flowtable as root -> ENOENT":                        "fails",
 	// Ubuntu builds SCTP tracking into the nf_conntrack module, and CI loads
 	// it, so the sctp sysctls are there.
 	"/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established -> ENOENT": "fails",

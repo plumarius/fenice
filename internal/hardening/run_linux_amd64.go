@@ -123,6 +123,23 @@ var run = map[string]try{
 	"nft ct helper \"ftp\" as root -> ENOENT": {asRoot, tryCTHelper("ftp", syscall.IPPROTO_TCP)},
 	"nft ct helper \"irc\" as root -> ENOENT": {asRoot, tryCTHelper("irc", syscall.IPPROTO_TCP)},
 	"nft ct helper \"sip\" as root -> ENOENT": {asRoot, tryCTHelper("sip", syscall.IPPROTO_UDP)},
+	// The protocol must be the one each helper registers with
+	// (nf_conntrack_<name>.c): the lookup matches name and protocol, so a
+	// wrong one gives ENOENT also on a kernel with the helper. H.323
+	// registers RAS over UDP and Q.931 over TCP.
+	"nft ct helper \"tftp\" as root -> ENOENT":       {asRoot, tryCTHelper("tftp", syscall.IPPROTO_UDP)},
+	"nft ct helper \"amanda\" as root -> ENOENT":     {asRoot, tryCTHelper("amanda", syscall.IPPROTO_UDP)},
+	"nft ct helper \"RAS\" as root -> ENOENT":        {asRoot, tryCTHelper("RAS", syscall.IPPROTO_UDP)},
+	"nft ct helper \"Q.931\" as root -> ENOENT":      {asRoot, tryCTHelper("Q.931", syscall.IPPROTO_TCP)},
+	"nft ct helper \"netbios-ns\" as root -> ENOENT": {asRoot, tryCTHelper("netbios-ns", syscall.IPPROTO_UDP)},
+	"nft ct helper \"snmp\" as root -> ENOENT":       {asRoot, tryCTHelper("snmp", syscall.IPPROTO_UDP)},
+	"nft ct helper \"pptp\" as root -> ENOENT":       {asRoot, tryCTHelper("pptp", syscall.IPPROTO_TCP)},
+	"nft ct helper \"sane\" as root -> ENOENT":       {asRoot, tryCTHelper("sane", syscall.IPPROTO_TCP)},
+	// The gre sysctl exists only with NF_CT_PROTO_GRE
+	// (nf_conntrack_standalone.c).
+	"/proc/sys/net/netfilter/nf_conntrack_gre_timeout -> ENOENT": {inInit,
+		tryGone("/proc/sys/net/netfilter/nf_conntrack_gre_timeout",
+			"/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_established")},
 	// The sctp sysctls exist only with NF_CT_PROTO_SCTP
 	// (nf_conntrack_standalone.c); the tcp ones whenever conntrack is there.
 	"/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established -> ENOENT": {inInit,

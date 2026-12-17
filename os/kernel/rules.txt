@@ -197,11 +197,22 @@ CONFIG_TIMERFD=y
 # CONFIG_IP6_NF_IPTABLES_LEGACY is not set
 # Conntrack helpers read packet contents, such as the address in an FTP
 # PORT command, and create `related` expectations from them. The x86
-# default config turns these three on. NF_NAT_FTP, NF_NAT_IRC and
-# NF_NAT_SIP go with them.
+# default config turns FTP, IRC and SIP on, and NF_NAT_FTP, NF_NAT_IRC and
+# NF_NAT_SIP go with them. The other helpers are off by their Kconfig
+# defaults; these rules hold them off. GRE tracking is there only for PPTP,
+# and the broadcast helper only for NETBIOS_NS and SNMP.
 # CONFIG_NF_CONNTRACK_FTP is not set
 # CONFIG_NF_CONNTRACK_IRC is not set
 # CONFIG_NF_CONNTRACK_SIP is not set
+# CONFIG_NF_CONNTRACK_TFTP is not set
+# CONFIG_NF_CONNTRACK_AMANDA is not set
+# CONFIG_NF_CONNTRACK_H323 is not set
+# CONFIG_NF_CONNTRACK_NETBIOS_NS is not set
+# CONFIG_NF_CONNTRACK_SNMP is not set
+# CONFIG_NF_CONNTRACK_PPTP is not set
+# CONFIG_NF_CONNTRACK_SANE is not set
+# CONFIG_NF_CONNTRACK_BROADCAST is not set
+# CONFIG_NF_CT_PROTO_GRE is not set
 # An offloaded flow skips the forward chain, so fenice kill and the
 # allowlist could not cut it (ADR 0013).
 # CONFIG_NF_FLOW_TABLE is not set
