@@ -10,3 +10,7 @@
 
 # Worktrees that Claude Code makes for agents.
 /.claude/worktrees/
+
+# Logs and caches that local tools write.
+/.playwright-mcp/
+/.wrangler/
