@@ -1,0 +1,128 @@
+#!/bin/sh
+# Builds the staging disk for the Host tests of the jail script (#225): an
+# ext4 file system image that holds vm.sh, host-test.sh, a copy of the Base
+# image for VM 1 and for VM 2, 20 small placeholder disks (VMs 21 to 40) and
+# an empty logs folder. Run it in the build machine; it prints the image's
+# path. None of it is in a Host image: the debug build only gets it as a
+# second disk of the Proxmox test VM, for one test run.
+#
+# VM 1's copy gets a oneshot unit, fenice-check.service, written with
+# debugfs before any guest has used the disk. It runs after chrony.service
+# and writes one line to the guest's serial console, such as
+# "fenice-check: ptp0=yes chrony=active". Nobody can log in to the guest
+# (stdin is /dev/null, root is locked), so this is how the test sees inside.
+#
+# Usage, in the build machine, after make guest-image:
+#   tests/jail/stage ~/.cache/fenice/output/<worktree folder>/guest/debian-13-<...>.ext4
+# The image is written to ~/.cache/fenice/output/<worktree folder>/jail-stage.
+#
+# Then, on the Mac, after make os DEBUG=1 and make test-vm DEBUG=1 (which
+# loads the debug image as scsi0 of the test VM and stops it). Check the
+# free space of the Proxmox root file system first (df -h /): the upload
+# lands there until the import.
+#   rsync -S ~/OrbStack/fenice-build/<printed path> root@<proxmox>:/var/tmp/fenice-jail-stage.raw
+# On the Proxmox host, with the test VM's id as <vm>:
+#   qm disk import <vm> /var/tmp/fenice-jail-stage.raw local-lvm   (prints the new unused disk)
+#   rm /var/tmp/fenice-jail-stage.raw
+#   qm set <vm> --scsi1 local-lvm:<that disk>
+#   qm start <vm>; qm resume <vm>
+# In the Host, as root on the serial console. nosuid, nodev and noexec: the
+# Host never runs anything from this disk but the two scripts, through sh.
+# The staging disk is the one with no partition in ls /dev/sd* (the Host
+# disk has sdX1); on the test VM it was /dev/sda.
+#   mkdir -p /mnt/stage && mount -t ext4 -o nosuid,nodev,noexec /dev/sda /mnt/stage
+#   sh /mnt/stage/host-test.sh
+# Afterwards, on the Proxmox host:
+#   qm stop <vm>; qm set <vm> --delete scsi1; qm disk unlink <vm> --idlist unused0 --force
+set -eu
+
+[ $# -eq 1 ] || {
+	echo "usage: tests/jail/stage BASE_IMAGE" >&2
+	exit 2
+}
+image=$1
+src=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$src/../.." && pwd)
+out=${BR_CACHE:-$HOME/.cache/fenice}/output/$(basename "$repo")/jail-stage
+tree=$out/tree
+
+[ -f "$image" ] || {
+	echo "stage: no Base image $image: run make guest-image" >&2
+	exit 1
+}
+rm -rf "$out"
+mkdir -p "$tree/disks" "$tree/logs"
+cp "$src/vm.sh" "$src/host-test.sh" "$tree/"
+# GNU cp keeps the holes of a sparse file by default.
+cp "$image" "$tree/disks/vm-1.ext4"
+cp "$image" "$tree/disks/vm-2.ext4"
+# The 20 jails never boot, so Firecracker never opens these.
+for n in $(seq 21 40); do
+	truncate -s 4M "$tree/disks/vm-$n.ext4"
+done
+
+# The check, as a script and a unit, enabled by the link that
+# systemctl enable would make.
+cat >"$out/fenice-check" <<'EOF'
+#!/bin/sh
+# Test only (#225, tests/jail/stage): reports the guest's PTP clock and
+# chrony on the serial console.
+p=no
+[ -c /dev/ptp0 ] && p=yes
+echo "fenice-check: ptp0=$p chrony=$(systemctl is-active chrony.service)" >/dev/ttyS0
+EOF
+cat >"$out/fenice-check.service" <<'EOF'
+[Unit]
+Description=fenice first boot check (test only, #225)
+After=chrony.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/fenice-check
+
+[Install]
+WantedBy=multi-user.target
+EOF
+cat >"$out/debugfs.cmd" <<EOF
+cd /usr/local/sbin
+write $out/fenice-check fenice-check
+sif fenice-check mode 0100755
+sif fenice-check uid 0
+sif fenice-check gid 0
+cd /etc/systemd/system
+write $out/fenice-check.service fenice-check.service
+sif fenice-check.service mode 0100644
+sif fenice-check.service uid 0
+sif fenice-check.service gid 0
+symlink /etc/systemd/system/multi-user.target.wants/fenice-check.service /etc/systemd/system/fenice-check.service
+EOF
+/usr/sbin/debugfs -w -f "$out/debugfs.cmd" "$tree/disks/vm-1.ext4" >/dev/null
+# debugfs -f exits 0 even when a command fails (lab-verification.md
+# section 12), so read the files back.
+/usr/sbin/debugfs -R 'cat /usr/local/sbin/fenice-check' "$tree/disks/vm-1.ext4" 2>/dev/null |
+	cmp -s - "$out/fenice-check" || {
+	echo "stage: writing fenice-check into vm-1.ext4 failed" >&2
+	exit 1
+}
+/usr/sbin/debugfs -R 'cat /etc/systemd/system/fenice-check.service' "$tree/disks/vm-1.ext4" 2>/dev/null |
+	cmp -s - "$out/fenice-check.service" || {
+	echo "stage: writing fenice-check.service into vm-1.ext4 failed" >&2
+	exit 1
+}
+/usr/sbin/debugfs -R 'stat /usr/local/sbin/fenice-check' "$tree/disks/vm-1.ext4" 2>/dev/null |
+	grep -q 'Mode:  0755' || {
+	echo "stage: fenice-check in vm-1.ext4 is not mode 0755" >&2
+	exit 1
+}
+/usr/sbin/debugfs -R 'stat /etc/systemd/system/multi-user.target.wants/fenice-check.service' \
+	"$tree/disks/vm-1.ext4" 2>/dev/null | grep -q 'Fast link dest: "/etc/systemd/system/fenice-check.service"' || {
+	echo "stage: the link that enables fenice-check.service is missing" >&2
+	exit 1
+}
+
+# 3 GiB: the two guest disks use about 330 MiB each, and the rest leaves
+# room for what the guests write, and for the logs. mke2fs -d keeps holes.
+truncate -s 3G "$out/stage.ext4"
+/usr/sbin/mke2fs -q -t ext4 -m 0 -L fenice-stage -E root_owner=0:0 -d "$tree" "$out/stage.ext4"
+rm -rf "$tree"
+echo "$out/stage.ext4"
