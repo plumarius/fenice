@@ -262,12 +262,15 @@ A line for one VM (example values):
 
 ```
 console=ttyS0 quiet reboot=k panic=1 nomodule i8042.noaux i8042.nomux
-i8042.nopnp i8042.dumbkbd swiotlb=noforce root=/dev/vda rw
+i8042.nopnp i8042.dumbkbd swiotlb=noforce net.ifnames=0
 ip=10.200.3.2::10.200.3.1:255.255.255.252:fowl:eth0:off:10.200.3.1
 ```
 
 The `ip=` fields are client, server, gateway, netmask, hostname, device,
-autoconf and DNS server (`net/ipv4/ipconfig.c` lines 1756 to 1810). With
+autoconf and DNS server (`net/ipv4/ipconfig.c` lines 1756 to 1810).
+Firecracker itself appends `root=/dev/vda rw` for the root drive and
+`pci=off`, so the line leaves them out (`docs/research/guest-kernel-and-base-image.md`,
+section 8). With
 the address set and only one device, the kernel uses no DHCP or BOOTP
 (lines 1525 to 1535). Its cost is a wait of 10 ms after opening the device
 (`CONF_POST_OPEN`, lines 86 and 1521). virtio-net reports carrier at once
@@ -314,10 +317,10 @@ a first boot (machine-id(5), "First Boot Semantics";
 `/etc/machine-id` (`/usr/bin/mmdebstrap` lines 4216 to 4233), and the
 pre-boot step writes a real one, so neither is a first boot.
 
-Not checked: whether udev renames `eth0` after the kernel has set its
-address. A rename would keep the address, but a config file that names
-`eth0` would no longer match. Measure: `ip -br addr` and
-`systemctl is-enabled systemd-networkd networking` in a fresh VM.
+Answered without a measurement: `net.ifnames=0` on the line above, or a
+masked `99-default.link` in the Base image, keeps the name `eth0`, as
+Firecracker CI and Kata do (`docs/research/guest-kernel-and-base-image.md`,
+section 3.3).
 
 Do not add `cryptomgr.notests`. It skips the crypto self-tests
 (`kernel-parameters.txt` line 1136), which the CI config runs
@@ -1064,8 +1067,10 @@ ADR 0010. The points here are about speed.
   64 MiB" (THREAT_MODEL.md section 7), 17 jails fill that headroom, and the
   copies are RAM for as long as the VMs run. On the XFS data partition they
   cost disk and page cache, and the jail can hold hard links to the VM's
-  disk, which must be on the same file system as the jail anyway
-  (`docs/jailer.md` lines 275 to 279). The guest kernel can be hard linked
+  disk. (Correction: the disk does not have to be on the jail's file
+  system. Mounts bound into the jail before the jailer starts reach it,
+  and ADR 0015 puts each jail on its own tmpfs instead;
+  `docs/research/jailer.md`, section 2.) The guest kernel can be hard linked
   too, from one copy on the data partition: Firecracker reads it into guest
   memory once and never maps it, so a shared read-only inode does not share
   memory between guests (inference from `load_kernel`, which reads the file).
@@ -1360,13 +1365,13 @@ unless it says otherwise.
 - Whether Firecracker's roadmap (GitHub project 42) lists the PCI
   transport as a developer preview. The token used cannot read GitHub
   projects. The repository, the changelog and the release notes do not.
-- Whether udev renames `eth0` in the guest after the kernel has set its
-  address, and how much space XFS gives a reflinked file for
-  `fallocate(ZERO_RANGE)`. Both are measured in a VM, not read.
+- How much space XFS gives a reflinked file for `fallocate(ZERO_RANGE)`;
+  it is measured in a VM, not read. (Whether udev renames `eth0` is
+  answered: `net.ifnames=0` keeps it.)
 - That moving `kvm-pit` works on 6.18 is read from the code and from
   Firecracker's docs; it was not tried.
-- Whether Rust's `std::io::copy` in the jailer uses `copy_file_range`; it
-  does not matter for the size, only for the copy time.
+- Answered: Rust's `std::io::copy` in the jailer tries `copy_file_range`
+  first (`docs/research/jailer.md`, section 2.3).
 
 ## Checked later (#175)
 

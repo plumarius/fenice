@@ -437,7 +437,7 @@ For #40 ("copy the initramfs to tmpfs"):
 | `/sys` | `nosuid,nodev,noexec` | As today |
 | `/sys/fs/cgroup` cgroup2 | `nosuid,nodev,noexec`, `nsdelegate,memory_recursiveprot` | Section 8 |
 | `/run`, `/tmp` tmpfs | `nosuid,nodev` (`/tmp` also `noexec`), `size=` | Bounded |
-| data partition (XFS) | `nosuid,nodev,noexec` | VM disks are files, not programs |
+| data partition (XFS) | `nosuid,nodev,noexec` | VM disks are files, not programs. The jails are not on it (ADR 0015), so it needs no `dev` or `exec` |
 
 - `umask(0o027)` first thing; in Go it is process-wide.
 - Per-service limits: cgroup limits (section 8) are simpler than
