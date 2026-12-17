@@ -127,7 +127,19 @@ From [cloud-similar-products.md](cloud-similar-products.md):
 - Its privacy promise is a SOC 2 report under NDA. fenice can promise
   more, because the user owns the account and there is no operator.
 
-## Open decisions
+## Decisions taken
+
+The maintainer decided on 2026-12-17:
+
+1. **AWS is the first cloud target.** Hetzner dedicated follows.
+2. **The VM prefixes become configurable**, with a default that avoids
+   the common cloud, container and home network ranges.
+3. **AMD is a must.** `KVM_AMD` comes in, with its own kernel rules.
+4. **Disk encryption is required before cloud support.**
+
+Each still needs an ADR. The text below is kept as the input to them.
+
+## The decisions as they were open
 
 1. **First target: AWS or Hetzner.**
    - AWS: serial console in both directions, documented UEFI variables,
