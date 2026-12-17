@@ -78,6 +78,14 @@ var Sysctls = []Sysctl{
 	// An ICMP redirect from the LAN does not change the Host's routes.
 	{"net.ipv4.conf.all.accept_redirects", "0"},
 	{"net.ipv4.conf.default.accept_redirects", "0"},
+	// The Host sends no ICMP redirect, such as to a VM whose packet leaves
+	// by the interface it came in on. The kernel sends one when all or the
+	// device says 1 (IN_DEV_TX_REDIRECTS is IN_DEV_ORCONF), and a device made
+	// after boot, such as a VM's veth, takes default, which the kernel sets
+	// to 1. Writing default also sets every device that exists and was not
+	// set by hand, the uplink included (devinet_copy_dflt_conf).
+	{"net.ipv4.conf.all.send_redirects", "0"},
+	{"net.ipv4.conf.default.send_redirects", "0"},
 	// The rest of the IPv4 lines are the kernel defaults, written so that a
 	// changed default fails the health line. No source routed packets: the
 	// kernel takes one only when all and the device both say 1, and
@@ -93,6 +101,10 @@ var Sysctls = []Sysctl{
 	// which sets only default: all reads 0 without this line.
 	{"net.ipv6.conf.all.disable_ipv6", "1"},
 	{"net.ipv6.conf.default.disable_ipv6", "1"},
+	// Conntrack does not pick up a TCP connection from the middle: only a
+	// SYN makes a new TCP entry, so a packet of a connection that conntrack
+	// never saw start is not "established" (ADR 0013).
+	{"net.netfilter.nf_conntrack_tcp_loose", "0"},
 }
 
 // A SysctlError is a sysctl that could not be set.

@@ -150,6 +150,44 @@ var stock = map[string]string{
 	// Ubuntu leaves net.ipv6.conf.default.disable_ipv6 at 0, so a new TAP
 	// device gets IPv6.
 	"new tap device as root has disable_ipv6 1": "fails",
+	// Ubuntu leaves net.ipv4.conf.default.send_redirects at 1.
+	"new tap device as root has send_redirects 0": "fails",
+	// Ubuntu builds the conntrack helpers and the inet flowtable as modules,
+	// and the kernel loads them on request, so root adds the object and the
+	// flowtable.
+	"nft ct helper \"ftp\" as root -> ENOENT": "fails",
+	"nft ct helper \"irc\" as root -> ENOENT": "fails",
+	"nft ct helper \"sip\" as root -> ENOENT": "fails",
+	// Ubuntu builds the other helpers as modules too. Each proof gets
+	// "got success" only with the protocol its helper registers.
+	"nft ct helper \"tftp\" as root -> ENOENT":       "fails",
+	"nft ct helper \"amanda\" as root -> ENOENT":     "fails",
+	"nft ct helper \"RAS\" as root -> ENOENT":        "fails",
+	"nft ct helper \"Q.931\" as root -> ENOENT":      "fails",
+	"nft ct helper \"netbios-ns\" as root -> ENOENT": "fails",
+	"nft ct helper \"snmp\" as root -> ENOENT":       "fails",
+	"nft ct helper \"pptp\" as root -> ENOENT":       "fails",
+	"nft ct helper \"sane\" as root -> ENOENT":       "fails",
+	// Ubuntu builds GRE tracking into the nf_conntrack module, which CI
+	// loads.
+	"/proc/sys/net/netfilter/nf_conntrack_gre_timeout -> ENOENT": "fails",
+	// Ubuntu builds UDP-Lite tracking into the nf_conntrack module, which CI
+	// loads, so the tuple without ports gives EINVAL.
+	"ctnetlink get UDP-Lite tuple without ports as root -> ENOENT": "fails",
+	"nft add flowtable as root -> ENOENT":                          "fails",
+	// Ubuntu builds SCTP tracking into the nf_conntrack module, and CI loads
+	// it, so the sctp sysctls are there.
+	"/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established -> ENOENT": "fails",
+	// Ubuntu builds these link drivers as modules, and the kernel loads
+	// them on request. The bridge is created; the others refuse the missing
+	// lower device or attributes with EINVAL.
+	"RTM_NEWLINK kind macvlan as root -> EOPNOTSUPP": "fails",
+	"RTM_NEWLINK kind macvtap as root -> EOPNOTSUPP": "fails",
+	"RTM_NEWLINK kind ipvlan as root -> EOPNOTSUPP":  "fails",
+	"RTM_NEWLINK kind vlan as root -> EOPNOTSUPP":    "fails",
+	"RTM_NEWLINK kind vxlan as root -> EOPNOTSUPP":   "fails",
+	"RTM_NEWLINK kind geneve as root -> EOPNOTSUPP":  "fails",
+	"RTM_NEWLINK kind bridge as root -> EOPNOTSUPP":  "fails",
 }
 
 func TestEveryProofFailsOnAStockKernel(t *testing.T) {

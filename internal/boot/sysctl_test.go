@@ -35,6 +35,8 @@ func TestSysctlTable(t *testing.T) {
 		"fs.suid_dumpable":                           "0",
 		"net.ipv4.conf.all.accept_redirects":         "0",
 		"net.ipv4.conf.default.accept_redirects":     "0",
+		"net.ipv4.conf.all.send_redirects":           "0",
+		"net.ipv4.conf.default.send_redirects":       "0",
 		"net.ipv4.conf.all.accept_source_route":      "0",
 		"net.ipv4.conf.default.accept_source_route":  "0",
 		"net.ipv4.icmp_echo_ignore_broadcasts":       "1",
@@ -42,6 +44,7 @@ func TestSysctlTable(t *testing.T) {
 		"net.ipv4.tcp_syncookies":                    "1",
 		"net.ipv6.conf.all.disable_ipv6":             "1",
 		"net.ipv6.conf.default.disable_ipv6":         "1",
+		"net.netfilter.nf_conntrack_tcp_loose":       "0",
 	}
 	got := map[string]string{}
 	for _, s := range Sysctls {

@@ -67,7 +67,7 @@ tar --no-xattrs -C "$work" -czf - src bin | ssh $ssh_opts "$host" 'tar -C ~/feni
 # shellcheck disable=SC2086
 ssh $ssh_opts "$host" sh -eu <<'EOF'
 cd ~/fenice-check
-sudo modprobe -a msr cpuid binfmt_misc sit ip_tables pcmcia_core msdos nitro_enclaves
+sudo modprobe -a msr cpuid binfmt_misc sit ip_tables pcmcia_core msdos nitro_enclaves nf_conntrack
 status=0
 while read -r rel; do
 	t=$PWD/bin/$(echo "$rel" | tr / _).test

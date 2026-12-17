@@ -116,8 +116,44 @@ var run = map[string]try{
 	"KVM_GET_SUPPORTED_CPUID has no VMX or SVM": {asRoot, tryNestedCPUID},
 	// The seccomp target is a child of this child, so that the try can
 	// judge how the kernel killed it.
-	"seccomp filter in a child -> SIGSYS":       {asRoot, trySeccomp},
-	"new tap device as root has disable_ipv6 1": {asRoot, tryTapIPv6},
+	"seccomp filter in a child -> SIGSYS":         {asRoot, trySeccomp},
+	"new tap device as root has disable_ipv6 1":   {asRoot, tryTapIPv6},
+	"new tap device as root has send_redirects 0": {asRoot, tryTapSendRedirects},
+	// SIP runs over UDP and TCP; its helpers are registered for both.
+	"nft ct helper \"ftp\" as root -> ENOENT": {asRoot, tryCTHelper("ftp", syscall.IPPROTO_TCP)},
+	"nft ct helper \"irc\" as root -> ENOENT": {asRoot, tryCTHelper("irc", syscall.IPPROTO_TCP)},
+	"nft ct helper \"sip\" as root -> ENOENT": {asRoot, tryCTHelper("sip", syscall.IPPROTO_UDP)},
+	// The protocol must be the one each helper registers with
+	// (nf_conntrack_<name>.c): the lookup matches name and protocol, so a
+	// wrong one gives ENOENT also on a kernel with the helper. H.323
+	// registers RAS over UDP and Q.931 over TCP.
+	"nft ct helper \"tftp\" as root -> ENOENT":       {asRoot, tryCTHelper("tftp", syscall.IPPROTO_UDP)},
+	"nft ct helper \"amanda\" as root -> ENOENT":     {asRoot, tryCTHelper("amanda", syscall.IPPROTO_UDP)},
+	"nft ct helper \"RAS\" as root -> ENOENT":        {asRoot, tryCTHelper("RAS", syscall.IPPROTO_UDP)},
+	"nft ct helper \"Q.931\" as root -> ENOENT":      {asRoot, tryCTHelper("Q.931", syscall.IPPROTO_TCP)},
+	"nft ct helper \"netbios-ns\" as root -> ENOENT": {asRoot, tryCTHelper("netbios-ns", syscall.IPPROTO_UDP)},
+	"nft ct helper \"snmp\" as root -> ENOENT":       {asRoot, tryCTHelper("snmp", syscall.IPPROTO_UDP)},
+	"nft ct helper \"pptp\" as root -> ENOENT":       {asRoot, tryCTHelper("pptp", syscall.IPPROTO_TCP)},
+	"nft ct helper \"sane\" as root -> ENOENT":       {asRoot, tryCTHelper("sane", syscall.IPPROTO_TCP)},
+	// The gre sysctl exists only with NF_CT_PROTO_GRE
+	// (nf_conntrack_standalone.c).
+	"/proc/sys/net/netfilter/nf_conntrack_gre_timeout -> ENOENT": {inInit,
+		tryGone("/proc/sys/net/netfilter/nf_conntrack_gre_timeout",
+			"/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_established")},
+	// The sctp sysctls exist only with NF_CT_PROTO_SCTP
+	// (nf_conntrack_standalone.c); the tcp ones whenever conntrack is there.
+	"/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established -> ENOENT": {inInit,
+		tryGone("/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established",
+			"/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_established")},
+	"ctnetlink get UDP-Lite tuple without ports as root -> ENOENT": {asRoot, tryUDPLiteTuple},
+	"nft add flowtable as root -> ENOENT":                          {asRoot, tryFlowtable},
+	"RTM_NEWLINK kind macvlan as root -> EOPNOTSUPP":               {asRoot, tryNewLink("macvlan")},
+	"RTM_NEWLINK kind macvtap as root -> EOPNOTSUPP":               {asRoot, tryNewLink("macvtap")},
+	"RTM_NEWLINK kind ipvlan as root -> EOPNOTSUPP":                {asRoot, tryNewLink("ipvlan")},
+	"RTM_NEWLINK kind vlan as root -> EOPNOTSUPP":                  {asRoot, tryNewLink("vlan")},
+	"RTM_NEWLINK kind vxlan as root -> EOPNOTSUPP":                 {asRoot, tryNewLink("vxlan")},
+	"RTM_NEWLINK kind geneve as root -> EOPNOTSUPP":                {asRoot, tryNewLink("geneve")},
+	"RTM_NEWLINK kind bridge as root -> EOPNOTSUPP":                {asRoot, tryNewLink("bridge")},
 }
 
 // System call numbers that the syscall package lacks, from the kernel's

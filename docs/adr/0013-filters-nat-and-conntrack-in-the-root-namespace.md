@@ -193,9 +193,9 @@ The numbers are those of the research note. Options 1 to 3 are the ones
 ### Hardening items and their proofs
 
 Every kernel option, sysctl and command line parameter below is an item
-under ADR 0011. The proofs run in fenice-init (ADR 0012). The nftables
-tables need `NF_TABLES` and the options of #134, which are not on yet;
-the proofs that use nftables come with them.
+under ADR 0011. The proofs run in fenice-init (ADR 0012). `NF_TABLES`
+and the other options of the ruleset are on since #312, with the proofs
+that use nftables.
 
 | Item | Proof or exception |
 |---|---|
@@ -204,6 +204,8 @@ the proofs that use nftables come with them.
 | `# CONFIG_NF_CONNTRACK_FTP is not set`, and the same for `IRC` and `SIP` | `ct helper "ftp" -> ENOENT`: add an nftables `ct helper` object named `ftp` (then `irc`, `sip`), `asRoot` in a new network namespace. Helpers create `related` expectations from packet contents |
 | `# CONFIG_NF_FLOW_TABLE is not set` | `flowtable -> ENOENT`: add an `inet` flowtable, `asRoot` in a new network namespace. An offloaded flow skips the forward chain, so `fenice kill` and the allowlist could not cut it |
 | `net.netfilter.nf_conntrack_tcp_loose=0` (root namespace, written by fenice-init) | `NoProof("a mid-stream TCP packet needs a second host; fenice-init reads the value back, and #134 tests it with a VM")` |
+| `net.ipv4.conf.default.send_redirects=0` (written by fenice-init) | `new tap device as root has send_redirects 0`. The kernel sends a redirect when `all` or the device says 1, and a device made after boot, such as `vf-3`, takes `default` |
+| `net.ipv4.conf.all.send_redirects=0` (written by fenice-init) | `NoProof("a redirect needs a forwarded packet that leaves by the interface it came in on; fenice-init reads it back (sysctl=ok), and the tap proof covers default")` |
 
 The rules that `feniced` writes for each VM are not ADR 0011 items: they
 are not kernel options, sysctls fenice-init writes, or command line
