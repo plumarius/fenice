@@ -1,0 +1,63 @@
+# Rules for the final guest kernel .config, checked by
+# scripts/check-kernel-config together with fenice.config.
+#
+#   CONFIG_X=value            the config must have exactly this line
+#   # CONFIG_X is not set     the config must not set CONFIG_X
+#
+# A line that is almost a "not set" rule, such as "#CONFIG_X is not set", is
+# rejected, not ignored as a comment.
+#
+# The base config (microvm-kernel-ci-x86_64-6.18.config) already sets all of
+# these but SERIO_I8042 and MODULES, which fenice.config sets. The rules
+# catch a later fragment or compiler change that turns one off. Every rule
+# names what needs it. The guest is assumed hostile, so these are not
+# hardening rules: they say what a VM needs to boot and to work with fenice.
+
+# The ip= argument on the guest command line sets the VM's address (#163).
+# Without IP_PNP the kernel ignores it and says nothing.
+CONFIG_IP_PNP=y
+
+# Booting at all. Firecracker's devices are virtio over MMIO, which the
+# kernel finds in Firecracker's ACPI tables, and ACPI needs PCI on. The disk
+# and the network are virtio, the console is the 8250 serial port, and
+# KVM_GUEST gives the kvm-clock.
+CONFIG_VIRTIO_MMIO=y
+CONFIG_ACPI=y
+CONFIG_PCI=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_VIRTIO_NET=y
+CONFIG_SERIAL_8250_CONSOLE=y
+CONFIG_KVM_GUEST=y
+CONFIG_EXT4_FS=y
+
+# The entropy device (#173).
+CONFIG_HW_RANDOM_VIRTIO=y
+
+# The balloon, and the free page reporting it uses (#80).
+CONFIG_VIRTIO_BALLOON=y
+CONFIG_PAGE_REPORTING=y
+
+# chrony's clock, the KVM PTP clock (#224).
+CONFIG_PTP_1588_CLOCK_KVM=y
+
+# Snapshots and forks (#81, #125; docs/research/snapshot-forks.md). On each
+# restore, the VM generation ID makes the kernel reseed its random number
+# generator. The vDSO getrandom drops its per-thread state when that
+# happens, so each fork gets its own random bytes.
+CONFIG_VMGENID=y
+CONFIG_VDSO_GETRANDOM=y
+
+# Firecracker's SendCtrlAltDel goes through the i8042 keyboard (#324).
+CONFIG_SERIO_I8042=y
+
+# No module loader, from fenice.config: nothing is built as a module.
+# CONFIG_MODULES is not set
+
+# Not security: these show that the x86_64 compiler resolved the config.
+# Kconfig asks the compiler what it supports, and the build machine's own
+# arm64 gcc silently drops all four. A config made with the wrong compiler
+# would pass every other rule.
+CONFIG_MITIGATION_RETHUNK=y
+CONFIG_MITIGATION_SRSO=y
+CONFIG_MITIGATION_UNRET_ENTRY=y
+CONFIG_MITIGATION_ITS=y

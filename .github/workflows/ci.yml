@@ -122,19 +122,42 @@ jobs:
           BOARD: ${{ matrix.board }}
         run: make kernel-config BOARD="$BOARD"
 
+  # The guest kernel's config: Firecracker's CI config as the base config,
+  # guest/kernel/fenice.config on top, checked against guest/kernel/rules.txt.
+  kernel-config-guest:
+    name: kernel config (guest)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The kernel's config tools need flex and bison; install them only if
+      # the runner image lacks them.
+      - run: |
+          if ! command -v flex >/dev/null || ! command -v bison >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends flex bison
+          fi
+      - run: make guest-kernel-config
+
   # The required check keeps its name "kernel config" in the ruleset, so a
-  # new Board needs no ruleset change. It passes only when every Board's job
-  # passed.
+  # new Board or the guest kernel needs no ruleset change. It passes only
+  # when every Board's job and the guest's job passed.
   kernel-config:
     name: kernel config
     if: always()
-    needs: kernel-config-board
+    needs: [kernel-config-board, kernel-config-guest]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
       - env:
-          RESULT: ${{ needs.kernel-config-board.result }}
+          BOARDS: ${{ needs.kernel-config-board.result }}
+          GUEST: ${{ needs.kernel-config-guest.result }}
         run: |
-          echo "kernel config of every Board: $RESULT"
-          test "$RESULT" = success
+          echo "kernel config of every Board: $BOARDS"
+          echo "kernel config of the guest: $GUEST"
+          test "$BOARDS" = success && test "$GUEST" = success

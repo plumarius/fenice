@@ -19,7 +19,7 @@ LINT     = $(shell go tool -n -modfile=tools/golangci-lint/go.mod golangci-lint)
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check check-linux lint generate os toolchain toolchain-hash kernel-config test test-vm build-machine
+.PHONY: cli agent check check-linux lint generate os toolchain toolchain-hash kernel-config guest-kernel-config test test-vm build-machine
 
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh)
@@ -72,6 +72,10 @@ BR_MAKE            = BR2_DL_DIR=$(BR_CACHE)/dl BR2_CCACHE_DIR=$(CCACHE_STORE) \
                      SOURCE_DATE_EPOCH=$(COMMIT_TIME)
 DEFCONFIG         := os/configs/$(subst -,_,$(BOARD))_defconfig
 KERNEL_VERSION    := $(shell sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\(.*\)"/\1/p' $(DEFCONFIG))
+# The guest kernel (os/package/guest-kernel): Firecracker's CI config as the
+# base config, fenice's fragment on top, and its own rules. It is built from
+# the Host kernel's tarball, so KERNEL_VERSION is its version too.
+GUEST_KERNEL      := guest/kernel
 
 # The boot test (tests/boot/run.sh) waits for every line of BOOT_EXPECT on
 # the serial console, for BOOT_TIMEOUT seconds (120 when not set): the clock
@@ -150,13 +154,14 @@ build-machine:
 
 ifeq ($(shell uname -s),Darwin)
 # On the Mac, run the same target in the Linux build machine (scripts/build-machine).
-os toolchain kernel-config test:
+os toolchain kernel-config guest-kernel-config test:
 	orb -m $(BUILD_MACHINE) env BOOT_EXPECT="$$BOOT_EXPECT" BOOT_TIMEOUT="$$BOOT_TIMEOUT" \
 		BOOT_PLUG_AFTER="$$BOOT_PLUG_AFTER" \
 		make -C $(CURDIR) $@ BOARD=$(BOARD) DEBUG=$(DEBUG)
 else
-# The real build checks its own kernel config and the kernel's version string
-# (no builder name, the commit time), and a normal build its root file system, before the image is copied out.
+# The real build checks its own kernel configs (the Host's and the guest's)
+# and the Host kernel's version string (no builder name, the commit time),
+# and a normal build its root file system, before the image is copied out.
 os: toolchain
 	@test -n "$(COMMIT_TIME)" || { echo "no commit time for the clock floor: build from a git checkout" >&2; exit 1; }
 	mkdir -p $(BR_OUT)
@@ -177,6 +182,8 @@ os: toolchain
 	$(BR_MAKE) fenice-init-dirclean
 	$(BR_MAKE)
 	scripts/check-kernel-config $(DEFCONFIG) $(BR_OUT)/build/linux-$(KERNEL_VERSION)/.config
+	scripts/check-kernel-config --rules $(GUEST_KERNEL)/rules.txt \
+		$(BR_OUT)/build/guest-kernel-$(KERNEL_VERSION)/.config $(GUEST_KERNEL)/fenice.config
 	scripts/check-build-id $(BR_OUT)/images/fenice.efi $(COMMIT_TIME)
 ifneq ($(DEBUG),1)
 	scripts/check-rootfs $(BR_OUT)/images/rootfs.cpio
@@ -198,6 +205,15 @@ toolchain-hash:
 kernel-config:
 	scripts/resolve-kernel-config $(DEFCONFIG) $(BR_CACHE) $(BR_CACHE)/kernel-config/$(BOARD).config
 	scripts/check-kernel-config $(DEFCONFIG) $(BR_CACHE)/kernel-config/$(BOARD).config
+
+# The guest kernel's config without a build, the same way (CI runs it). The
+# version comes from BOARD's defconfig, and the tarball's hash from
+# os/patches/linux/<version>/linux.hash, as for the Host kernel.
+guest-kernel-config:
+	scripts/resolve-kernel-config --base $(GUEST_KERNEL)/microvm-kernel-ci-x86_64-6.18.config \
+		$(DEFCONFIG) $(BR_CACHE) $(BR_CACHE)/kernel-config/guest.config $(GUEST_KERNEL)/fenice.config
+	scripts/check-kernel-config --rules $(GUEST_KERNEL)/rules.txt \
+		$(BR_CACHE)/kernel-config/guest.config $(GUEST_KERNEL)/fenice.config
 
 # Boots the image of BOARD (and DEBUG) in QEMU with OVMF and waits for
 # BOOT_EXPECT on the serial console. A normal build boots a second time with

@@ -48,3 +48,6 @@ BR2_PACKAGE_HOST_GO_BIN=y
 BR2_PACKAGE_FENICE_INIT=y
 # Firecracker and the jailer, from the release tarball (os/package/firecracker).
 BR2_PACKAGE_FIRECRACKER=y
+# The VMs' kernel, /usr/lib/fenice/guest/vmlinux (os/package/guest-kernel),
+# built from the same tarball as the Host kernel.
+BR2_PACKAGE_GUEST_KERNEL=y

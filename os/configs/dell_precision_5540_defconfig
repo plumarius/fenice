@@ -48,6 +48,9 @@ BR2_PACKAGE_HOST_GO_BIN=y
 BR2_PACKAGE_FENICE_INIT=y
 # Firecracker and the jailer, from the release tarball (os/package/firecracker).
 BR2_PACKAGE_FIRECRACKER=y
+# The VMs' kernel, /usr/lib/fenice/guest/vmlinux (os/package/guest-kernel),
+# built from the same tarball as the Host kernel.
+BR2_PACKAGE_GUEST_KERNEL=y
 # Intel microcode, built into the kernel (decision 27): the Board's
 # linux.config names the file for its CPU in CONFIG_EXTRA_FIRMWARE. The
 # package puts the files in the images folder before the kernel builds
