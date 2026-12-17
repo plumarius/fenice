@@ -14,6 +14,9 @@ Report it privately instead: open the repository's
 [new advisory form](https://github.com/plumarius/fenice/security/advisories/new).
 Only you and the maintainer can see the report.
 
+If you can't use GitHub, email
+[security@plumarius.dev](mailto:security@plumarius.dev) instead.
+
 Please include:
 
 - the output of `fenice --version`, and the Host image version
