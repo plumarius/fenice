@@ -161,7 +161,15 @@ os: toolchain
 	# build before #58 (or from a branch without it) would stay in the image.
 	# The Host kernel has no module loader; scripts/check-rootfs refuses them.
 	rm -rf $(BR_OUT)/target/lib/modules
-	cat $(CONFIGS) >$(BR_OUT)/fenice_defconfig
+	# Buildroot merges a kernel config again only when a fragment file is
+	# newer than its stamp. A changed BR2_ line, such as BR2_LINUX_KERNEL_LZ4,
+	# changes the fixups it applies, and it would keep the old .config. So
+	# when the defconfig changed, remove the stamp: the kernel config is
+	# merged and fixed up again, and the kernel build is incremental.
+	cat $(CONFIGS) >$(BR_OUT)/fenice_defconfig.new
+	cmp -s $(BR_OUT)/fenice_defconfig.new $(BR_OUT)/fenice_defconfig || \
+		rm -f $(BR_OUT)/build/linux-$(KERNEL_VERSION)/.stamp_dotconfig
+	mv $(BR_OUT)/fenice_defconfig.new $(BR_OUT)/fenice_defconfig
 	$(BR_MAKE) defconfig BR2_DEFCONFIG=$(BR_OUT)/fenice_defconfig
 	$(BR_MAKE) fenice-init-dirclean
 	$(BR_MAKE)
