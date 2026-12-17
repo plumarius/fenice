@@ -23,7 +23,8 @@ export CGO_ENABLED := 0
 
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh) \
-                 $(filter-out %/snapshot,$(wildcard guest/rootfs/debian/*))
+                 $(filter-out %/snapshot,$(wildcard guest/rootfs/debian/*)) \
+                 tests/jail/vm.sh tests/jail/host-test.sh tests/jail/stage
 
 # Host OS image. BOARD names a defconfig in os/configs (qemu-test ->
 # qemu_test_defconfig). DEBUG=1 makes a debug build instead: the board's
@@ -130,6 +131,7 @@ check:
 	tests/build-id/run.sh
 	tests/boot-budget/run.sh
 	tests/guest-image/run.sh
+	tests/jail/run.sh
 	$(BUF) lint
 	$(BUF) format -d --exit-code
 	$(MAKE) generate
