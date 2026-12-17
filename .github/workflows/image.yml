@@ -139,6 +139,8 @@ jobs:
           # from. It is on the root disk: about 7 GB while it builds, 300 MB
           # after.
           echo "TOOLCHAIN_CACHE=$HOME/fenice-toolchain" >>"$GITHUB_ENV"
+          # The ccache has a fixed path too, for the same reason.
+          echo "CCACHE_STORE=$HOME/fenice-ccache" >>"$GITHUB_ENV"
 
       # Buildroot's host packages, and QEMU and OVMF for the boot test
       # (the same list as scripts/build-machine, less the cross compiler).
@@ -194,16 +196,36 @@ jobs:
           path: ~/fenice-toolchain/${{ steps.toolchain-key.outputs.hash }}
           key: ${{ steps.toolchain-key.outputs.key }}
 
-      # ccache only helps when it keeps its files between runs, and CI does
-      # not keep them: with an empty ccache every compile costs more (the
-      # kernel took 841 s against 499 s, run 49824029509). BR2_USE_CCACHE=0
-      # turns it off for the cross compiler only; host packages call ccache
-      # directly, and CCACHE_DISABLE makes ccache run the compiler as is.
+      # The ccache, kept between runs: with an empty one every compile costs
+      # more (the kernel took 841 s against 499 s, run 49824029509). Its key
+      # holds the toolchain's, because a new compiler makes every entry
+      # useless. Each run on main saves a new entry (run_id), and a restore
+      # takes the newest. A release tag does not restore it, as with the
+      # toolchain: a release compiles every part itself.
+      - name: Restore the ccache
+        id: ccache
+        if: github.ref_type != 'tag'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fenice-ccache
+          key: ccache-${{ steps.toolchain-key.outputs.key }}-${{ github.run_id }}
+          restore-keys: ccache-${{ steps.toolchain-key.outputs.key }}-
+
+      # The ccache is on the root disk, which has little room (see Pick the
+      # build disk), so it is kept small: the shared ccache of the Mac build
+      # machine is 2.1 GB after many builds of both Boards.
       - name: make os
         env:
-          BR2_USE_CCACHE: '0'
-          CCACHE_DISABLE: '1'
+          CCACHE_MAXSIZE: 2G
         run: make os BOARD="$BOARD"
+
+      # How many compiles the ccache saved, to see that it works.
+      - name: Show the ccache statistics
+        if: always()
+        run: |
+          for c in "$BR_CACHE"/output/*/"$BOARD"/host/bin/ccache; do
+            [ -x "$c" ] && CCACHE_DIR="$CCACHE_STORE" "$c" --show-stats || true
+          done
 
       # Saved only by runs on main (the weekly run, or one started by hand),
       # never by a pull request or a tag. A pull request with the label can
@@ -214,6 +236,15 @@ jobs:
         with:
           path: ~/fenice-toolchain/${{ steps.toolchain-key.outputs.hash }}
           key: ${{ steps.toolchain-key.outputs.key }}
+
+      # Saved only by runs on main, like the toolchain, so a pull request can
+      # never put its own objects into the cache of another run.
+      - name: Save the ccache
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fenice-ccache
+          key: ccache-${{ steps.toolchain-key.outputs.key }}-${{ github.run_id }}
 
       # Saved once the build has every download, also when the boot test
       # fails later.

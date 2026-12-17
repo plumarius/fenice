@@ -62,7 +62,10 @@ BR_OUT            := $(BR_CACHE)/output/$(notdir $(CURDIR))/$(IMAGE)
 TOOLCHAIN_CACHE   ?= $(BR_CACHE)/toolchain
 TOOLCHAIN_HASH     = $(shell { echo $(BUILDROOT_SHA256); cat os/configs/toolchain_defconfig; } | sha256sum | cut -c1-16)
 TOOLCHAIN_DIR      = $(TOOLCHAIN_CACHE)/$(TOOLCHAIN_HASH)
-BR_MAKE            = BR2_DL_DIR=$(BR_CACHE)/dl BR2_CCACHE_DIR=$(BR_CACHE)/ccache \
+# One ccache for every output folder. CI keeps it at a fixed path of its own,
+# as with the toolchain: the Actions cache restores only to the saved path.
+CCACHE_STORE      ?= $(BR_CACHE)/ccache
+BR_MAKE            = BR2_DL_DIR=$(BR_CACHE)/dl BR2_CCACHE_DIR=$(CCACHE_STORE) \
                      $(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/os \
                      FENICE_TOOLCHAIN=$(TOOLCHAIN_DIR)/host \
                      FENICE_VERSION=$(VERSION) FENICE_COMMIT=$(COMMIT) FENICE_COMMIT_TIME=$(COMMIT_TIME) \
