@@ -120,3 +120,10 @@ _Avoid_: sync, converge, apply
 The part of a **Spec** that says which traffic a **VM** may start and accept;
 in v1 the only values are `egress: internet` and `ingress: none`.
 _Avoid_: firewall rules, ACL
+
+**VM namespace**:
+The network namespace of one **VM**. It holds the VM's TAP with the gateway
+address, one end of a veth pair to the Host's root namespace, the VM's DNS
+resolver and a small input table. Every filter rule, the NAT and conntrack
+are in the root namespace instead (ADR 0013).
+_Avoid_: netns (alone), VM network, sandbox namespace
