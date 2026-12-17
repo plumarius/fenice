@@ -31,10 +31,16 @@ settles an unknown.
   compromised.
 - **A compromised dependency or CI action** in the build of fenice itself.
 - **A thief** who takes the laptop.
+- **Anyone on the internet**, for a Host in the cloud (section 8).
+- **Someone with the user's cloud account but not the Mac.** They can
+  snapshot the disk, boot a rescue system, read the console and change
+  user-data (section 8).
 
 Out of scope: an attacker who controls the Mac (it holds every key), an
 attacker with long physical access to the laptop (Secure Boot is off until
-milestone 10), and GitHub or Anthropic themselves.
+milestone 10), and GitHub or Anthropic themselves. For a Host in the cloud,
+also the provider: whoever runs the hardware, the firmware and the outer
+hypervisor, and anyone who can order the provider by law (section 8).
 
 ## 1. The main boundary: a VM versus everything else
 
@@ -180,6 +186,47 @@ A VM must not take the Host down or starve the other VMs.
 What is left:
 
 - Network bandwidth is not limited in v1. One VM can fill the home uplink.
+
+## 8. A Host in the cloud
+
+ADR 0016 adds cloud targets: AWS first, then dedicated servers at
+Hetzner and OVHcloud. The research is `docs/research/cloud-summary.md`.
+Everything above still holds, with these changes.
+
+**The provider is trusted.** No cloud offers a confidential VM that can
+also run KVM, so fenice cannot hide a VM from the provider. AWS says in
+its terms that its staff have no technical means to read an instance's
+memory; Google logs most staff access (Access Transparency); on a
+dedicated server the provider runs the firmware, the BMC and the network
+boot, so it can change what boots before the Mac unlocks the disk. A US
+provider can be ordered by US courts, also for data in EU regions.
+
+| Threat | Control | When |
+|---|---|---|
+| A VM reads the cloud metadata service (`169.254.169.254`) and takes the instance's credentials | The link-local drop of section 1; no IAM role or service account; on AWS IMDSv2 with hop limit 1, and the endpoint off after first boot; the Host drops its own traffic to it after first boot (ADR 0016; `docs/research/cloud-privacy-security.md` section 7) | M12 |
+| Someone on the internet reaches `feniced` | One TCP port; an unknown key is refused in the TLS handshake; new connections are rate-limited per source; the cloud firewall opens only that port (ADR 0020) | M12 |
+| Someone with the cloud account copies the disk (snapshot, rescue boot) | The data partition is encrypted, and only the Mac holds the key (ADR 0019) | M7 |
+| Someone with the cloud account reboots the Host into a changed image, to catch the disk key | After a reboot the CLI did not ask for, a person must confirm the unlock (ADR 0019) | M7 |
+| Someone with the cloud account puts a secret or a new pin into user-data | User-data holds only public data and is read once; the Host makes its own keys | M12 |
+| The Host deletes or overwrites its backups | A bucket with versioning and Object Lock in compliance mode; the Host's key deletes only lock files; prune only from the Mac (ADR 0021) | M12 |
+| A failed update when the cloud loses UEFI variables | The confirmed image is the fallback boot file; `BootNext` only tries (ADR 0022) | M7 |
+
+What is left:
+
+- **Side channels under nesting.** In a cloud VM the Host cannot see
+  which vCPUs share a physical core, and microcode is the provider's job.
+  Core scheduling still runs, but the health line reports the side-channel
+  status as `unknown` (`docs/research/nested-virtualization.md`).
+- **The provider's nested KVM.** A fenice VM's exits reach the provider's
+  nested KVM code first. A bug there attacks the provider's host.
+- **Abuse reports.** A VM's traffic comes from the Host's address. One VM
+  that scans or sends mail can get the whole Host blocked, or the account
+  suspended (Hetzner and OVHcloud forbid scanning). A per-VM connection
+  limit and a drop of outgoing port 25 are planned in M12.
+- **The bill.** On AWS and Google outgoing traffic is billed, so one VM
+  can raise the bill.
+- **Flooding.** Anyone can flood the Host's address; the provider's DDoS
+  handling is the only defense.
 
 ## Unknowns
 
