@@ -35,7 +35,8 @@ and what "supported" means.
   that can also run KVM, so fenice cannot protect VMs from the provider.
   What fenice promises is in `docs/research/cloud-privacy-security.md`
   section 11: a copy of the disk shows nothing without the Mac, the only
-  open port is WireGuard, and the provider, the cloud account and a
+  open port is `feniced`'s, which refuses any client without a pinned
+  key (ADR 0020), and the provider, the cloud account and a
   legal order to a US provider are named in THREAT_MODEL.md.
 - **The Host holds no cloud credential.** All cloud API calls run on the
   Mac, with the user's own login, at install and for day-2 work (console,
@@ -46,8 +47,8 @@ and what "supported" means.
   user's own account.
 - **A target counts as supported only when all of these hold on it:**
   1. The data partition is encrypted (ADR 0019).
-  2. The Mac reaches the Host over WireGuard, and `feniced` listens only
-     on the tunnel (its own ADR, to write next).
+  2. The Mac reaches the VMs only through `feniced` (ADR 0020), and the
+     cloud firewall opens only `feniced`'s port.
   3. A failed update rolls back. Where `BootNext` is lost, a fallback
      `EFI/BOOT/BOOTX64.EFI` starts the confirmed slot.
   4. The network isolation test passes, including the target's platform
@@ -73,7 +74,7 @@ and what "supported" means.
   Access from outside the home network moves from "later" into it.
 - Before milestone 12, these issues and ADRs are needed: #333 and #334
   (DHCP), ADR 0017 (VM prefixes), ADR 0019 (disk encryption), and new
-  ADRs for WireGuard access, the backup model without a NAS, and the
+  ADRs for the backup model without a NAS and the
   rollback fallback.
 - THREAT_MODEL.md gets the provider, the cloud account and the internet
   as named parties. That change is its own pull request.
