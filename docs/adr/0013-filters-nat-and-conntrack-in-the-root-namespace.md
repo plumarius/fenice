@@ -124,6 +124,7 @@ The numbers are those of the research note. Options 1 to 3 are the ones
   uplink and not `lo`", so a link with an unexpected name meets the drop.
 - **Interface names use a short id** that `feniced` gives each VM, such as
   `vf-3`. A name has at most 15 characters, too few for a VM's name.
+  ADR 0014 says when a deleted VM's short id may be given out again.
 - **The resolver of the VMs is a public address** from the Site config.
   `feniced` refuses a private, link-local or CGNAT resolver, so the
   private-destination drop stays before the DNS rule and has no
