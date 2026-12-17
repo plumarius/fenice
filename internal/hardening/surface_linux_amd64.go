@@ -14,8 +14,9 @@ import (
 // System call numbers from arch/x86/entry/syscalls/syscall_64.tbl that the
 // syscall package lacks.
 const (
-	sysRseq      = 334
-	sysCachestat = 451
+	sysRseq        = 334
+	sysCachestat   = 451
+	sysUserfaultfd = 323
 )
 
 // tryNoSyscall makes a system call with arguments that a kernel with it
@@ -56,4 +57,15 @@ func tryProcMemForce() error {
 		err = pathErr.Err
 	}
 	return wantErrno(err, syscall.EIO)
+}
+
+// tryMadviseMergeable offers one anonymous page to KSM. Without KSM the
+// kernel does not know MADV_MERGEABLE and gives EINVAL. A kernel with KSM
+// gives 0; its scanner is off by default, so nothing merges.
+func tryMadviseMergeable() error {
+	page, err := syscall.Mmap(-1, 0, 4096, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
+	return wantErrno(syscall.Madvise(page, syscall.MADV_MERGEABLE), syscall.EINVAL)
 }
