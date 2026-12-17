@@ -201,6 +201,51 @@ info "vm-1: smaps $(awk -v g=$((512 * 1024)) '
 	' "/proc/$p1/smaps")"
 info "vm-1: threads after boot $(threads "$p1"), pids.current $(cat $cg1/pids.current), pids.peak $(cat $cg1/pids.peak)"
 
+echo "== 8. SendCtrlAltDel"
+# fcapi is on the staging disk, which is mounted noexec: run a copy from a
+# small tmpfs of its own, nosuid and nodev.
+bin=/run/fenice-test
+fcapi=$bin/fcapi
+cad='{"action_type":"SendCtrlAltDel"}'
+sock() { echo "$base/vm-$1/root/run/firecracker.socket"; }
+has_sock() { [ -S "$(sock "$1")" ]; }
+mkdir -p "$bin" && mount -t tmpfs -o size=16m,mode=0700,nosuid,nodev fenice-test "$bin" &&
+	cp "$here/fcapi" "$fcapi" && chmod 0700 "$fcapi"
+verdict "fcapi copied to its own tmpfs, $bin"
+p8=$(vm start 2)
+check "vm-2: started, pids agree ($p8)" pids_agree 2 "$p8"
+check "vm-2: the console shows login: within 60 s" within 60 console_has 2 'login:'
+out=$("$fcapi" -wait-exit "$p8" -within 5s "$(sock 2)" PUT /actions "$cad" 2>&1)
+r=$?
+info "vm-2: fcapi: $(echo "$out" | tr '\n' ' ')"
+[ "$r" -eq 0 ]
+verdict "vm-2: SendCtrlAltDel ends Firecracker within 5 s"
+within 5 has_exit 2 "$p8" && exit_is 2 "$p8" 0
+verdict "vm-2: the supervisor recorded exit code 0 for pid $p8"
+out=$(vm status 2)
+r=$?
+[ "$r" -eq 0 ] && case $out in *"exited with code 0"*) true ;; *) false ;; esac
+verdict "status 2 exits 0 and says \"exited with code 0\""
+check "vm-2: the console shows \"reboot: Restarting system\"" console_has 2 'reboot: Restarting system'
+vm clean 2 && gone 2
+verdict "vm-2: clean after the exit, nothing left"
+# The check can fail: Firecracker without a guest answers SendCtrlAltDel
+# with 400 ("not supported before starting the microVM") and keeps
+# running, so fcapi must exit 1. The unit tests of fcapi cover the 5 s
+# limit itself.
+p8=$(vm start 21 --no-config)
+pids_agree 21 "$p8" && within 5 has_sock 21
+verdict "vm-21: started without a config, pids agree ($p8), the API socket is there"
+out=$("$fcapi" -wait-exit "$p8" -within 1s "$(sock 21)" PUT /actions "$cad" 2>&1)
+r=$?
+info "vm-21: fcapi: $(echo "$out" | tr '\n' ' ')"
+[ "$r" -eq 1 ] && pids_agree 21 "$p8"
+verdict "vm-21: fcapi exits 1, and Firecracker still runs"
+vm stop 21 && gone 21
+verdict "vm-21: stop, nothing left"
+umount "$bin" && rmdir "$bin"
+verdict "the tmpfs of fcapi is gone"
+
 echo "== 2. Two VMs at once"
 p2=$(vm start 2)
 check "vm-2: started, pids agree ($p2)" pids_agree 2 "$p2"

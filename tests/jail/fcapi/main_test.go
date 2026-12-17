@@ -1,0 +1,205 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// serve starts a fake Firecracker API on a Unix socket. It answers every
+// request with code and answer, and saves the last request's method, path
+// and body in got.
+func serve(t *testing.T, code int, answer string, got *string) string {
+	t.Helper()
+	// t.TempDir() can be longer than the 104 bytes a socket path may have
+	// on macOS.
+	dir, err := os.MkdirTemp("", "fcapi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		*got = r.Method + " " + r.URL.Path + " " + string(b)
+		w.WriteHeader(code)
+		_, _ = io.WriteString(w, answer)
+	})}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return sock
+}
+
+const ctrlAltDel = `{"action_type":"SendCtrlAltDel"}`
+
+func TestRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		code   int
+		answer string
+		want   int
+		out    []string
+	}{
+		{"204", http.StatusNoContent, "", 0, []string{"HTTP/1.1 204 No Content"}},
+		{"200 with a body", http.StatusOK, `{"state":"Running"}`, 0, []string{"HTTP/1.1 200 OK", `{"state":"Running"}`}},
+		{"400 with Firecracker's error", http.StatusBadRequest,
+			`{"fault_message":"The requested operation is not supported before starting the microVM."}`,
+			1, []string{"HTTP/1.1 400 Bad Request", "not supported before starting"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got string
+			sock := serve(t, tc.code, tc.answer, &got)
+			var out, errOut bytes.Buffer
+			never := func(int) bool { t.Error("alive called without -wait-exit"); return false }
+			code := run([]string{sock, "PUT", "/actions", ctrlAltDel}, &out, &errOut, never)
+			if code != tc.want {
+				t.Errorf("exit %d, want %d; output %q %q", code, tc.want, out.String(), errOut.String())
+			}
+			if want := "PUT /actions " + ctrlAltDel; got != want {
+				t.Errorf("the server got %q, want %q", got, want)
+			}
+			for _, s := range tc.out {
+				if !strings.Contains(out.String(), s) {
+					t.Errorf("output %q does not have %q", out.String(), s)
+				}
+			}
+		})
+	}
+}
+
+func TestNoServer(t *testing.T) {
+	var out, errOut bytes.Buffer
+	code := run([]string{filepath.Join(t.TempDir(), "none"), "GET", "/"}, &out, &errOut, running)
+	if code != 1 || !strings.Contains(errOut.String(), "fcapi:") {
+		t.Errorf("exit %d, stderr %q; want 1 and an error", code, errOut.String())
+	}
+}
+
+func TestUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{},
+		{"sock", "GET"},
+		{"sock", "PUT", "/actions", "{}", "extra"},
+		{"-wait-exit", "5", "sock", "PUT", "/actions"},
+		{"-within", "5s", "sock", "PUT", "/actions"},
+		{"-wait-exit", "-1", "-within", "5s", "sock", "PUT", "/actions"},
+		{"-bad", "sock", "GET", "/"},
+	} {
+		var out, errOut bytes.Buffer
+		if code := run(args, &out, &errOut, running); code != 2 {
+			t.Errorf("%q: exit %d, want 2", args, code)
+		}
+	}
+}
+
+// waitRun runs fcapi with -wait-exit against a fake server, and fails the
+// test when run does not return within limit: a wait without its time
+// limit never returns for a process that does not exit.
+func waitRun(t *testing.T, code int, within string, alive func(int) bool, limit time.Duration) (int, string) {
+	t.Helper()
+	var got string
+	sock := serve(t, code, "", &got)
+	var out, errOut bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- run([]string{"-wait-exit", "4242", "-within", within, sock, "PUT", "/actions", ctrlAltDel},
+			&out, &errOut, alive)
+	}()
+	select {
+	case c := <-done:
+		return c, out.String() + errOut.String()
+	case <-time.After(limit):
+		t.Fatalf("run did not return within %v", limit)
+		return 0, ""
+	}
+}
+
+// gone returns an alive func that says the process 4242 runs until after
+// has passed since the call to gone.
+func gone(t *testing.T, after time.Duration) func(int) bool {
+	start := time.Now()
+	return func(pid int) bool {
+		if pid != 4242 {
+			t.Errorf("alive got pid %d, want 4242", pid)
+		}
+		return time.Since(start) < after
+	}
+}
+
+func TestWaitExitInTime(t *testing.T) {
+	code, out := waitRun(t, http.StatusNoContent, "2s", gone(t, 50*time.Millisecond), 5*time.Second)
+	if code != 0 || !strings.Contains(out, "exited after ") {
+		t.Errorf("exit %d, output %q; want 0 and \"exited after\"", code, out)
+	}
+}
+
+func TestWaitExitTooLate(t *testing.T) {
+	code, out := waitRun(t, http.StatusNoContent, "100ms", gone(t, 400*time.Millisecond), 5*time.Second)
+	if code != 1 || !strings.Contains(out, "still running after ") {
+		t.Errorf("exit %d, output %q; want 1 and \"still running after\"", code, out)
+	}
+}
+
+func TestWaitExitNeverExits(t *testing.T) {
+	code, out := waitRun(t, http.StatusNoContent, "200ms", func(int) bool { return true }, 3*time.Second)
+	if code != 1 || !strings.Contains(out, "still running after ") {
+		t.Errorf("exit %d, output %q; want 1 and \"still running after\"", code, out)
+	}
+}
+
+// An error answer means the action did not happen: no wait at all.
+func TestWaitExitAfterAnError(t *testing.T) {
+	calls := 0
+	// One call is the check before the request.
+	once := func(int) bool {
+		calls++
+		if calls > 1 {
+			t.Error("alive called after a 400")
+		}
+		return true
+	}
+	code, out := waitRun(t, http.StatusBadRequest, "5s", once, 3*time.Second)
+	if code != 1 || strings.Contains(out, "exited after") || strings.Contains(out, "still running") {
+		t.Errorf("exit %d, output %q; want 1 and no wait", code, out)
+	}
+}
+
+// A pid that is not Firecracker before the request: no request, exit 1,
+// never "exited after".
+func TestWaitExitNotFirecracker(t *testing.T) {
+	var got string
+	sock := serve(t, http.StatusNoContent, "", &got)
+	var out, errOut bytes.Buffer
+	code := run([]string{"-wait-exit", "1", "-within", "5s", sock, "PUT", "/actions", ctrlAltDel},
+		&out, &errOut, func(int) bool { return false })
+	if code != 1 || strings.Contains(out.String(), "exited after") || got != "" {
+		t.Errorf("exit %d, output %q, request %q; want 1, no wait and no request", code, out.String()+errOut.String(), got)
+	}
+}
+
+func TestIs2xx(t *testing.T) {
+	for status, want := range map[string]bool{
+		"HTTP/1.1 200 OK":          true,
+		"HTTP/1.1 204 No Content":  true,
+		"HTTP/1.1 299 X":           true,
+		"HTTP/1.1 300 X":           false,
+		"HTTP/1.1 400 Bad Request": false,
+		"HTTP/1.1 199 X":           false,
+		"HTTP/1.1":                 false,
+		"":                         false,
+	} {
+		if got := is2xx(status); got != want {
+			t.Errorf("is2xx(%q) = %v, want %v", status, got, want)
+		}
+	}
+}

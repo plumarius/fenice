@@ -1,10 +1,11 @@
 #!/bin/sh
 # Builds the staging disk for the Host tests of the jail script (#225): an
-# ext4 file system image that holds vm.sh, host-test.sh, a copy of the Base
-# image for VM 1 and for VM 2, 20 small placeholder disks (VMs 21 to 40) and
-# an empty logs folder. Run it in the build machine; it prints the image's
-# path. None of it is in a Host image: the debug build only gets it as a
-# second disk of the Proxmox test VM, for one test run.
+# ext4 file system image that holds vm.sh, host-test.sh, fcapi (a client for
+# Firecracker's API, tests/jail/fcapi, built for linux/amd64), a copy of the
+# Base image for VM 1 and for VM 2, 20 small placeholder disks (VMs 21 to 40)
+# and an empty logs folder. Run it in the build machine; it prints the
+# image's path. None of it is in a Host image: the debug build only gets it
+# as a second disk of the Proxmox test VM, for one test run.
 #
 # VM 1's copy gets a oneshot unit, fenice-check.service, written with
 # debugfs before any guest has used the disk. It runs after chrony.service
@@ -12,7 +13,8 @@
 # "fenice-check: ptp0=yes chrony=active". Nobody can log in to the guest
 # (stdin is /dev/null, root is locked), so this is how the test sees inside.
 #
-# Usage, in the build machine, after make guest-image:
+# Usage, in the build machine, after make guest-image, and after make
+# jail-tools on the Mac (the build machine has no Go of its own):
 #   tests/jail/stage ~/.cache/fenice/output/<worktree folder>/guest/debian-13-<...>.ext4
 # The image is written to ~/.cache/fenice/output/<worktree folder>/jail-stage.
 #
@@ -28,6 +30,7 @@
 #   qm start <vm>; qm resume <vm>
 # In the Host, as root on the serial console. nosuid, nodev and noexec: the
 # Host never runs anything from this disk but the two scripts, through sh.
+# host-test.sh copies fcapi to a small tmpfs of its own to run it.
 # The staging disk is the one with no partition in ls /dev/sd* (the Host
 # disk has sdX1); on the test VM it was /dev/sda.
 #   mkdir -p /mnt/stage && mount -t ext4 -o nosuid,nodev,noexec /dev/sda /mnt/stage
@@ -43,16 +46,25 @@ set -eu
 image=$1
 src=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$src/../.." && pwd)
-out=${BR_CACHE:-$HOME/.cache/fenice}/output/$(basename "$repo")/jail-stage
+builds=${BR_CACHE:-$HOME/.cache/fenice}/output/$(basename "$repo")
+out=$builds/jail-stage
 tree=$out/tree
+fcapi=$repo/bin/fcapi-linux-amd64
 
 [ -f "$image" ] || {
 	echo "stage: no Base image $image: run make guest-image" >&2
 	exit 1
 }
+[ -x "$fcapi" ] || {
+	echo "stage: no $fcapi: run make jail-tools on the Mac first" >&2
+	exit 1
+}
 rm -rf "$out"
 mkdir -p "$tree/disks" "$tree/logs"
 cp "$src/vm.sh" "$src/host-test.sh" "$tree/"
+# Built on the Mac by make jail-tools, with the project's Go and no cgo
+# (ADR 0004), so it is static and runs on the Host as it is.
+cp "$fcapi" "$tree/fcapi"
 # GNU cp keeps the holes of a sparse file by default.
 cp "$image" "$tree/disks/vm-1.ext4"
 cp "$image" "$tree/disks/vm-2.ext4"
