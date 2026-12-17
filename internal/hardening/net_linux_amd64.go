@@ -50,7 +50,7 @@ func ioctl(fd int, req uintptr, arg *[40]byte) error {
 	return errnoOf(e)
 }
 
-// tapName is the name of the TAP device of tryTapIPv6. Nothing else on the
+// tapName is the name of the TAP device of newTap. Nothing else on the
 // Host uses it, and it does not match the uplink pattern of a Board (eth*).
 const tapName = "fenice-proof"
 
@@ -62,31 +62,56 @@ const (
 	iffNoPI   = 0x1000
 )
 
-// tryTapIPv6 makes a TAP device, as Firecracker's network devices are
-// made, and wants its disable_ipv6 to be 1. A new device takes the value of
-// net.ipv6.conf.default.disable_ipv6. ipv6.disable_ipv6=1 on the command
-// line sets the same default at boot, so only a Host without both fails
-// this proof, as with the "all" sysctl. So it covers the command line
-// parameter; the sysctl alone has a NoProof entry. The device is made in
-// the Host's own network namespace: a new namespace does not inherit the
-// Host's sysctls (see tryIPv6NewNetns), so there the try would not read
-// the Host's default. The device is not persistent (no TUNSETPERSIST), so
-// the kernel removes it when the file closes, and it is never up.
-func tryTapIPv6() error {
+// newTap makes the TAP device tapName, as Firecracker's network devices
+// are made, and gives its file. The device is made in the Host's own
+// network namespace: a new namespace does not inherit the Host's sysctls
+// (see tryIPv6NewNetns), so there a try would not read the Host's
+// defaults. The device is not persistent (no TUNSETPERSIST), so the kernel
+// removes it when the file closes, and it is never up.
+func newTap() (int, error) {
 	fd, err := syscall.Open("/dev/net/tun", syscall.O_RDWR|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return fmt.Errorf("control: %w", err)
+		return -1, err
 	}
-	defer func() { _ = syscall.Close(fd) }()
 	var ifr [40]byte // struct ifreq: the name, then the flags
 	copy(ifr[:], tapName)
 	*(*uint16)(unsafe.Pointer(&ifr[16])) = iffTap | iffNoPI
 	if err := ioctl(fd, tunSetIFF, &ifr); err != nil {
-		return fmt.Errorf("control: TUNSETIFF: %w", err)
+		_ = syscall.Close(fd)
+		return -1, fmt.Errorf("TUNSETIFF: %w", err)
 	}
-	data, err := os.ReadFile("/proc/sys/net/ipv6/conf/" + tapName + "/disable_ipv6")
-	if err != nil {
-		return fmt.Errorf("control: %w", err)
-	}
-	return judgeParam(data, "1")
+	return fd, nil
 }
+
+// tryTapConf makes a TAP device and wants its sysctl file, such as
+// ipv6/conf/<tap>/disable_ipv6, to read want. A new device takes the
+// value of the default sysctl of its family.
+func tryTapConf(family, name, want string) func() error {
+	return func() error {
+		fd, err := newTap()
+		if err != nil {
+			return fmt.Errorf("control: %w", err)
+		}
+		defer func() { _ = syscall.Close(fd) }()
+		data, err := os.ReadFile("/proc/sys/net/" + family + "/conf/" + tapName + "/" + name)
+		if err != nil {
+			return fmt.Errorf("control: %w", err)
+		}
+		return judgeParam(data, want)
+	}
+}
+
+// tryTapIPv6 wants a new TAP device to have disable_ipv6 1. A new device
+// takes the value of net.ipv6.conf.default.disable_ipv6.
+// ipv6.disable_ipv6=1 on the command line sets the same default at boot,
+// so only a Host without both fails this proof, as with the "all" sysctl.
+// So it covers the command line parameter; the sysctl alone has a NoProof
+// entry.
+var tryTapIPv6 = tryTapConf("ipv6", "disable_ipv6", "1")
+
+// tryTapSendRedirects wants a new TAP device to have send_redirects 0. A
+// new device takes net.ipv4.conf.default.send_redirects, which is 1 in the
+// kernel. The kernel sends a redirect when all or the device says 1
+// (IN_DEV_TX_REDIRECTS is IN_DEV_ORCONF), so the "all" sysctl alone does
+// not stop it on a device made after boot, such as a VM's veth.
+var tryTapSendRedirects = tryTapConf("ipv4", "send_redirects", "0")

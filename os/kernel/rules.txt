@@ -128,6 +128,33 @@ CONFIG_PSI=y
 CONFIG_TUN=y
 # veth pairs link the jailer's network namespace of a VM to the Host.
 CONFIG_VETH=y
+# nftables for the VM ruleset in the root namespace (ADR 0013), with tables
+# of family inet. NETFILTER_ADVANCED makes NF_CONNTRACK_MARK and
+# NFT_CONNLIMIT visible. It also makes SCTP and UDP-Lite tracking visible,
+# which are turned off below. NF_TABLES_INET selects NF_TABLES_IPV6;
+# ipv6.disable_ipv6=1 keeps IPv6 off.
+CONFIG_NETFILTER_ADVANCED=y
+CONFIG_NF_TABLES=y
+CONFIG_NF_TABLES_INET=y
+CONFIG_NF_TABLES_IPV4=y
+# Conntrack, the conntrack mark (ADR 0014, #285), and ctnetlink, through
+# which feniced deletes the entries of a deleted VM (ADR 0014).
+CONFIG_NF_CONNTRACK=y
+CONFIG_NF_CONNTRACK_MARK=y
+CONFIG_NF_CT_NETLINK=y
+# NAT and masquerade to the uplink: the home router cannot route to the VMs
+# (decision 10).
+CONFIG_NF_NAT=y
+CONFIG_NFT_NAT=y
+CONFIG_NFT_MASQ=y
+# ct state, ct count (the cap per VM of ADR 0013), limit and reject.
+CONFIG_NFT_CT=y
+CONFIG_NFT_CONNLIMIT=y
+CONFIG_NFT_LIMIT=y
+CONFIG_NFT_REJECT=y
+# Connection logging through NFLOG.
+CONFIG_NFT_LOG=y
+CONFIG_NETFILTER_NETLINK_LOG=y
 # Firecracker installs a seccomp filter on each of its threads. Without
 # SECCOMP_FILTER the kernel refuses the filter and Firecracker does not
 # start; only its --no-seccomp flag would run it with no filter.
@@ -155,10 +182,11 @@ CONFIG_TIMERFD=y
 # CONFIG_MODULES is not set
 # With MODULES off, an option that was a module becomes built in, not off.
 # So the modules we do not want are turned off here. iptables (xtables):
-# decision 9 uses nftables, which milestone 2 adds. IP_NF_IPTABLES and
+# the VM ruleset is nftables (decision 9, ADR 0013). IP_NF_IPTABLES and
 # IP6_NF_IPTABLES select XTABLES, and every xt_ match and target needs it.
-# The NF_LOG_* and NF_REJECT_* helpers stay built in: nothing can use them
-# without nftables or xtables, and the log and reject of nftables need them.
+# The only way from nftables to xtables is NFT_COMPAT, which needs XTABLES.
+# The NF_LOG_* and NF_REJECT_* helpers stay built in: NFT_LOG and NFT_REJECT
+# use them.
 # CONFIG_IP_NF_IPTABLES is not set
 # CONFIG_IP6_NF_IPTABLES is not set
 # CONFIG_NETFILTER_XTABLES is not set
@@ -167,6 +195,33 @@ CONFIG_TIMERFD=y
 # code of nftables' compat layer. XTABLES off keeps both off.
 # CONFIG_IP_NF_IPTABLES_LEGACY is not set
 # CONFIG_IP6_NF_IPTABLES_LEGACY is not set
+# Conntrack helpers read packet contents, such as the address in an FTP
+# PORT command, and create `related` expectations from them. The x86
+# default config turns these three on. NF_NAT_FTP, NF_NAT_IRC and
+# NF_NAT_SIP go with them.
+# CONFIG_NF_CONNTRACK_FTP is not set
+# CONFIG_NF_CONNTRACK_IRC is not set
+# CONFIG_NF_CONNTRACK_SIP is not set
+# An offloaded flow skips the forward chain, so fenice kill and the
+# allowlist could not cut it (ADR 0013).
+# CONFIG_NF_FLOW_TABLE is not set
+# NETFILTER_ADVANCED turns SCTP and UDP-Lite tracking on by default.
+# Conntrack runs before the filter chains, so each would parse guest
+# packets that the Host does not need to understand. Without them, SCTP and
+# UDP-Lite get the generic tracker (nf_ct_l4proto_find,
+# nf_conntrack_proto.c), and NAT changes only the addresses
+# (nf_nat_proto.c). Nothing in fenice uses either protocol.
+# CONFIG_NF_CT_PROTO_SCTP is not set
+# CONFIG_NF_CT_PROTO_UDPLITE is not set
+# Link kinds that would put a VM namespace on the LAN, or join frames past
+# the rules of the root namespace (ADR 0013).
+# CONFIG_MACVLAN is not set
+# CONFIG_MACVTAP is not set
+# CONFIG_IPVLAN is not set
+# CONFIG_VLAN_8021Q is not set
+# CONFIG_VXLAN is not set
+# CONFIG_GENEVE is not set
+# CONFIG_BRIDGE is not set
 # The CPU temperature driver: nothing on the Host reads it, and the CPU
 # throttles itself without it. A Board can add it when it needs it.
 # CONFIG_X86_PKG_TEMP_THERMAL is not set

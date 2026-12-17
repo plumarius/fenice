@@ -116,8 +116,26 @@ var run = map[string]try{
 	"KVM_GET_SUPPORTED_CPUID has no VMX or SVM": {asRoot, tryNestedCPUID},
 	// The seccomp target is a child of this child, so that the try can
 	// judge how the kernel killed it.
-	"seccomp filter in a child -> SIGSYS":       {asRoot, trySeccomp},
-	"new tap device as root has disable_ipv6 1": {asRoot, tryTapIPv6},
+	"seccomp filter in a child -> SIGSYS":         {asRoot, trySeccomp},
+	"new tap device as root has disable_ipv6 1":   {asRoot, tryTapIPv6},
+	"new tap device as root has send_redirects 0": {asRoot, tryTapSendRedirects},
+	// SIP runs over UDP and TCP; its helpers are registered for both.
+	"nft ct helper \"ftp\" as root -> ENOENT": {asRoot, tryCTHelper("ftp", syscall.IPPROTO_TCP)},
+	"nft ct helper \"irc\" as root -> ENOENT": {asRoot, tryCTHelper("irc", syscall.IPPROTO_TCP)},
+	"nft ct helper \"sip\" as root -> ENOENT": {asRoot, tryCTHelper("sip", syscall.IPPROTO_UDP)},
+	// The sctp sysctls exist only with NF_CT_PROTO_SCTP
+	// (nf_conntrack_standalone.c); the tcp ones whenever conntrack is there.
+	"/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established -> ENOENT": {inInit,
+		tryGone("/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established",
+			"/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_established")},
+	"nft add flowtable as root -> ENOENT":            {asRoot, tryFlowtable},
+	"RTM_NEWLINK kind macvlan as root -> EOPNOTSUPP": {asRoot, tryNewLink("macvlan")},
+	"RTM_NEWLINK kind macvtap as root -> EOPNOTSUPP": {asRoot, tryNewLink("macvtap")},
+	"RTM_NEWLINK kind ipvlan as root -> EOPNOTSUPP":  {asRoot, tryNewLink("ipvlan")},
+	"RTM_NEWLINK kind vlan as root -> EOPNOTSUPP":    {asRoot, tryNewLink("vlan")},
+	"RTM_NEWLINK kind vxlan as root -> EOPNOTSUPP":   {asRoot, tryNewLink("vxlan")},
+	"RTM_NEWLINK kind geneve as root -> EOPNOTSUPP":  {asRoot, tryNewLink("geneve")},
+	"RTM_NEWLINK kind bridge as root -> EOPNOTSUPP":  {asRoot, tryNewLink("bridge")},
 }
 
 // System call numbers that the syscall package lacks, from the kernel's
