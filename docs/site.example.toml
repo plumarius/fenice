@@ -18,3 +18,9 @@ test_vm_id = "9000"
 # the content type "import".
 test_vm_disk_storage = "local-lvm"
 test_vm_upload_storage = "fenice-import"
+
+# An Ubuntu 24.04 x86-64 VM with a stock kernel, for make check-linux
+# (scripts/check-linux): it runs the Linux-only Go tests, also as root, as
+# CI does. The user needs sudo without a password.
+linux_test_host = "goose@192.0.2.20"
+linux_test_key = "~/.ssh/fenice_linux_tests"
