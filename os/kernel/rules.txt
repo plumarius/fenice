@@ -185,8 +185,7 @@ CONFIG_TIMERFD=y
 # the VM ruleset is nftables (decision 9, ADR 0013). IP_NF_IPTABLES and
 # IP6_NF_IPTABLES select XTABLES, and every xt_ match and target needs it.
 # The only way from nftables to xtables is NFT_COMPAT, which needs XTABLES.
-# The NF_LOG_* and NF_REJECT_* helpers stay built in: NFT_LOG and NFT_REJECT
-# use them.
+# The NF_REJECT_* helpers stay built in: NFT_REJECT uses them.
 # CONFIG_IP_NF_IPTABLES is not set
 # CONFIG_IP6_NF_IPTABLES is not set
 # CONFIG_NETFILTER_XTABLES is not set
@@ -224,6 +223,17 @@ CONFIG_TIMERFD=y
 # (nf_nat_proto.c). Nothing in fenice uses either protocol.
 # CONFIG_NF_CT_PROTO_SCTP is not set
 # CONFIG_NF_CT_PROTO_UDPLITE is not set
+# No packet logging to the kernel log. An nftables `log` without `group`
+# goes to the syslog logger, NF_LOG_SYSLOG. It writes each packet with a
+# plain printk and no rate limit (nf_log_buf_close, nf_log.c), and it logs
+# in the root namespace (nf_log_allowed, nf_log_syslog.c). So one such rule
+# would let a guest flood the Host's kernel log and serial console. fenice
+# logs only through NFLOG groups (#134). NF_LOG_ARP, NF_LOG_IPV4 and
+# NF_LOG_IPV6 are old names that only select NF_LOG_SYSLOG.
+# CONFIG_NF_LOG_SYSLOG is not set
+# CONFIG_NF_LOG_ARP is not set
+# CONFIG_NF_LOG_IPV4 is not set
+# CONFIG_NF_LOG_IPV6 is not set
 # Link kinds that would put a VM namespace on the LAN, or join frames past
 # the rules of the root namespace (ADR 0013).
 # CONFIG_MACVLAN is not set

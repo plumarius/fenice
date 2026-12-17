@@ -30,6 +30,78 @@ func TestRtNewLink(t *testing.T) {
 	}
 }
 
+func TestNftNewChain(t *testing.T) {
+	want := join(
+		// struct nlmsghdr: length 48, NFNL_SUBSYS_NFTABLES<<8 |
+		// NFT_MSG_NEWCHAIN, flags REQUEST|ACK|CREATE, seq 2.
+		[]byte{48, 0, 0, 0, 3, 10, 0x05, 0x04, 2, 0, 0, 0, 0, 0, 0, 0},
+		[]byte{1, 0, 0, 0},
+		// NFTA_CHAIN_TABLE: "fenice-proof", padded.
+		[]byte{17, 0, 1, 0}, []byte("fenice-proof"), []byte{0, 0, 0, 0},
+		// NFTA_CHAIN_NAME, length 6: "c" and its NUL, padded.
+		[]byte{6, 0, 3, 0, 'c', 0, 0, 0},
+	)
+	if got := nftNewChain(2); !bytes.Equal(got, want) {
+		t.Errorf("got  % x\nwant % x", got, want)
+	}
+}
+
+func TestNftNewLogRule(t *testing.T) {
+	header := func(length byte) []byte {
+		// struct nlmsghdr: NFNL_SUBSYS_NFTABLES<<8 | NFT_MSG_NEWRULE, flags
+		// REQUEST|ACK|CREATE, seq 3.
+		return []byte{length, 0, 0, 0, 6, 10, 0x05, 0x04, 3, 0, 0, 0, 0, 0, 0, 0}
+	}
+	place := join(
+		[]byte{1, 0, 0, 0},
+		// NFTA_RULE_TABLE: "fenice-proof", padded.
+		[]byte{17, 0, 1, 0}, []byte("fenice-proof"), []byte{0, 0, 0, 0},
+		// NFTA_RULE_CHAIN: "c", padded.
+		[]byte{6, 0, 2, 0, 'c', 0, 0, 0},
+	)
+	// NFTA_EXPR_NAME, length 8: "log" and its NUL.
+	name := []byte{8, 0, 1, 0, 'l', 'o', 'g', 0}
+	// NFTA_LOG_PREFIX, length 11: "proof " and its NUL, padded.
+	prefix := join([]byte{11, 0, 2, 0}, []byte("proof "), []byte{0, 0})
+	tests := []struct {
+		name string
+		got  []byte
+		want []byte
+	}{
+		{"group 1", nftNewLogRule(3, true), join(
+			header(88),
+			place,
+			// NFTA_RULE_EXPRESSIONS, nested, length 40, with one
+			// NFTA_LIST_ELEM, nested, length 36.
+			[]byte{40, 0, 4, 0x80},
+			[]byte{36, 0, 1, 0x80},
+			name,
+			// NFTA_EXPR_DATA, nested, length 24: NFTA_LOG_GROUP 1 as a
+			// big-endian u16, padded, then the prefix.
+			[]byte{24, 0, 2, 0x80},
+			[]byte{6, 0, 1, 0, 0, 1, 0, 0},
+			prefix,
+		)},
+		{"no group", nftNewLogRule(3, false), join(
+			header(80),
+			place,
+			[]byte{32, 0, 4, 0x80},
+			[]byte{28, 0, 1, 0x80},
+			name,
+			// NFTA_EXPR_DATA: only the prefix, and no NFTA_LOG_LEVEL.
+			[]byte{16, 0, 2, 0x80},
+			prefix,
+		)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !bytes.Equal(tt.got, tt.want) {
+				t.Errorf("got  % x\nwant % x", tt.got, tt.want)
+			}
+		})
+	}
+}
+
 func TestNftNewCTHelper(t *testing.T) {
 	want := join(
 		// struct nlmsghdr: length 84, NFNL_SUBSYS_NFTABLES<<8 |

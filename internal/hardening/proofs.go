@@ -123,6 +123,7 @@ var Proofs = []Proof{
 	{Name: "nft ct helper \"sane\" as root -> ENOENT", Covers: []string{"CONFIG_NF_CONNTRACK_SANE"}},
 	{Name: "/proc/sys/net/netfilter/nf_conntrack_gre_timeout -> ENOENT", Covers: []string{"CONFIG_NF_CT_PROTO_GRE"}},
 	{Name: "nft add flowtable as root -> ENOENT", Covers: []string{"CONFIG_NF_FLOW_TABLE"}},
+	{Name: "nft log rule without group as root -> ENOENT", Covers: []string{"CONFIG_NF_LOG_SYSLOG", "CONFIG_NF_LOG_ARP", "CONFIG_NF_LOG_IPV4", "CONFIG_NF_LOG_IPV6"}},
 	{Name: "/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established -> ENOENT", Covers: []string{"CONFIG_NF_CT_PROTO_SCTP"}},
 	{Name: "ctnetlink get UDP-Lite tuple without ports as root -> ENOENT", Covers: []string{"CONFIG_NF_CT_PROTO_UDPLITE"}},
 	{Name: "RTM_NEWLINK kind macvlan as root -> EOPNOTSUPP", Covers: []string{"CONFIG_MACVLAN"}},

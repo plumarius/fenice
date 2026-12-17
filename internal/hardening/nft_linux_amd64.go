@@ -113,6 +113,30 @@ func tryFlowtable() error {
 	return wantErrno(errnoOf(errno), syscall.ENOENT)
 }
 
+// trySyslogLog adds an nftables rule with a log expression and no group,
+// which logs through the syslog logger. With NF_LOG_SYSLOG off, no logger
+// of that type is registered, so nf_logger_find_get in nft_log_init gives
+// ENOENT. With MODULES off, nft_log_modprobe gives ENOENT too and leaves
+// the error as it is. A kernel with the logger adds the rule; one with
+// modules loads nf_log_syslog first. The control adds a chain and the same
+// rule with group 1, which logs through nfnetlink_log: that shows the log
+// expression and the rule are well formed. The rule must not have level
+// audit: nft_log_init skips the logger lookup for it, so it would load
+// on any kernel.
+func trySyslogLog() error {
+	if err := newNetns(); err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
+	if err := nftControl(3, nftNewChain(2), nftNewLogRule(3, true)); err != nil {
+		return err
+	}
+	errno, err := nlTalk(syscall.NETLINK_NETFILTER, nftBatch(nftNewLogRule(4, false)), 4)
+	if err != nil {
+		return err
+	}
+	return wantErrno(errnoOf(errno), syscall.ENOENT)
+}
+
 // tryNewLink creates a link of kind, such as "macvlan". With its driver
 // off and MODULES off, rtnl_newlink finds no link ops for the kind and
 // gives EOPNOTSUPP. A kernel with the driver gets past that: it creates the
