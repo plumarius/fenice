@@ -96,7 +96,7 @@ Proposal, in short (section 5):
   snapshot's address. A stateless rewrite in the VM namespace, with no
   conntrack, maps it to the fork's own address, so the root namespace sees
   only the fork's address and ADR 0013's rules apply unchanged. Copies
-  cannot share one `/30`. Not yet run.
+  cannot share one `/30`. Run in a lab (section 3, "Lab run").
 - **Decision 5:** a reflink copy of the disk, taken while the VM is paused
   for the snapshot. Each fork and each reset gets a new reflink of that
   copy. The memory file stays read-only and is shared by all forks of the
@@ -359,10 +359,62 @@ What this gives:
 - No second conntrack entry per connection: there is no conntrack in the
   VM namespace.
 
-Not yet run: that `ip daddr set` and `ip saddr set` fix the IP and the
-TCP and UDP checksums (nftables marks an address rewrite as a change to
-the layer 4 pseudo-header), and that nothing else in the namespace needs
-state. A short lab run must show both before the ADR relies on this.
+This was run on 2026-12-17 ("Lab run" below): two forks with the same
+inner address talk TCP and UDP to the outside at the same time, the Mac
+side reaches each fork at its own address, the checksums are correct, and
+the VM namespaces keep 0 conntrack entries.
+
+### Lab run of the rewrite
+
+Run on 2026-12-17 in a throwaway OrbStack machine (Debian 13, arm64,
+OrbStack kernel 7.2, nftables 1.1.3), with network namespaces only: no
+KVM and no Firecracker. Six namespaces stand for the parts: `root` (the
+Host's root namespace, with ADR 0013's kind of `forward` chain,
+`ct state invalid counter drop`, `nf_conntrack_tcp_loose=0` and a
+masquerade to the uplink), `v9` and `v10` (two forks' VM namespaces, each
+with the rewrite of the example above and no other rule), `g9` and `g10`
+(two guests, both `10.200.3.2/30` via `10.200.3.1`), and `peer` (the
+internet and the Mac, with a route to `10.200.0.0/16`). Every link is a
+veth pair. The test ran once with checksum offload on and once with
+`ethtool -K <dev> tx off rx off` on every link, so that every checksum is
+computed and checked in software.
+
+| Check | Offload on | Offload off |
+|---|---|---|
+| 200,000 random bytes over TCP from each fork to `peer`; `peer` gets all 400,000 | Pass | Pass |
+| UDP from each fork reaches `peer` | Pass | Pass |
+| `peer` (the Mac side) connects to TCP 22 at `10.200.9.2` and `10.200.10.2`, and each fork gets its own line | Pass | Pass |
+| The root's conntrack table has `src=10.200.9.2` and `src=10.200.10.2`, and no `10.200.3.2` | Pass | Pass |
+| `nf_conntrack_count` in `v9` and `v10` stays 0 | Pass | Pass |
+| An open TCP connection, then `conntrack -F` in the root (as for a fork), then more data: nothing reaches `peer`, and the `ct state invalid` counter rises (0 -> 5) | Pass | Pass |
+| `tcpdump -vv` at `peer`: TCP and UDP checksums | 37 "incorrect" | 35 "(correct)", 0 incorrect |
+
+The "incorrect" checksums with offload on are tcpdump's usual view of
+packets whose checksum the sender left to offload: a control TCP stream
+from the `root` namespace itself, with no rewrite, also showed 6 of 6
+"incorrect", and all the data arrived intact. With offload off every
+checksum is right, so the rewrite fixes the IP and the TCP and UDP
+checksums.
+
+A second control shows that the setting matters: with
+`nf_conntrack_tcp_loose=1`, the same mid-stream segment after the flush
+reached `peer` (12 bytes).
+
+The rewrite for each VM namespace, as run:
+
+```
+table ip fenice_fork {
+  chain pre  { type filter hook prerouting priority raw;
+               iifname "up0" ip daddr 10.200.9.2 ip daddr set 10.200.3.2; }
+  chain post { type filter hook postrouting priority raw;
+               oifname "up0" ip saddr 10.200.3.2 ip saddr set 10.200.9.2; }
+}
+```
+
+Not covered by this run: a Firecracker TAP instead of a veth (both reach
+the same netfilter hooks, but the TAP's offload settings differ), the real
+ADR 0013 ruleset with its anti-spoof chain at priority -450, and the effect
+of `nf_conntrack_tcp_loose=0` on normal VMs.
 
 ### Open connections
 
@@ -525,7 +577,7 @@ ct state invalid drop
 Both apply to every VM (section 3). Forks cannot reach each other or the
 original VM: they are in different namespaces, and the existing rules drop
 all VM-to-VM traffic. "Copies share one `/30`" is not possible, as section
-3 explains. The rewrite is not yet run.
+3 explains. The rewrite was run in a lab (section 3, "Lab run").
 
 ### Decision 5: disk
 
@@ -636,10 +688,6 @@ decision 1 item 2 can be relaxed.
   templates mention it, but I did not check the default CPUID path. Check
   with `grep -c rdseed /proc/cpuinfo` in a guest. Without RDSEED and RDRAND,
   the reseed uses the cycle counter and the VMGenID only.
-- That a non-SYN segment with no conntrack entry matches `ct state invalid`
-  in nftables. This is my reading of `nf_conntrack_proto_tcp.c`.
-- That the stateless rewrite fixes the checksums and works in a VM
-  namespace with no conntrack hooks (section 3).
 - That `feniced` can pre-create the snapshot files on the data partition
   and bind-mount them into the jail, and that Firecracker writes into them
   (section 5, decision 5).
