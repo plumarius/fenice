@@ -1,0 +1,103 @@
+# The data partition is encrypted, and the Mac unlocks it
+
+PLAN.md left disk encryption out of v1, and THREAT_MODEL.md section 6
+calls it a known gap: a stolen laptop exposes every VM disk in plain
+text, and with it every token and login in every VM.
+
+The cloud research (`docs/research/cloud-privacy-security.md`,
+PR #332) makes it a requirement. In a cloud, copies of the disk exist
+outside the running Host: snapshots, a rescue boot, a drive the provider
+reuses. The maintainer decided that disk encryption comes before cloud
+support, on every Board.
+
+The hard part is not the cipher. It is who unlocks the disk after a
+reboot.
+
+## Decision
+
+- **The whole data partition is encrypted with dm-crypt**, AES-XTS with a
+  512-bit key (`aes-xts-plain64`). It holds the VM disks, the SQLite
+  database, the logs and the restic password. The kernel gets
+  `CONFIG_DM_CRYPT=y` and the AES-NI driver.
+- **The key is 64 random bytes made on the Mac at install.** It is the
+  volume key itself; there is no passphrase and no key derivation.
+- **No LUKS header: plain dm-crypt, plus a key check value.** The Host
+  stores `HMAC-SHA256(key, "fenice data partition v1")` outside the
+  partition. `feniced` maps the partition only when the key matches it,
+  so a wrong key never mounts garbage. With no header, there is nothing
+  an attacker can change to weaken the cipher (such as a `cipher_null`
+  header).
+- **The Mac holds the key.** It is kept in the macOS Keychain, one item
+  per Host. At install, `fenice` also writes a recovery file with the key
+  and the restic password, and tells the user to store it away from the
+  Mac. Without the key and with no recovery file, the VMs are lost; the
+  backups can still be restored with the restic password.
+- **After every boot the Host starts locked.** `feniced` runs, but serves
+  only the health line, `fenice host logs` and `Unlock`. No VM starts.
+  The Host's TLS key and the Host settings file (#319, ADR 0017) stay
+  outside the encrypted partition, because they are needed before the
+  unlock.
+- **`fenice host unlock` sends the key** over the pinned TLS connection
+  (ADR 0006). `feniced` checks it against the key check value, sets up
+  the mapping with the device-mapper ioctls (Go, no cgo), mounts XFS and
+  starts the VMs with `autostart`. The key stays only in kernel memory.
+- **An unexpected boot needs a person.** The CLI remembers the reboots
+  it asked for (`fenice host update`, `fenice host reboot`). After such a
+  boot, `fenice` unlocks by itself the next time it reaches the Host. For
+  any other boot (a panic, a power cut, a rollback, a reboot by the
+  provider) it shows the reason from the health line and asks:
+
+  ```
+  $ fenice host unlock
+  The host rebooted at 03:12 and fenice did not ask for it.
+  Reason on the health line: panic
+  Send the disk key? [y/N]
+  ```
+
+  `--yes` does not skip this question for an unexpected boot.
+- **Later, a TPM can unlock a Host whose measured boot matches**, and the
+  Mac unlocks in every other case. That needs its own ADR, built on
+  `docs/research/remote-attestation.md`.
+
+## Considered options
+
+- **A TPM unlocks every boot (now).** The VMs come back by themselves,
+  but on AWS the vTPM is the provider's, it is not known whether it works
+  with nesting on, and the Host kernel has no TPM driver yet.
+- **LUKS2.** Standard tools could open the partition, and keys could be
+  changed without re-encrypting. But `feniced` would have to parse and
+  trust a header that anyone with the disk can change, and the Host has
+  only one key holder. The Rescue image can still open a plain mapping:
+
+  ```
+  cryptsetup open --type plain --cipher aes-xts-plain64 --key-size 512 \
+    --key-file key.bin /dev/disk/by-partlabel/fenice-data data
+  ```
+
+- **dm-crypt with integrity (AEAD or dm-integrity).** It would detect
+  changed blocks, but it costs write speed and space. The goal is that a
+  copy of the disk shows nothing; someone who can write to the disk is
+  the provider, whom the cloud threat model already trusts.
+- **Encrypt each VM disk on its own.** More keys and more code, and the
+  database and logs would stay in plain text.
+
+## Consequences
+
+- After any reboot the user does not ask for, the VMs are down until a
+  person unlocks the Host from the Mac. "Autostart" means "start after
+  unlock". On the laptop this includes a power cut.
+- `discard` stays on through dm-crypt (`allow_discards`). A disk copy
+  then shows which blocks are free, but not what is in them.
+- A stolen laptop or a disk snapshot no longer exposes VM disks, the
+  database or the restic password. It still exposes the Host's TLS key;
+  the user enrolls a new Host after a theft, as today.
+- The provisioning tool of milestone 7 makes the data partition
+  encrypted from the start, so no plain partition ever needs migration.
+- Tests, each showing the attack fails (ADR 0011):
+  - A raw read of the data partition finds no XFS signature and no known
+    file content of a VM.
+  - A wrong key is refused, and nothing is mounted.
+  - After a boot the CLI did not ask for, `fenice host unlock --yes`
+    still asks a person.
+  - Before unlock, `feniced` refuses every call except health, logs and
+    `Unlock`.
