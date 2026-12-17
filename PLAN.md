@@ -1,6 +1,6 @@
 # Plan: fenice
 
-Last updated: 2026-12-16
+Last updated: 2026-12-17
 
 fenice is a small host OS that runs isolated Firecracker microVMs. Its first
 use is one VM per coding project. The name is Italian for phoenix: the host
@@ -317,6 +317,26 @@ fenice/
     workflows/  dependabot.yml  pull_request_template.md  ISSUE_TEMPLATE/
   .claude/skills/
 ```
+
+### How the layout grows
+
+- **One public repository and one Go module** for everything a user runs or
+  could run themselves. The layer test (below) keeps the programs apart, not
+  separate repositories.
+- **A folder is added in the pull request that adds its first file**, and
+  that pull request updates the layout above. No empty folders ahead of time.
+- **A second Go module only when people outside the project import the
+  code**, so they do not pull in the host's dependencies. `tools/` already
+  uses separate modules, to keep tool dependencies out of `go.mod`.
+- **No npm in the main build.** A web page is Go `html/template` served with
+  `embed` first. If a frontend ever needs npm, it lives in `web/<app>/` with
+  its own lockfile and CI job, and Go embeds its built files; `make cli
+  agent` keeps working without Node.
+- **Each area has its own CI workflow with path filters**, as `image.yml`
+  does. A check that branch protection requires must still report when its
+  paths did not change: the job runs, and only its steps skip.
+- **Nothing private is committed here.** Private material lives in private
+  repositories.
 
 ### How we work
 
