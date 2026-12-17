@@ -38,5 +38,6 @@ want permituserenvironment no
 want maxauthtries 3
 want logingracetime 15
 want usedns no
+want authorizedkeysfile .ssh/authorized_keys
 
 exit "$failed"

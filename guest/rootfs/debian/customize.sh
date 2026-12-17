@@ -39,6 +39,8 @@ ln -sf /proc/net/pnp "$root/etc/resolv.conf"
 # sshd keeps the first value it reads for a setting, and reads the drop-ins
 # in name order, before the rest of sshd_config. A name that starts with
 # 00- comes before any package drop-in with a number, so these values win.
+# AuthorizedKeysFile: one key file, the one the pre-boot step writes; by
+# default sshd also reads the old .ssh/authorized_keys2.
 cat >"$root/etc/ssh/sshd_config.d/00-fenice.conf" <<'EOF'
 PasswordAuthentication no
 KbdInteractiveAuthentication no
@@ -54,6 +56,7 @@ PermitUserEnvironment no
 MaxAuthTries 3
 LoginGraceTime 15
 UseDNS no
+AuthorizedKeysFile .ssh/authorized_keys
 EOF
 
 # Check the settings sshd really uses. sshd -T needs a host key and its

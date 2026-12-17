@@ -79,7 +79,7 @@ sshdauthpath /usr/lib/openssh/sshd-auth
 persourcepenaltyexemptlist none
 loglevel INFO
 syslogfacility AUTH
-authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2
+authorizedkeysfile .ssh/authorized_keys
 hostkey /etc/ssh/ssh_host_ed25519_key
 acceptenv LANG
 acceptenv LC_*

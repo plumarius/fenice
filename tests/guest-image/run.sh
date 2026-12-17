@@ -20,7 +20,7 @@ good=$(cat tests/guest-image/sshd-T.txt)
 settings='passwordauthentication kbdinteractiveauthentication authenticationmethods
 pubkeyacceptedalgorithms hostkey allowagentforwarding allowtcpforwarding
 allowstreamlocalforwarding x11forwarding permittunnel permituserenvironment
-maxauthtries logingracetime usedns'
+maxauthtries logingracetime usedns authorizedkeysfile'
 
 # expect WANT_EXIT WANT_TEXT NAME: runs the check on $dir/sshd-T.txt.
 expect() {
@@ -53,6 +53,9 @@ expect 1 'hostkey:' 'a second hostkey'
 # A value that only starts with the wanted one.
 printf '%s\n' "$good" | sed 's|^pubkeyacceptedalgorithms .*|pubkeyacceptedalgorithms ssh-ed25519,rsa-sha2-512|' >"$dir/sshd-T.txt"
 expect 1 'pubkeyacceptedalgorithms:' 'a second key algorithm'
+# sshd's default: the old second key file too.
+printf '%s\n' "$good" | sed 's|^authorizedkeysfile .*|authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2|' >"$dir/sshd-T.txt"
+expect 1 'authorizedkeysfile:' 'the second key file'
 
 : >"$dir/sshd-T.txt"
 expect 1 'usedns:' 'empty output'
