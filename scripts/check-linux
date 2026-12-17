@@ -26,10 +26,10 @@ host=$(get linux_test_host)
 key=$(get linux_test_key)
 # shellcheck disable=SC2088 # a literal ~/ from the file, expanded here
 case $key in "~/"*) key=$HOME/${key#"~/"} ;; esac
-[ -n "$host" ] && [ -n "$key" ] || {
+if [ -z "$host" ] || [ -z "$key" ]; then
 	echo "check-linux: set linux_test_host and linux_test_key in $site" >&2
 	exit 1
-}
+fi
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
