@@ -13,6 +13,8 @@ import (
 	"github.com/plumarius/fenice/internal/boot"
 )
 
+// scripts/check-kernel-config rejects a near-miss "not set" line, so the
+// exact form in optionUnset sees every such rule.
 var (
 	optionSet   = regexp.MustCompile(`^(CONFIG_[A-Za-z0-9_]+)=`)
 	optionUnset = regexp.MustCompile(`^# (CONFIG_[A-Za-z0-9_]+) is not set$`)

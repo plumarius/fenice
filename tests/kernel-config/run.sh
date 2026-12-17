@@ -79,6 +79,37 @@ rm "$dir/os/kernel/rules.txt"
 expect 2 'rules.txt' 'a missing rules file' "$good"
 mv "$dir/rules.bak" "$dir/os/kernel/rules.txt"
 
+# A line that is almost a "not set" rule is an error, not a comment. The
+# config sets CONFIG_DEVMEM, so a rule read as a comment would let it pass.
+near_miss() {
+	cp "$dir/os/kernel/$1" "$dir/rule.bak"
+	printf '%s\n' "$2" >>"$dir/os/kernel/$1"
+	expect 2 "$3" "$4" "$good
+CONFIG_DEVMEM=y"
+	mv "$dir/rule.bak" "$dir/os/kernel/$1"
+}
+near_miss rules.txt '#CONFIG_DEVMEM is not set' '#CONFIG_DEVMEM is not set' 'a not-set rule with no space after #'
+near_miss rules.txt '# CONFIG_DEVMEM is not set ' 'rules.txt' 'a not-set rule with a space at the end'
+near_miss rules.txt '# CONFIG_DEVMEM is not set.' 'rules.txt' 'a not-set rule with a period at the end'
+near_miss rules.txt '  # CONFIG_DEVMEM is not set' 'rules.txt' 'a not-set rule with a space in front'
+near_miss efi.config '#CONFIG_DEVMEM is not set' 'efi.config' 'a not-set rule in a fragment with no space after #'
+
+# The example line in the header of os/kernel/rules.txt stays a comment.
+cp "$dir/os/kernel/rules.txt" "$dir/rules.bak"
+echo '#   # CONFIG_X is not set     the config must not set CONFIG_X' >>"$dir/os/kernel/rules.txt"
+expect 0 '' 'the example line of the rules header' "$good"
+mv "$dir/rules.bak" "$dir/os/kernel/rules.txt"
+
+# A defconfig must name its fragments: without them only the rules are checked.
+cp "$defconfig" "$dir/defconfig.bak"
+grep -v FRAGMENT "$dir/defconfig.bak" >"$defconfig"
+expect 2 'FRAGMENT' 'a defconfig with no fragment line' "$good"
+sed 's/FRAGMENT_FILES=".*"/FRAGMENT_FILES=""/' "$dir/defconfig.bak" >"$defconfig"
+expect 2 'FRAGMENT' 'a defconfig with an empty fragment list' "$good"
+sed 's/FRAGMENT_FILES=".*"/FRAGMENT_FILES=" "/' "$dir/defconfig.bak" >"$defconfig"
+expect 2 'FRAGMENT' 'a defconfig with a fragment list of only a space' "$good"
+mv "$dir/defconfig.bak" "$defconfig"
+
 if [ "$failed" -ne 0 ]; then
 	exit 1
 fi

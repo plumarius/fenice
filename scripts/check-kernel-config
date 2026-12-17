@@ -17,6 +17,11 @@
 #   # CONFIG_X is not set     CONFIG must not set CONFIG_X (to y, m or a value)
 #   # anything else           a comment; blank lines are ignored too
 #
+# A line that looks like a "not set" rule but is not in exactly that form,
+# such as "#CONFIG_X is not set" or one with a space at the end, is an error,
+# not a comment: otherwise a mistyped rule would silently check nothing.
+# The defconfig must have a BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES list.
+#
 # Exit status: 0 when every rule holds, 1 when one does not, 2 on bad input.
 set -eu
 
@@ -39,6 +44,12 @@ done
 # The fragments, with Buildroot's variable for the os/ tree filled in.
 fragments=$(sed -n 's/^BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="\(.*\)"$/\1/p' "$defconfig" |
 	sed "s|\$(BR2_EXTERNAL_FENICE_PATH)|$os|g")
+# A defconfig without the line, or with a list of only blanks, names no
+# fragment. Without fragments the check would pass on the rules alone.
+if [ -z "$(printf '%s' "$fragments" | tr -d ' \t')" ]; then
+	echo "check-kernel-config: $defconfig: no BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES list" >&2
+	exit 2
+fi
 
 # One awk run reads the rules (every file but the last) and then CONFIG.
 # shellcheck disable=SC2086 # the fragment list is split on spaces on purpose
@@ -49,7 +60,10 @@ file != config {
 		n++; name[n] = substr($0, 1, index($0, "=") - 1); want[n] = $0
 	} else if ($0 ~ /^# CONFIG_[A-Za-z0-9_]+ is not set$/) {
 		n++; name[n] = $2; want[n] = ""
-	} else if ($0 !~ /^[ \t]*(#.*)?$/) {
+	} else if ($0 !~ /^[ \t]*(#.*)?$/ ||
+		tolower($0) ~ /^[ \t]*#[ \t]*config_[a-z0-9_]+[ \t]+is[ \t]+not[ \t]+set/) {
+		# The second test catches a "not set" rule that is not in the
+		# exact form above, which would otherwise be read as a comment.
 		printf "check-kernel-config: %s:%d: not a rule: %s\n", file, FNR, $0 > "/dev/stderr"
 		bad_input = 1
 		next
