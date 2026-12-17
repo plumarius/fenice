@@ -203,8 +203,9 @@ func writeSysctls(health *boot.Health) {
 // its own line, and the health line names every failed proof.
 func proveHardening(health *boot.Health, reaper *boot.Reaper) {
 	// The kernel prints a line for each crash try that it kills, such as
-	// "traps: exe[61] general protection fault".
-	say(fmt.Sprintf("hardening: %d proofs; kernel lines about a fault, lockdown or ptrace in exe or fenice-proof are expected", len(hardening.Proofs)))
+	// "traps: exe[61] general protection fault", and an audit line with
+	// type=1326 and sig=31 for the seccomp try.
+	say(fmt.Sprintf("hardening: %d proofs; kernel lines about a fault, lockdown, ptrace or seccomp in exe or fenice-proof are expected", len(hardening.Proofs)))
 	failures := hardening.Run(reaper)
 	if len(failures) == 0 {
 		say("hardening: every proof holds")

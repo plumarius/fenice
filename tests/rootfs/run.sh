@@ -37,8 +37,9 @@ entry() {
 
 # image [NAME MODE [DATA]]: the good image, with names as Buildroot writes
 # them ("./" first), and the one extra entry, if given. $console is the mode
-# of dev/console, and $shadow the text of etc/shadow; when one is empty, the
-# file is left out.
+# of dev/console, $shadow the text of etc/shadow, and $firecracker and
+# $jailer the modes of usr/bin/firecracker and usr/bin/jailer; when one is
+# empty, the file is left out.
 image() {
 	entry . 040755 ''
 	entry ./dev 040755 ''
@@ -55,6 +56,12 @@ image() {
 	entry ./usr/share 040755 ''
 	entry ./usr/bin 040755 ''
 	entry ./usr/bin/shred 0100755 ''
+	if [ -n "$firecracker" ]; then
+		entry ./usr/bin/firecracker "$firecracker" 'not really a program'
+	fi
+	if [ -n "$jailer" ]; then
+		entry ./usr/bin/jailer "$jailer" 'not really a program'
+	fi
 	if [ "$#" -ge 2 ]; then
 		entry "$1" "$2" "${3:-}"
 	fi
@@ -81,6 +88,8 @@ expect() {
 
 console=020622
 shadow=$good_shadow
+firecracker=0100755
+jailer=0100755
 image >"$dir/rootfs.cpio"
 expect 0 '' 'a normal image'
 
@@ -128,6 +137,22 @@ console=0100644
 image >"$dir/rootfs.cpio"
 expect 1 'dev/console' 'dev/console that is a plain file'
 console=020622
+
+# The Host runs every VM with Firecracker and the jailer.
+firecracker=
+image >"$dir/rootfs.cpio"
+expect 1 'usr/bin/firecracker: missing' 'no firecracker'
+firecracker=0120777
+image >"$dir/rootfs.cpio"
+expect 1 'usr/bin/firecracker: missing, or not a regular file' 'firecracker that is a symlink'
+firecracker=0100755
+jailer=
+image >"$dir/rootfs.cpio"
+expect 1 'usr/bin/jailer: missing' 'no jailer'
+jailer=040755
+image >"$dir/rootfs.cpio"
+expect 1 'usr/bin/jailer: missing, or not a regular file' 'jailer that is a folder'
+jailer=0100755
 
 printf 'this is not a cpio archive\n' >"$dir/rootfs.cpio"
 expect 2 'rootfs.cpio' 'a file that is not a cpio archive'

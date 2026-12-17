@@ -145,6 +145,11 @@ var stock = map[string]string{
 	"KVM_XEN_HVM_CONFIG on a VM -> ENOTTY":      "fails",
 	"KVM_GET_SUPPORTED_HV_CPUID -> EINVAL":      "fails",
 	"KVM_GET_SUPPORTED_CPUID has no VMX or SVM": "fails",
+	// A boot without SECCOMP fails it (#222).
+	"seccomp filter in a child -> SIGSYS": "same: Ubuntu has seccomp filters too",
+	// Ubuntu leaves net.ipv6.conf.default.disable_ipv6 at 0, so a new TAP
+	// device gets IPv6.
+	"new tap device as root has disable_ipv6 1": "fails",
 }
 
 func TestEveryProofFailsOnAStockKernel(t *testing.T) {

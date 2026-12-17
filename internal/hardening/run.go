@@ -7,6 +7,7 @@ package hardening
 import (
 	"errors"
 	"fmt"
+	"syscall"
 
 	"github.com/plumarius/fenice/internal/boot"
 )
@@ -78,7 +79,7 @@ func runOne(name string, tries map[string]try, start starter) (err error) {
 		return err
 	}
 	if t.where == mustCrash {
-		return judgeCrash(end)
+		return judgeCrash(end, syscall.SIGSEGV)
 	}
 	return judgeReport(end)
 }

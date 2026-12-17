@@ -107,6 +107,8 @@ var Proofs = []Proof{
 	{Name: "/proc/slabinfo as root lists kmalloc-rnd- caches", Covers: []string{"CONFIG_RANDOM_KMALLOC_CACHES"}},
 	{Name: "/proc/slabinfo as root lists memdup_user- caches", Covers: []string{"CONFIG_SLAB_BUCKETS"}},
 	{Name: "kernel log says heap alloc:on, heap free:on", Covers: []string{"CONFIG_INIT_ON_ALLOC_DEFAULT_ON", "CONFIG_INIT_ON_FREE_DEFAULT_ON"}},
+	{Name: "seccomp filter in a child -> SIGSYS", Covers: []string{"CONFIG_SECCOMP_FILTER"}},
+	{Name: "new tap device as root has disable_ipv6 1", Covers: []string{"cmdline:ipv6.disable_ipv6=1"}},
 }
 
 // Exceptions holds every item without a proof. A reason for NotHardening
@@ -134,6 +136,12 @@ var Exceptions = map[string]Exception{
 	"CONFIG_CFS_BANDWIDTH":                       NotHardening("cpu.max for VMs in the Shared pool"),
 	"CONFIG_PSI":                                 NotHardening("the pressure files, such as memory.pressure, for the memory limits of VMs"),
 	"CONFIG_PSI_DEFAULT_DISABLED":                NotHardening("with it, PSI stays off unless the command line has psi=1"),
+	"CONFIG_TUN":                                 NotHardening("each VM's network device is a TAP device"),
+	"CONFIG_VETH":                                NotHardening("veth pairs link the jailer's network namespace to the Host"),
+	"CONFIG_NET_NS":                              NotHardening("the jailer puts Firecracker in a network namespace of its own"),
+	"CONFIG_EVENTFD":                             NotHardening("Firecracker's event loop needs it"),
+	"CONFIG_EPOLL":                               NotHardening("Firecracker's event loop needs it"),
+	"CONFIG_TIMERFD":                             NotHardening("Firecracker's event loop needs it"),
 	"CONFIG_X86_PKG_TEMP_THERMAL":                NotHardening("off only because nothing reads it; with MODULES off it would be built in"),
 	"CONFIG_PANIC_TIMEOUT":                       NotHardening("how long to wait before the reboot after a panic"),
 	"CONFIG_EXPERT":                              NotHardening("only makes IO_URING, AIO and other options visible, so that they can be turned off"),
@@ -193,5 +201,5 @@ var Exceptions = map[string]Exception{
 	"net.ipv4.conf.all.accept_redirects":         NoProof("a try needs an ICMP redirect from the real router. A new network namespace copies the value (net.core.devconf_inherit_init_net is 0), so the jailer's gets it too. fenice-init reads it back (sysctl=ok)"),
 	"net.ipv4.conf.default.accept_redirects":     NoProof("a try needs an ICMP redirect from the real router, on a device made after boot; fenice-init reads it back (sysctl=ok)"),
 	"net.ipv6.conf.all.disable_ipv6":             NoProof("the ipv6 field of the health line checks it: after the uplink is up, /proc/net/if_inet6 must be empty. The command line parameter disables the Host's devices too, so only both together fail it"),
-	"net.ipv6.conf.default.disable_ipv6":         NoProof("it reaches only devices made after boot, such as the TAP devices of Firecracker; TUN is off, so the Host makes none yet. Give it a proof when TUN comes"),
+	"net.ipv6.conf.default.disable_ipv6":         NoProof("ipv6.disable_ipv6=1 on the command line sets the same default at boot, so no try can fail with only this sysctl gone. The proof \"new tap device as root has disable_ipv6 1\" shows that the default reaches the TAP devices of Firecracker"),
 }

@@ -1,0 +1,16 @@
+config BR2_PACKAGE_FIRECRACKER
+	bool "firecracker"
+	depends on BR2_x86_64
+	help
+	  Firecracker and its jailer 1.18, the same version for both,
+	  from Amazon's release tarball, installed as /usr/bin/firecracker
+	  and /usr/bin/jailer.
+
+	  They must be the release build for x86_64-unknown-linux-musl,
+	  as the tarball is: a debug build or a glibc build gets an
+	  empty default seccomp filter, with only a build warning
+	  (src/firecracker/build.rs, lines 28 to 44, in 1.18.0). The
+	  Seccomp: 2 check of #237 catches a wrong build.
+
+	  seccompiler-bin of the same tag is needed only by the test of
+	  #237, so it is not installed.

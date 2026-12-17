@@ -62,15 +62,16 @@ func judgeReport(end boot.ChildEnd) error {
 }
 
 // judgeCrash reads the end of a child whose try the kernel must kill with
-// SIGSEGV. The child prints "armed" just before the try, so a crash of its
-// own before that never counts.
-func judgeCrash(end boot.ChildEnd) error {
+// sig: SIGSEGV for a mustCrash try, SIGSYS for a seccomp filter. The child
+// prints "armed" just before the try, so a crash of its own before that
+// never counts.
+func judgeCrash(end boot.ChildEnd, sig syscall.Signal) error {
 	if end.TimedOut {
 		return fmt.Errorf("no result after %v", childTimeout)
 	}
 	lines := strings.Fields(string(end.Out))
 	switch {
-	case end.Status.Signaled() && end.Status.Signal() == syscall.SIGSEGV:
+	case end.Status.Signaled() && end.Status.Signal() == sig:
 		if len(lines) == 1 && lines[0] == lineArmed {
 			return nil
 		}
@@ -348,7 +349,8 @@ func judgeIOMMUGroups(types map[string]string) error {
 	return nil
 }
 
-// judgeParam reads a file of /sys/module/*/parameters and wants its value.
+// judgeParam reads a file of /sys/module/*/parameters or /proc/sys and
+// wants its value.
 func judgeParam(data []byte, want string) error {
 	if got := strings.TrimSpace(string(data)); got != want {
 		return errors.New("got " + got)

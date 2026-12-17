@@ -10,6 +10,8 @@
 # It also requires dev/console as a character device. Without it, the kernel
 # starts /init with no stdin, stdout and stderr. Then the Go runtime stops
 # before main.
+# It also requires usr/bin/firecracker and usr/bin/jailer as regular files:
+# the Host runs every VM with them (os/package/firecracker).
 # Debug builds have a shell, so the Makefile does not check them.
 #
 # Usage: check-rootfs ROOTFS_CPIO
@@ -59,10 +61,16 @@ problems=$(
 	# ends with the name.
 	grep -qE '^c.* (\./)?dev/console$' "$work/long" ||
 		echo "dev/console: missing, or not a character device"
+	# A regular file starts with "-"; a symlink starts with "l" and ends
+	# with its target.
+	for prog in firecracker jailer; do
+		grep -qE "^-.* (\./)?usr/bin/$prog\$" "$work/long" ||
+			echo "usr/bin/$prog: missing, or not a regular file; the Host image needs Firecracker and the jailer"
+	done
 )
 
 if [ -n "$problems" ]; then
 	printf '%s\n' "$problems" | sed "s|^|check-rootfs: $archive: |" >&2
 	exit 1
 fi
-echo "check-rootfs: $archive: no shell, getty, login or script; dev/console is there"
+echo "check-rootfs: $archive: no shell, getty, login or script; dev/console, firecracker and jailer are there"

@@ -35,7 +35,7 @@ BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.18.67"
 # cannot choose the format.
 BR2_LINUX_KERNEL_LZ4=y
 BR2_LINUX_KERNEL_USE_ARCH_DEFAULT_CONFIG=y
-BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_FENICE_PATH)/kernel/efi.config $(BR2_EXTERNAL_FENICE_PATH)/kernel/kvm.config $(BR2_EXTERNAL_FENICE_PATH)/kernel/cgroups.config $(BR2_EXTERNAL_FENICE_PATH)/kernel/hardening.config $(BR2_EXTERNAL_FENICE_PATH)/board/qemu-test/linux.config"
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_FENICE_PATH)/kernel/efi.config $(BR2_EXTERNAL_FENICE_PATH)/kernel/kvm.config $(BR2_EXTERNAL_FENICE_PATH)/kernel/cgroups.config $(BR2_EXTERNAL_FENICE_PATH)/kernel/net.config $(BR2_EXTERNAL_FENICE_PATH)/kernel/hardening.config $(BR2_EXTERNAL_FENICE_PATH)/board/qemu-test/linux.config"
 BR2_LINUX_KERNEL_NEEDS_HOST_LIBELF=y
 BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
 BR2_TARGET_ROOTFS_CPIO=y
@@ -46,3 +46,5 @@ BR2_TARGET_ROOTFS_INITRAMFS=y
 # through five bootstrap stages.
 BR2_PACKAGE_HOST_GO_BIN=y
 BR2_PACKAGE_FENICE_INIT=y
+# Firecracker and the jailer, from the release tarball (os/package/firecracker).
+BR2_PACKAGE_FIRECRACKER=y
