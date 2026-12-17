@@ -572,9 +572,13 @@ arm64), `mmdebstrap` and `e2fsprogs` are not installed, and `/etc/subuid`
 is empty. Unprivileged user namespaces work (`unshare --user
 --map-root-user true` succeeds). `scripts/build-machine` must install
 `mmdebstrap`, `uidmap` and `e2fsprogs` and add a subuid and subgid range.
-The build machine is arm64 and the image is amd64, so mmdebstrap also needs
-`qemu-user-static` and binfmt support to run the amd64 maintainer scripts
-(mmdebstrap(1), "foreign architecture chroots using qemu-user"). Not tried.
+The build machine is arm64 and the image is amd64. On OrbStack no emulator
+package is needed: OrbStack registers Rosetta as the x86_64 binfmt handler
+(with the F flag) in every machine, and mmdebstrap runs the amd64
+maintainer scripts through it (`lab-verification.md` section 13). Do not
+install `qemu-user-static` or `binfmt-support` there: binfmt_misc looks
+shared across OrbStack machines, so they could replace Rosetta's entry for
+all of them.
 
 **Pinning the packages.** snapshot.debian.org serves the archive as it was
 at a given time. Its old `Release` files have expired `Valid-Until` dates,
@@ -591,8 +595,12 @@ unreproducible and writes an empty `/etc/machine-id`, but it copies the
 build machine's `/etc/resolv.conf` and `/etc/hostname`; remove or replace
 them in a hook (mmdebstrap(1), cleanup step and "SOURCE_DATE_EPOCH"). For
 the ext4 layer, pass a fixed `-U` and `hash_seed`, and `root_owner=0:0`.
-Whether mke2fs 1.47.2 also takes inode times from `SOURCE_DATE_EPOCH` is
-not in its man page; #224's "build twice and compare" answers it. E2B
+mke2fs 1.47.2 takes the superblock times and each inode's crtime from
+`SOURCE_DATE_EPOCH` (mtime comes from the tar entry; atime and ctime are
+0); this is not in its man page, but was run (`lab-verification.md`
+section 13). The SSH host keys that openssh-server's postinst makes are
+the only difference between two builds, so the customize hook deletes
+them. E2B
 pins neither UUID nor hash seed; Kata pins both.
 
 ### 3.2 ext4 settings
@@ -869,8 +877,8 @@ set_inode_field /root/.ssh/authorized_keys mode 0100600
   guest kernel package for milestone 2.
 - Host kernel: none new for this note. `CONFIG_XFS_FS` for reflinks is
   #246.
-- Build machine: `mmdebstrap`, `uidmap`, `e2fsprogs`, `qemu-user-static`,
-  and subuid and subgid ranges (section 3.1).
+- Build machine: `mmdebstrap`, `uidmap`, `e2fsprogs`, and subuid and
+  subgid ranges (section 3.1). No `qemu-user-static`.
 
 ## 8. Errors found in fenice documents
 
@@ -949,7 +957,8 @@ worth knowing):
   replace the snapshot sources with the normal mirrors, mask
   `99-default.link`.
 - Prepare the build machine (`scripts/build-machine`): `mmdebstrap`,
-  `uidmap`, `e2fsprogs`, `qemu-user-static`, subuid and subgid.
+  `uidmap`, `e2fsprogs`, subuid and subgid. Not `qemu-user-static` or
+  `binfmt-support` (section 3.1).
 - Write a manifest (section 6).
 
 **#163 (command line)**
@@ -1018,11 +1027,12 @@ worth knowing):
   overlay` or `modprobe br_netfilter` fails because
   `/lib/modules/$(uname -r)` does not exist. Docker probably only warns.
   Check in #223's boot test.
-- **Whether mke2fs 1.47.2 takes file times from `SOURCE_DATE_EPOCH`** with
-  `-d`; #224's double build answers it.
-- **mmdebstrap on an arm64 build machine for an amd64 image**: needs
-  qemu-user; not tried. If it is slow or fails, the image build can run in
-  CI on an x86_64 runner instead.
+- Answered: mke2fs 1.47.2 takes the superblock times and each inode's
+  crtime from `SOURCE_DATE_EPOCH`, and the build is byte-for-byte
+  reproducible (`lab-verification.md` section 13).
+- Answered: mmdebstrap on the arm64 build machine builds the amd64 image
+  in about 82 s, through OrbStack's Rosetta (`lab-verification.md`
+  section 13).
 - **Whether Debian 13 ships `/usr/lib/tmpfiles.d/provision.conf`.** Only
   matters if `authorized_keys` ever moves to a credential.
 - **The APIC timer calibration and the PIT** in a 6.18 guest on kvm-clock

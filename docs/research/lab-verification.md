@@ -23,6 +23,7 @@ needed changes are listed at the end.
 | 10 | Base image with `mmdebstrap` and `mke2fs -d` as a normal user | Works, with three recipe fixes; the package list misses `udev` |
 | 11 | Boot with the note's command line; Firecracker appends `root=` and `pci=off`; hostname, `eth0`, DNS, sshd | Confirmed, but `i8042.nopnp` breaks `SendCtrlAltDel`, and without `udev` the boot finishes only after a 90 s timeout |
 | 12 | Pre-boot `debugfs` and `resize2fs` as a uid with no capabilities | Confirmed. Two corrections to the batch: `/root/.ssh` already exists, and `debugfs -f` exits 0 even when a command fails |
+| 13 | The image build on the arm64 build machine, and its reproducibility | Works without qemu (OrbStack's Rosetta runs amd64); byte-for-byte reproducible once the SSH host keys are deleted; `mke2fs` uses `SOURCE_DATE_EPOCH` |
 
 ## Lab setup
 
@@ -920,6 +921,61 @@ the batch fail, so `feniced` must check the result itself (for example with
 
 Could differ on 6.18: no; these are user-space tools working on a file.
 
+## 13. The image build on the arm64 build machine
+
+Run in a throwaway OrbStack machine with the same distro as `fenice-build`
+(Debian 13.8, arm64, OrbStack kernel 7.2), as the normal user, then
+deleted. `fenice-build` itself was not changed.
+
+Setup: `mmdebstrap` 1.5.7, `uidmap`, `e2fsprogs` 1.47.2, `arch-test`, and
+`usermod --add-subuids 100000-165535 --add-subgids 100000-165535`.
+`arch-test amd64` printed `amd64: ok` before any qemu package was
+installed: OrbStack registers Rosetta as the x86_64 binfmt handler with
+the F flag (a running amd64 process maps `/mnt/rv/[rosetta]`). Installing
+`qemu-user-static` registered nothing, because `systemd-binfmt.service`
+is masked there. binfmt_misc looks shared by every OrbStack machine, so
+`scripts/build-machine` must not install `qemu-user-static` or
+`binfmt-support`: a restart of `systemd-binfmt` or an `update-binfmts`
+run could replace Rosetta's entry for all of them.
+
+The build (the note's recipe, `--architectures=amd64`, snapshot
+`20261215T000000Z`, `SOURCE_DATE_EPOCH=1797292800`, plus a hook that
+deletes the SSH host keys):
+
+```
+mmdebstrap --mode=unshare --variant=minbase --architectures=amd64 \
+  --include=systemd-sysv,openssh-server,ca-certificates,curl,tmux,unattended-upgrades,iproute2,chrony \
+  --aptopt='Acquire::Check-Valid-Until "false"' \
+  --customize-hook='rm "$1/etc/hostname"' \
+  --customize-hook='ln -sf /proc/net/pnp "$1/etc/resolv.conf"' \
+  --customize-hook='rm -f "$1"/etc/ssh/ssh_host_*' \
+  trixie base.tar <the three snapshot sources>
+```
+
+Results:
+
+- Four runs took 82, 82, 81 and 84 s. The tarball is 228 MB.
+- Without the host-key hook, two tarballs differ only in the six
+  `/etc/ssh/ssh_host_*` files, which openssh-server's postinst makes.
+  With the hook, both have sha256 `004cec58...`.
+- `mke2fs -d` (the note's options) from either tarball gives the same
+  image, sha256 `c4ff36d7...`, in about 1 s. Without `SOURCE_DATE_EPOCH`
+  the superblock times and inode crtimes differ.
+- `dumpe2fs -h` shows "Filesystem created" and "Last write time" equal to
+  `SOURCE_DATE_EPOCH`; `debugfs stat` shows crtime equal to it, mtime from
+  the tar entry, atime and ctime 0.
+- `RESIZE2FS_FORCE_ITABLE_INIT=1 resize2fs vm.ext4 12G` as the normal user:
+  the journal stays 64M, 96 of 96 groups are `ITABLE_ZEROED`, `e2fsck -fn`
+  is clean. On this regular file the result was the same without the
+  variable.
+- `debugfs -w -f` as the normal user wrote the machine-id and
+  `authorized_keys`, read back unchanged. As in section 12, `mkdir
+  /root/.ssh` fails (it exists) and the batch still exits 0.
+- `mke2fs`, `resize2fs` and `debugfs` are in `/usr/sbin`, which is not on a
+  normal user's `PATH`.
+
+Verdict: works. No x86_64 CI runner is needed for the image build.
+
 ## Not tested
 
 - Item 7 on the lab's own kernel (no SMT); it ran in a nested QEMU guest
@@ -930,5 +986,4 @@ Could differ on 6.18: no; these are user-space tools working on a file.
 - The XFS reflink copy of `jailer.md` section 2.3.
 - The guest kernel built with fenice's cross gcc 15.3, and the build of the
   note's fragment unchanged (it would lack the keyboard, see section 9).
-- The image build twice for identical bytes, and on an arm64 build machine.
 - Docker in the guest.
