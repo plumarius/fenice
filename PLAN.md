@@ -265,7 +265,7 @@ fenice/
   AGENTS.md  CLAUDE.md (@AGENTS.md)
   README.md  LICENSE (MIT)  SECURITY.md  THREAT_MODEL.md  GLOSSARY.md
   CHANGELOG.md  CONTRIBUTING.md  CODE_OF_CONDUCT.md
-  Makefile               # entry point: make cli, agent, check, generate, os BOARD=..., kernel-config BOARD=..., guest-kernel-config, board-config REPORT=... BOARD=..., rescue, guest-image, test, release
+  Makefile               # entry point: make cli, agent, check, generate, os BOARD=..., kernel-config BOARD=..., kernel-metrics, guest-kernel-config, board-config REPORT=... BOARD=..., rescue, guest-image, test, release
   go.mod  go.sum         # one Go module: github.com/plumarius/fenice
   release-please-config.json  .release-please-manifest.json
   cmd/
@@ -300,6 +300,7 @@ fenice/
                          # and firmware.list (ADR 0009)
     kernel/              # fragments by feature: kvm, hardening, efi, net, microcode, ...
                          # and rules.txt, the rules for the final config (check-kernel-config)
+                         # and metrics.txt, the options on per Board (make kernel-metrics)
     package/             # fenice-init, guest-kernel, feniced, firecracker (pinned version and hash)
     patches/             # also the hashes of pinned packages, such as the kernel
                          # (Buildroot itself is not in git: the Makefile downloads the pinned
@@ -387,7 +388,8 @@ fenice/
 
 - Every pull request and push: `go vet`, golangci-lint, unit tests, `buf lint`
   and `buf breaking`, generated code up to date, commit subjects, shellcheck,
-  the kernel config check script.
+  the kernel config check script, and that `os/kernel/metrics.txt` matches
+  the resolved config of each Board.
 - Firecracker integration tests on the runner (standard Linux runners have
   `/dev/kvm`).
 - The full OS build and the QEMU boot test: on a release tag, by hand, and
