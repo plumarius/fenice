@@ -42,23 +42,25 @@ A VM must not reach the Host, another VM, the Mac or the home network.
 
 | Threat | Control | When |
 |---|---|---|
-| Escape from the VM into the Host | KVM and Firecracker (a small device model); the jailer runs each Firecracker process as its own uid, in a chroot, with default seccomp filters, its own network namespace and its own cgroup. An escape from the guest lands in that process, not in root | M2 |
+| Escape from the VM into the Host | KVM and Firecracker (a small device model); the jailer runs each Firecracker process as its own uid (one per VM), in a chroot on its own small tmpfs, with Firecracker's default seccomp filters, its own network namespace and its own cgroup (ADR 0015). The default filters exist only in a release build for `x86_64-unknown-linux-musl`: a debug or glibc build silently gets an empty filter, so the package uses that build (#222) and a test checks `Seccomp: 2` on every Firecracker thread (#237). An escape from the guest lands in that process, not in root | M2 |
 | Side channels between VMs on sibling threads of one CPU core | Every VM has its own core scheduling cookie, so two VMs never run on the same core at the same time, in the Shared pool or on Dedicated cores; core 0 is for the Host (decision 26, ADR 0010). The CPU (906ED) has no MDS or L1TF; TSX is off. Microcode built into the kernel (decision 27) | M2, M1 |
 | Attacks through nested virtualization | `kvm_intel.nested=0` (decision 27) | M1 |
 | Bugs in KVM code that a guest can reach but Firecracker never uses | SMM, Hyper-V and Xen emulation and AMD support are not built into the Host kernel; rules in `os/kernel/rules.txt` keep them out | M1 |
 | Kernel bugs reachable from the jailed Firecracker process | Heap memory zeroed on allocation and on free, no slab merging, a random kernel stack offset on each syscall, checked copies to and from user space; no io_uring, no 32-bit syscalls, no vsyscall page (`os/kernel/hardening.config`, checked by `os/kernel/rules.txt`) | M1 |
 | Root on the Host (after a second bug) reads or changes the running kernel | Lockdown in confidentiality mode from early boot; no `/dev/mem`, `/dev/port`, `/proc/kcore`, debugfs, kexec or hibernation; Yama on; a panic or an oops reboots after 10 s | M1 |
 | A PCIe device plugged into the Thunderbolt port reads or writes Host memory with DMA, or sends interrupts | The IOMMU is on from boot in strict mode, with interrupt remapping, and the EFI stub stops PCI bus mastering until the kernel sets the IOMMU up | M1 |
-| A process that escaped a VM (its own uid) writes into the Host's root | The root is a tmpfs mounted `mode=0755`, not the tmpfs default `1777`, and `nosuid`. It is not `nodev`, because the jailer creates `/dev/kvm` with `mknod` inside its jail on the root; it can be once the jail folder gets its own mount | M1 |
+| A process that escaped a VM (its own uid) writes into the Host's root | The root is a tmpfs mounted `mode=0755`, not the tmpfs default `1777`, and `nosuid`. It is not `nodev` yet, because the jailer creates `/dev/kvm` with `mknod` inside its jail; once each jail is its own tmpfs (ADR 0015), the root can be `nodev` | M1, M2 |
 | Reaching the home network or another VM | One `/30` per VM in its own network namespace; `inet` tables that drop by default; every private, link-local, CGNAT and multicast destination dropped; the Host answers only DNS on the gateway (decision 9) | M2 |
 | Faked source addresses | One source-address rule per TAP device (decision 9) | M2 |
 | IPv6 paths around the rules | IPv6 off on the Host as a whole: `ipv6.disable_ipv6=1` on the built-in command line gives no interface in any network namespace an IPv6 address, and fenice-init sets the `all` and `default` `disable_ipv6` sysctls as a second layer; the health line reports `ipv6=off` (#54). Every VM-facing interface is in that set (decision 9) | M1, M2 |
 | Unseen misuse of the network | nftables logs every new connection per VM; dnsmasq (not root) logs every DNS lookup (decision 11) | M2 |
+| The Host parses a file system a guest wrote, and a parser bug runs on the Host | The Host's pre-boot writes (`debugfs`) and `resize2fs` run only on fresh clones of Base images made by the build recipe, never on a disk a guest has used, and they run as the VM's uid with no capabilities. A captured VM disk is never a trusted Base image (#257, #125) | M4 |
 | Known kernel or Firecracker bugs | Pinned versions with hashes; kernel point releases on a schedule, with automated rebuilds | M2, M10 |
 
 What is left:
 
 - An escape bug in KVM or Firecracker together with a second bug that gets out of the jailer gives root on the Host, and with it every VM and every secret on the Host.
+- A compromised Firecracker can open any file in its own jail, and connect to an abstract Unix socket in its network namespace. Nothing may listen on one there (#134).
 - Outgoing traffic is open in v1 (decision 12), so a VM can send its own data anywhere. The connection log shows where; it does not stop it.
 - A guest can avoid the DNS log (by using another resolver); it cannot avoid the connection log.
 - Core scheduling does not stop a guest from attacking the Host through kernel code that runs on its sibling thread, and it does not help against side channels that work on one thread. GDS (Downfall) shows as "Vulnerable" under Proxmox and must be checked under the fenice kernel. Intel's Baseline Servicing for this CPU ended on 2026-06-30, so a new side channel may get no microcode fix; then the answer is SMT off.
@@ -117,6 +119,7 @@ release, or get an image onto the Host.
 | A kernel option silently dropped or turned on | `scripts/check-kernel-config` in CI and at the end of every build. On every boot, fenice-init also tries what the hardening forbids, and the health line fails when the kernel allows it (ADR 0012) | Config check in place; proofs on boot in place for 73 options, 13 sysctls and 3 command line parameters; every other item has a reason (#87) |
 | Hardening added without a test that it works, or a proof that no longer matches the hardening | Every kernel option, sysctl and command line parameter needs a **Proof** or an exception with a reason; the coverage test in `internal/hardening` fails otherwise, in `make check` and CI (ADR 0011). The proofs run on every boot (ADR 0012) | Check in place; 71 proofs in place |
 | A shell or a login gets into the normal Host image | The normal image has no BusyBox and no init system; `scripts/check-rootfs` at the end of every normal build fails on a shell, a getty, a login program or an empty password. Only debug builds, for QEMU, have a shell | In place |
+| A changed or malicious package in the Base image | Debian packages are checked by apt's signatures; the snapshot.debian.org date is pinned in git, so the same commit gives the same packages; the image hash is recorded at `fenice image push` (#224, #257) | M2, M4 |
 | A Hardware report in a pull request turns on a driver, adds a firmware file, or exposes someone's serial numbers | Every module name must be in the Rescue image's checked module map, and every firmware name must be a file in the pinned linux-firmware package; firmware hashes come from that package, never from the report; CI runs the privacy check on every committed report; the code owner reviews the generated diff (ADR 0009) | M7b |
 | A VM, or a compromised CI, gets an image onto the Host | The Host accepts an image only with a signature made with the Mac's key; the CLI also checks the GitHub attestation (decision 21) | M7 |
 
@@ -167,7 +170,8 @@ A VM must not take the Host down or starve the other VMs.
 | A VM takes all memory | `memory.max` per VM in its cgroup | M2 |
 | A VM takes all CPU | A VM in the Shared pool gets `cpu.weight` and a cap of its vCPU count; Dedicated cores are an exclusive cpuset partition; core 0 is for the Host (ADR 0010) | M2 |
 | Files on the Host's root fill its memory | The root tmpfs has a `size=` (the image plus 64 MiB, at most a quarter of RAM) and an inode limit. Without them a tmpfs may take half of RAM, and the OOM killer cannot free that memory | M1 |
-| A VM fills the disk | Create and backup refuse to run below a free-space floor | M4 |
+| A VM fills the disk | Create and backup refuse to run below a free-space floor; the jailer's `fsize` limit caps the size of any file Firecracker writes (ADR 0015) | M4, M2 |
+| A compromised Firecracker fills the Host's memory through its jail | Each jail is its own tmpfs with a `size=` and an `nr_inodes=` limit (ADR 0015) | M2 |
 | A VM fills the Host's memory or disk with logs | Capped, rate-limited logs on the data partition; a DNS flood test | M2, M4 |
 | Endless serial console output | Firecracker's serial rate limiter, then bounded serial output | M2, M3 |
 | A VM fills the shared conntrack table, so other VMs cannot connect | A per-VM `ct count` cap in the ruleset | M2 |
