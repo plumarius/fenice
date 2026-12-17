@@ -38,9 +38,10 @@ address there reaches whatever answers.
 - **`feniced` dials from inside the VM's network namespace**, from the
   gateway address on `tap0`, to the guest address only. The root
   namespace still never talks to a VM (ADR 0013). The VM namespace's
-  input table gets one rule: it accepts replies (`ct state established`)
-  to connections the namespace itself opened. A guest still cannot open
-  a connection to the namespace.
+  input table stays stateless: `feniced` binds each forward's socket to a
+  port from a reserved range that dnsmasq never uses, and one rule
+  accepts TCP from the guest to that range only (ADR 0013, "The VM
+  namespace"). A guest can reach no other socket in the namespace.
 - **Only the VM's own guest address.** The call names a VM and a port;
   `feniced` computes the address. A client cannot name a host, the LAN,
   another VM or the metadata server.
