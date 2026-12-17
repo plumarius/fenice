@@ -1,0 +1,5 @@
+# The Debian snapshot that make guest-image builds from, and the time that
+# every file date in the image is clamped to. Read by guest/rootfs/debian/build.
+# SOURCE_DATE_EPOCH is the snapshot time: 2026-12-15 00:00:00 UTC.
+SNAPSHOT=20261215T000000Z
+SOURCE_DATE_EPOCH=1797292800

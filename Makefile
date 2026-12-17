@@ -19,10 +19,11 @@ LINT     = $(shell go tool -n -modfile=tools/golangci-lint/go.mod golangci-lint)
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check check-linux lint generate os toolchain toolchain-hash kernel-config guest-kernel-config test test-vm build-machine
+.PHONY: cli agent check check-linux lint generate os toolchain toolchain-hash kernel-config guest-kernel-config test test-vm build-machine guest-image
 
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
-SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh)
+SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh) \
+                 $(filter-out %/snapshot,$(wildcard guest/rootfs/debian/*))
 
 # Host OS image. BOARD names a defconfig in os/configs (qemu-test ->
 # qemu_test_defconfig). DEBUG=1 makes a debug build instead: the board's
@@ -76,6 +77,9 @@ KERNEL_VERSION    := $(shell sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\
 # base config, fenice's fragment on top, and its own rules. It is built from
 # the Host kernel's tarball, so KERNEL_VERSION is its version too.
 GUEST_KERNEL      := guest/kernel
+# The Debian 13 Base image (guest/rootfs/debian/build). Its output folder is
+# per worktree, like BR_OUT.
+GUEST_OUT         := $(BR_CACHE)/output/$(notdir $(CURDIR))/guest
 
 # The boot test (tests/boot/run.sh) waits for every line of BOOT_EXPECT on
 # the serial console, for BOOT_TIMEOUT seconds (120 when not set): the clock
@@ -125,6 +129,7 @@ check:
 	tests/rootfs/run.sh
 	tests/build-id/run.sh
 	tests/boot-budget/run.sh
+	tests/guest-image/run.sh
 	$(BUF) lint
 	$(BUF) format -d --exit-code
 	$(MAKE) generate
@@ -154,7 +159,7 @@ build-machine:
 
 ifeq ($(shell uname -s),Darwin)
 # On the Mac, run the same target in the Linux build machine (scripts/build-machine).
-os toolchain kernel-config guest-kernel-config test:
+os toolchain kernel-config guest-kernel-config guest-image test:
 	orb -m $(BUILD_MACHINE) env BOOT_EXPECT="$$BOOT_EXPECT" BOOT_TIMEOUT="$$BOOT_TIMEOUT" \
 		BOOT_PLUG_AFTER="$$BOOT_PLUG_AFTER" \
 		make -C $(CURDIR) $@ BOARD=$(BOARD) DEBUG=$(DEBUG)
@@ -214,6 +219,16 @@ guest-kernel-config:
 		$(DEFCONFIG) $(BR_CACHE) $(BR_CACHE)/kernel-config/guest.config $(GUEST_KERNEL)/fenice.config
 	scripts/check-kernel-config --rules $(GUEST_KERNEL)/rules.txt \
 		$(BR_CACHE)/kernel-config/guest.config $(GUEST_KERNEL)/fenice.config
+
+# The Debian 13 Base image and its manifest, built as a normal user with
+# mmdebstrap and mke2fs (about 90 s). Not part of make check.
+guest-image:
+	guest/rootfs/debian/build $(GUEST_OUT)
+	mkdir -p bin
+	rm -f bin/debian-13-*.ext4 bin/debian-13-*.manifest.txt
+	# GNU cp keeps the holes of a sparse file by default. --sparse=always
+	# fails on the Mac's folder in OrbStack, which cannot punch holes.
+	cp $(GUEST_OUT)/debian-13-*.ext4 $(GUEST_OUT)/debian-13-*.manifest.txt bin/
 
 # Boots the image of BOARD (and DEBUG) in QEMU with OVMF and waits for
 # BOOT_EXPECT on the serial console. A normal build boots a second time with

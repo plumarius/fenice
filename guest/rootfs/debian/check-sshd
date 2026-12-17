@@ -1,0 +1,44 @@
+#!/bin/sh
+# Checks the output of sshd -T (the settings sshd really uses, with keys in
+# lower case) against the values of 00-fenice.conf. Each key must appear
+# exactly once, with the wanted value. Prints each mismatch.
+# Usage: check-sshd FILE
+# Exit: 0 when all values match, 1 on a mismatch, 2 when FILE cannot be read.
+set -eu
+
+file=$1
+if [ ! -r "$file" ] || [ -d "$file" ]; then
+	echo "check-sshd: $file: cannot read" >&2
+	exit 2
+fi
+failed=0
+
+# want KEY VALUE: every line of KEY, joined by ", ", must be VALUE. A
+# missing key gives an empty value and a second line gives two values, so
+# both are mismatches.
+want() {
+	got=$(awk -v k="$1" '$1 == k { sub(/^[^ ]+ /, ""); printf "%s%s", sep, $0; sep = ", " }' "$file")
+	if [ "$got" != "$2" ]; then
+		echo "check-sshd: $1: got \"$got\", want \"$2\"" >&2
+		failed=1
+	fi
+}
+
+want passwordauthentication no
+want kbdinteractiveauthentication no
+want authenticationmethods publickey
+want pubkeyacceptedalgorithms ssh-ed25519
+want hostkey /etc/ssh/ssh_host_ed25519_key
+want allowagentforwarding no
+want allowtcpforwarding no
+want allowstreamlocalforwarding no
+want x11forwarding no
+want permittunnel no
+want permituserenvironment no
+want maxauthtries 3
+want logingracetime 15
+want usedns no
+want authorizedkeysfile .ssh/authorized_keys
+want disableforwarding yes
+
+exit "$failed"

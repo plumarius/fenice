@@ -1,0 +1,118 @@
+#!/bin/sh
+# Builds the Debian 13 Base image as a normal user, in two steps: mmdebstrap
+# writes a tarball in a user namespace, and mke2fs makes an ext4 file from
+# it. The snapshot date and SOURCE_DATE_EPOCH are pinned in the file
+# snapshot next to this script, so the same commit gives the same image.
+# Writes OUTDIR/debian-13-<snapshot date>-<hash>.ext4 and, next to it,
+# debian-13-<snapshot date>-<hash>.manifest.txt.
+# Needs mmdebstrap, newuidmap with a subuid range, and e2fsprogs 1.47.1 or
+# newer (scripts/build-machine).
+# Usage: build OUTDIR (make guest-image)
+set -eu
+
+out=$1
+src=$(cd "$(dirname "$0")" && pwd)
+
+die() {
+	echo "build: $*" >&2
+	exit 1
+}
+
+snapshot=$(sed -n 's/^SNAPSHOT=//p' "$src/snapshot")
+SOURCE_DATE_EPOCH=$(sed -n 's/^SOURCE_DATE_EPOCH=//p' "$src/snapshot")
+export SOURCE_DATE_EPOCH
+case $snapshot in
+[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
+*) die "$src/snapshot: SNAPSHOT is not like 20261215T000000Z: \"$snapshot\"" ;;
+esac
+case $SOURCE_DATE_EPOCH in
+'' | *[!0-9]*) die "$src/snapshot: SOURCE_DATE_EPOCH is not a number: \"$SOURCE_DATE_EPOCH\"" ;;
+esac
+
+command -v mmdebstrap >/dev/null || die "mmdebstrap is missing: run make build-machine"
+command -v newuidmap >/dev/null || die "newuidmap is missing (package uidmap): run make build-machine"
+# mke2fs reads a tarball with -d only since e2fsprogs 1.47.1.
+[ -x /usr/sbin/mke2fs ] || die "/usr/sbin/mke2fs is missing (package e2fsprogs): run make build-machine"
+e2version=$(/usr/sbin/mke2fs -V 2>&1 | sed -n '1s/^mke2fs \([0-9.]*\).*/\1/p')
+echo "$e2version" | awk -F. '{ exit !($1 > 1 || ($1 == 1 && ($2 > 47 || ($2 == 47 && $3 >= 1)))) }' ||
+	die "e2fsprogs ${e2version:-of unknown version} is too old: mke2fs -d needs 1.47.1 or newer for a tarball"
+
+# uuid NAME: a UUID made from the first 32 hex digits of the sha256 of
+# "NAME:SOURCE_DATE_EPOCH", so every build of one snapshot gets the same one.
+# The version digit is set to 4 and the variant bits to 10, as in a random
+# UUID, so tools that check the format accept it.
+uuid() {
+	printf '%s:%s' "$1" "$SOURCE_DATE_EPOCH" | sha256sum | awk '{
+		h = substr($1, 1, 32)
+		v = index("0123456789abcdef", substr(h, 17, 1)) - 1
+		v = substr("89ab", v % 4 + 1, 1)
+		printf "%s-%s-4%s-%s%s-%s\n", substr(h, 1, 8), substr(h, 9, 4), substr(h, 14, 3), v, substr(h, 18, 3), substr(h, 21, 12)
+	}'
+}
+
+mkdir -p "$out"
+rm -f "$out"/debian-13-* "$out/base.tar" "$out/base.ext4"
+
+# The hooks run as the mapped root, a subuid, which cannot read this
+# checkout. So they run from a fresh folder that any uid can read.
+hooks=$(mktemp -d)
+trap 'rm -rf "$hooks"' EXIT
+cp "$src/customize.sh" "$src/check-sshd" "$hooks/"
+chmod 0755 "$hooks" "$hooks/customize.sh" "$hooks/check-sshd"
+
+# --keyring: without it, mmdebstrap also trusts every key in the build
+# machine's own apt keyrings. The snapshot is fetched over https: with the
+# Valid-Until check off, which old snapshots need, plain http would let
+# someone on the path serve an older Release file.
+mmdebstrap --mode=unshare --variant=minbase --architectures=amd64 \
+	--keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
+	--include=systemd-sysv,udev,openssh-server,ca-certificates,curl,tmux,unattended-upgrades,iproute2,chrony \
+	--aptopt='Acquire::Check-Valid-Until "false"' \
+	--customize-hook="$hooks/customize.sh \"\$1\"" \
+	trixie "$out/base.tar" \
+	"deb https://snapshot.debian.org/archive/debian/$snapshot trixie main" \
+	"deb https://snapshot.debian.org/archive/debian/$snapshot trixie-updates main" \
+	"deb https://snapshot.debian.org/archive/debian-security/$snapshot trixie-security main"
+
+"$src/check-tarball" "$out/base.tar"
+
+# -J size=64: resize2fs never grows the journal, and 64 MiB is what a disk
+# of a VM's size would get. A UTF-8 locale: some file names in the tarball
+# are not ASCII, and mke2fs cannot read them in the C locale. mke2fs takes
+# the superblock times and inode crtimes from SOURCE_DATE_EPOCH.
+truncate -s 2G "$out/base.ext4"
+LC_ALL=C.UTF-8 /usr/sbin/mke2fs -q -t ext4 -b 4096 -J size=64 -m 0 \
+	-U "$(uuid fenice-base-uuid)" \
+	-E "lazy_itable_init=0,lazy_journal_init=0,root_owner=0:0,hash_seed=$(uuid fenice-base-hash-seed)" \
+	-d "$out/base.tar" "$out/base.ext4"
+
+sum=$(sha256sum "$out/base.ext4" | cut -d' ' -f1)
+name=debian-13-$(echo "$snapshot" | cut -c1-8)-$(echo "$sum" | cut -c1-8)
+image=$name.ext4
+mv "$out/base.ext4" "$out/$image"
+
+# The package list comes from the tarball, not from a hook: hooks run as a
+# subuid and cannot write to OUTDIR. Each line: name, version, Installed-Size.
+packages=$(tar -xOf "$out/base.tar" ./var/lib/dpkg/status | awk '
+	/^Package: / { p = $2 }
+	/^Version: / { v = $2 }
+	/^Status: / { ok = ($0 == "Status: install ok installed") }
+	/^Installed-Size: / { s = $2 }
+	/^$/ { flush() }
+	END { flush() }
+	function flush() {
+		if (p != "" && ok) print p, v, s + 0
+		p = ""; v = ""; s = 0; ok = 0
+	}' | LC_ALL=C sort)
+{
+	echo "snapshot $snapshot"
+	echo "SOURCE_DATE_EPOCH $SOURCE_DATE_EPOCH"
+	# The e2fsprogs version and its mke2fs.conf change the image bytes.
+	echo "mke2fs $e2version"
+	echo "image $image"
+	echo "sha256 $sum"
+	printf '%s\n' "$packages" | awk '{ n++; t += $3 } END { printf "packages %d\ninstalled-size %d KiB\n", n, t }'
+	printf '%s\n' "$packages" | cut -d' ' -f1,2
+} >"$out/$name.manifest.txt"
+
+echo "build: $out/$image"

@@ -1,0 +1,81 @@
+#!/bin/sh
+# Checks the tarball that mmdebstrap writes for the Base image, before
+# mke2fs makes the image from it. A few rules only; the full check of the
+# image is #314. Works with GNU tar and with bsdtar (the Mac), so its test
+# runs in make check.
+# Usage: check-tarball TARBALL
+# Exit: 0 when every rule holds, 1 when one does not, 2 when TARBALL cannot
+# be read.
+set -u
+
+tarball=$1
+names=$(tar -tf "$tarball" 2>/dev/null) || {
+	echo "check-tarball: $tarball: cannot read" >&2
+	exit 2
+}
+long=$(tar -tvf "$tarball" 2>/dev/null) || {
+	echo "check-tarball: $tarball: cannot read" >&2
+	exit 2
+}
+failed=0
+
+fail() {
+	echo "check-tarball: $*" >&2
+	failed=1
+}
+has() {
+	printf '%s\n' "$names" | grep -qxF -- "$1"
+}
+
+# Every VM gets its own host key before its first boot.
+if printf '%s\n' "$names" | grep -q '^\./etc/ssh/ssh_host_'; then
+	fail "/etc/ssh has SSH host keys"
+fi
+# customize.sh writes the output of sshd -T here, and must remove it.
+if has ./fenice-sshd-T.txt; then
+	fail "/fenice-sshd-T.txt is there"
+fi
+# The hostname comes from ip= on the kernel command line.
+if has ./etc/hostname; then
+	fail "/etc/hostname is there"
+fi
+# Both tars print a symlink as "name -> target" at the end of the line.
+if ! printf '%s\n' "$long" | grep -q '^l.* \./etc/resolv\.conf -> /proc/net/pnp$'; then
+	fail "/etc/resolv.conf is not a symlink to /proc/net/pnp"
+fi
+if ! has ./etc/systemd/system/multi-user.target.wants/ssh.service; then
+	fail "ssh.service is not enabled"
+fi
+# A file of this name masks the unit (a link to /dev/null) or replaces it.
+if has ./etc/systemd/system/ssh.service; then
+	fail "/etc/systemd/system/ssh.service is there: ssh.service is masked or replaced"
+fi
+if ! has ./etc/ssh/sshd_config.d/00-fenice.conf; then
+	fail "/etc/ssh/sshd_config.d/00-fenice.conf is missing"
+fi
+
+# mmdebstrap keeps every --aptopt in 99mmdebstrap. The build turns off the
+# Valid-Until check for the old snapshot, and the guest's apt must not keep
+# that: it would accept an old Release file from the normal mirrors. apt
+# option names ignore case, so the search does too.
+if has ./etc/apt/apt.conf.d/99mmdebstrap; then
+	fail "/etc/apt/apt.conf.d/99mmdebstrap is there"
+fi
+apt=$(mktemp -d)
+trap 'rm -rf "$apt"' EXIT
+if printf '%s\n' "$names" | grep -q '^\./etc/apt/'; then
+	tar -xf "$tarball" -C "$apt" ./etc/apt || {
+		echo "check-tarball: $tarball: cannot extract ./etc/apt" >&2
+		exit 2
+	}
+	hits=$(grep -rli 'Check-Valid-Until' "$apt/etc/apt")
+	if [ -n "$hits" ]; then
+		while IFS= read -r file; do
+			fail "${file#"$apt"} sets Check-Valid-Until"
+		done <<EOF
+$hits
+EOF
+	fi
+fi
+
+exit "$failed"
