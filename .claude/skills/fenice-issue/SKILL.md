@@ -131,7 +131,7 @@ After it merges, remove the worktree, its branch and its build output, as
 |---|---|
 | A Go file built only for Linux (`//go:build linux`, `*_linux*.go`) | `make check-linux` |
 | An image path: `os/`, `cmd/fenice-init/`, `internal/boot/`, `internal/hardening/`, `internal/version/`, `go.mod`, `go.sum`, `Makefile`, `scripts/`, `tests/boot/` | `make os && make test` for `qemu-test`; also `DEBUG=1` when the change touches a debug fragment |
-| A kernel option (`os/kernel/`, a Board's `linux.config`, a defconfig) | `make kernel-config BOARD=<b>` for every Board in `os/configs` |
+| A kernel option (`os/kernel/`, a Board's `linux.config`, a defconfig) | `make os BOARD=<b>` for every Board in `os/configs`, then `make kernel-metrics` and commit `os/kernel/metrics.txt`, then `make kernel-config BOARD=<b>` for every Board. After a rebase, run `make kernel-metrics` again |
 | Behavior the issue says to test in the test VM | `make test-vm` |
 | `.github/workflows/` | nothing local runs it; the pull request's CI does, and `build-image` for `image.yml` |
 
