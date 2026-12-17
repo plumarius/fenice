@@ -65,6 +65,11 @@ func run(args []string, stdout, stderr io.Writer, alive func(pid int) bool) int 
 		body = rest[3]
 	}
 
+	// A pid that is not Firecracker now would look "exited" at once.
+	if *pid != 0 && !alive(*pid) {
+		say(stderr, "fcapi: pid %d is not a running firecracker\n", *pid)
+		return 1
+	}
 	start := time.Now()
 	status, answer, err := request(rest[0], rest[1], rest[2], body)
 	if err != nil {

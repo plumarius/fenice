@@ -159,10 +159,31 @@ func TestWaitExitNeverExits(t *testing.T) {
 
 // An error answer means the action did not happen: no wait at all.
 func TestWaitExitAfterAnError(t *testing.T) {
-	never := func(int) bool { t.Error("alive called after a 400"); return true }
-	code, out := waitRun(t, http.StatusBadRequest, "5s", never, 3*time.Second)
+	calls := 0
+	// One call is the check before the request.
+	once := func(int) bool {
+		calls++
+		if calls > 1 {
+			t.Error("alive called after a 400")
+		}
+		return true
+	}
+	code, out := waitRun(t, http.StatusBadRequest, "5s", once, 3*time.Second)
 	if code != 1 || strings.Contains(out, "exited after") || strings.Contains(out, "still running") {
 		t.Errorf("exit %d, output %q; want 1 and no wait", code, out)
+	}
+}
+
+// A pid that is not Firecracker before the request: no request, exit 1,
+// never "exited after".
+func TestWaitExitNotFirecracker(t *testing.T) {
+	var got string
+	sock := serve(t, http.StatusNoContent, "", &got)
+	var out, errOut bytes.Buffer
+	code := run([]string{"-wait-exit", "1", "-within", "5s", sock, "PUT", "/actions", ctrlAltDel},
+		&out, &errOut, func(int) bool { return false })
+	if code != 1 || strings.Contains(out.String(), "exited after") || got != "" {
+		t.Errorf("exit %d, output %q, request %q; want 1, no wait and no request", code, out.String()+errOut.String(), got)
 	}
 }
 

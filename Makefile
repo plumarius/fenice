@@ -19,7 +19,7 @@ LINT     = $(shell go tool -n -modfile=tools/golangci-lint/go.mod golangci-lint)
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check check-linux lint generate os toolchain toolchain-hash kernel-config guest-kernel-config test test-vm build-machine guest-image
+.PHONY: cli agent check check-linux lint generate os toolchain toolchain-hash kernel-config guest-kernel-config test test-vm build-machine guest-image jail-tools
 
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh) \
@@ -119,6 +119,10 @@ cli:
 
 agent:
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/feniced-linux-amd64 ./cmd/feniced
+
+# fcapi for tests/jail/stage: the Firecracker API client the Host tests use.
+jail-tools:
+	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/fcapi-linux-amd64 ./tests/jail/fcapi
 
 generate:
 	$(BUF) generate
