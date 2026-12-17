@@ -166,6 +166,15 @@ A rule in `scripts/check-rootfs`, such as "no shell in the image", together
 with its case in `tests/rootfs/run.sh`, is already a proof: it opens the
 real image on every build. Those rules are not items.
 
+A change to the Host kernel config also runs `make kernel-metrics` and
+commits `os/kernel/metrics.txt`. The file holds the number of options that
+are on for each Board, so the diff shows how much a pruning change removes.
+The count leaves out the options that only describe the compiler, such as
+`CONFIG_CC_HAS_...`.
+The `kernel config` check fails when the file is stale. Pruning pull
+requests made at the same time conflict on this file. After a rebase, run
+`make kernel-metrics` again and commit the result.
+
 ## Commit messages
 
 Commit subjects and pull request titles follow

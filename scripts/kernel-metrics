@@ -1,0 +1,118 @@
+#!/bin/sh
+# Counts the options that are on in a Host kernel config, and keeps the
+# count of each Board in os/kernel/metrics.txt (#372). A pull request that
+# prunes the kernel regenerates the file, so its diff shows how much the
+# change removes, and git log -p os/kernel/metrics.txt shows the history.
+#
+# Usage: kernel-metrics count CONFIG
+#        kernel-metrics write OUT BOARD CONFIG [BOARD CONFIG ...]
+#        kernel-metrics check BOARD CONFIG FILE
+#   CONFIG  a resolved kernel .config (scripts/resolve-kernel-config)
+#   OUT     the metrics file to write, such as os/kernel/metrics.txt
+#   BOARD   a Board's name, such as qemu-test
+#   FILE    the metrics file to compare with
+#
+# count prints the number of options that are on: the lines
+# CONFIG_<NAME>=y. A module (=m), a string, a number and a
+# "# CONFIG_<NAME> is not set" line are not counted. Neither are the
+# options that describe the toolchain: the names that start with CC_, AS_,
+# LD_, GCC_, RUSTC_, TOOLCHAIN_, PAHOLE_ or OBJTOOL_, such as
+# CONFIG_CC_HAS_MARCH_NATIVE. Kconfig sets them by asking the compiler what
+# it supports, so they say nothing about the code the kernel builds, and
+# they differ between the build machine and the CI runner.
+#
+# write writes OUT, tab-separated, one line per Board in name order. It
+# writes OUT.tmp first and then renames it, so a failure leaves OUT as it
+# was.
+#
+# check compares the count of CONFIG with the Board's line in FILE. CI runs
+# it in make kernel-config, so a stale file fails the check.
+#
+# Exit status: 0 on success or a match, 1 when the counts differ or FILE has
+# no line for BOARD, 2 on bad usage or a missing file.
+set -eu
+
+header='# Made by make kernel-metrics. Do not edit by hand.'
+
+usage() {
+	echo "usage: kernel-metrics count CONFIG" >&2
+	echo "       kernel-metrics write OUT BOARD CONFIG [BOARD CONFIG ...]" >&2
+	echo "       kernel-metrics check BOARD CONFIG FILE" >&2
+	exit 2
+}
+
+# need FILE: exits 2 when FILE does not exist.
+need() {
+	[ -f "$1" ] || { echo "kernel-metrics: $1: no such file" >&2; exit 2; }
+}
+
+# count CONFIG: prints the number of options that are on, without the
+# toolchain options. grep -v -c prints 0 and exits 1 when no line is left,
+# which is a count, not an error.
+count() {
+	need "$1"
+	grep '^CONFIG_[A-Za-z0-9_]*=y$' "$1" |
+		grep -v -c -E '^CONFIG_(CC|AS|LD|GCC|RUSTC|TOOLCHAIN|PAHOLE|OBJTOOL)_' || true
+}
+
+[ "$#" -ge 1 ] || usage
+cmd=$1
+shift
+case $cmd in
+count)
+	[ "$#" -eq 1 ] || usage
+	count "$1"
+	;;
+write)
+	# OUT, then at least one BOARD CONFIG pair.
+	if [ "$#" -lt 3 ] || [ $(($# % 2)) -ne 1 ]; then
+		usage
+	fi
+	out=$1
+	shift
+	# Every config must exist before anything is written.
+	i=0
+	for arg in "$@"; do
+		i=$((i + 1))
+		[ $((i % 2)) -eq 1 ] || need "$arg"
+	done
+	rows=''
+	while [ "$#" -gt 0 ]; do
+		rows="$rows$1	$(count "$2")
+"
+		shift 2
+	done
+	{
+		echo "$header"
+		printf 'board\toptions_on\n'
+		printf '%s' "$rows" | LC_ALL=C sort
+	} >"$out.tmp"
+	mv "$out.tmp" "$out"
+	;;
+check)
+	[ "$#" -eq 3 ] || usage
+	board=$1
+	config=$2
+	file=$3
+	need "$config"
+	need "$file"
+	got=$(count "$config")
+	# FILE goes in on stdin: awk would read a path such as X=1 as an
+	# assignment, not a file.
+	want=$(awk -F '\t' -v board="$board" '
+		/^#/ || ($1 == "board" && $2 == "options_on") { next }
+		$1 == board { print $2; exit }
+	' <"$file")
+	if [ -z "$want" ]; then
+		echo "kernel-metrics: $file has no line for $board (the config has $got options on): run make kernel-metrics and commit os/kernel/metrics.txt" >&2
+		exit 1
+	fi
+	if [ "$want" != "$got" ]; then
+		echo "kernel-metrics: $board: $file says $want options on, the config has $got: run make kernel-metrics and commit os/kernel/metrics.txt" >&2
+		exit 1
+	fi
+	;;
+*)
+	usage
+	;;
+esac

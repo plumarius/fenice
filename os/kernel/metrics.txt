@@ -1,0 +1,4 @@
+# Made by make kernel-metrics. Do not edit by hand.
+board	options_on
+dell-precision-5540	1576
+qemu-test	1541
