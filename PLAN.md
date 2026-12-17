@@ -287,6 +287,7 @@ fenice/
     network/  store/  backup/  image/
     model/               # Spec, Status, VM: plain Go types with no dependencies
     keys/  version/      # pinned keys; the build version
+    vmnet/               # the address prefixes kept for VMs (ADR 0013)
   buf.yaml  buf.gen.yaml # at the root; the buf module is api/
   api/fenice/v1/*.proto
   tools/buf/go.mod       # buf alone, run with `go tool -modfile=tools/buf/go.mod buf`
@@ -351,14 +352,15 @@ fenice/
   import only packages to its right on its own line:
 
   ```
-  cmd/feniced -> api/server -> core -> driver, network, store, backup, image -> model, keys, version
-  cmd/fenice  -> cli -> api/client -> model, keys, version
-  cmd/fenice-init -> hardening -> boot -> model, keys, version
+  cmd/feniced -> api/server -> core -> driver, network, store, backup, image -> model, keys, version, vmnet
+  cmd/fenice  -> cli -> api/client -> model, keys, version, vmnet
+  cmd/fenice-init -> hardening -> boot -> model, keys, version, vmnet
   ```
 
   - Packages in the same layer do not import each other (`backup` does not
     import `store`); `core` combines them.
-  - `model`, `keys` and `version` import no other package of the module.
+  - `model`, `keys`, `version` and `vmnet` import no other package of the
+    module.
   - `api/gen` is imported only by `api/server`, `api/client` and `cli`, so
     protobuf types never reach `core` or the packages below it.
   - The two programs stay apart: `cmd/fenice` never reaches `api/server`,
