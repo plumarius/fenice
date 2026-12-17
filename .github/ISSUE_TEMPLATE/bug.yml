@@ -13,7 +13,7 @@ body:
     id: what-happened
     attributes:
       label: What happened?
-      description: What did you do, what did you expect, and what happened instead?
+      description: What did you do, what did you expect, and what happened instead? If a doc, an ADR or `--help` says what should happen, name it.
       placeholder: |
         I ran fenice create scratch. I expected the VM to start,
         but fenice printed "no free core" although two cores were free.

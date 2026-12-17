@@ -15,6 +15,23 @@ before you touch anything that a VM can reach. Coding agents also read
 - Most work starts from an issue. Name it in the pull request
   (`Closes #12`).
 
+## Reporting a bug
+
+A bug is fenice doing something other than what a test, a doc, an ADR,
+`THREAT_MODEL.md` or plain sense says it should do: a crash, a hang or a leak
+counts even when no doc mentions it. A wrong ADR or a hole in the threat
+model is a bug too. Asking for something no doc promises, a faster boot, or a
+clearer error message is a feature request.
+
+- A VM that reaches something it must not is a security problem. Report it
+  privately, as `SECURITY.md` says.
+- In the bug form, say what you expected and where that is written, the steps
+  to reproduce, and what happened instead.
+- A bug in Firecracker or the kernel that fenice does not make worse belongs
+  to that project.
+
+`docs/agents/bug-policy.md` is the full policy that triage follows.
+
 ## One worktree per change
 
 Make each change in its own git worktree, from the latest `origin/main`, so
