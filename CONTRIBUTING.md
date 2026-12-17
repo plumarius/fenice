@@ -171,6 +171,11 @@ commits `os/kernel/metrics.txt`. The file holds the number of options that
 are on for each Board, so the diff shows how much a pruning change removes.
 The count leaves out the options that only describe the compiler, such as
 `CONFIG_CC_HAS_...`.
+The file also holds the size of each Board's kernel and the number of
+system calls it builds, read from the build. So build both Boards first,
+with `make os BOARD=qemu-test` and `make os BOARD=dell-precision-5540`;
+`make kernel-metrics` fails when a build is missing or has other options
+on than the current config.
 The `kernel config` check fails when the file is stale. Pruning pull
 requests made at the same time conflict on this file. After a rebase, run
 `make kernel-metrics` again and commit the result.
