@@ -12,6 +12,12 @@ sends each address to `feniced` over a `SOCK_SEQPACKET` Unix socket, and
 set. The research behind this, with its review, is in
 `docs/research/netns-layout.md` (Option 5 there).
 
+Two later ADRs change details of this one. ADR 0017 makes the prefixes a
+setting with the default `10.122.0.0/15`; the addresses in the examples
+below (`10.200.0.0/16` for VMs, `10.201.0.0/16` for the links) show the
+layout, not the default. ADR 0020 adds one stateless rule to the VM
+namespace's input table, described under "The VM namespace".
+
 ```
  uplink (DHCP address)
  +--------------------------------------------------------------------+
@@ -140,6 +146,18 @@ The numbers are those of the research note. Options 1 to 3 are the ones
   dnsmasq's upstream ports, and dnsmasq would ask `feniced` to open the
   forged address. The table allows only DNS on the gateway from `tap0`,
   and drops any source from `tap0` that is not the guest.
+- **Forwards from the Mac (ADR 0020)** need one more rule, and it keeps
+  the table stateless. `feniced` binds each forward's socket to a port
+  from a range kept out of the kernel's ephemeral ports
+  (`net.ipv4.ip_local_reserved_ports`), so dnsmasq never uses one. The
+  rule accepts TCP from the guest address to that range only:
+
+  ```
+  iifname "tap0" ip saddr 10.122.3.2 tcp dport 40000-40999 accept
+  ```
+
+  A guest can then reach only sockets that a forward opened, and those
+  carry its own traffic anyway.
 - **`feniced` enters each VM namespace** to load this table and to set
   `rp_filter=1` on `tap0` (for example with `google/nftables`'
   `WithNetNSFd`). Nothing else in the namespace can change the table.
