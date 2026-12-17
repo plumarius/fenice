@@ -262,6 +262,9 @@ func parseDHCPReply(b []byte, xid uint32, mac net.HardwareAddr) (dhcpReply, erro
 		return dhcpReply{}, fmt.Errorf("lease %v/32: a /32 lease can have no router on its subnet", yiaddr)
 	}
 	prefix := netip.PrefixFrom(yiaddr, ones)
+	if !hostAddr(prefix, yiaddr) {
+		return dhcpReply{}, fmt.Errorf("lease %v: the address is the network or broadcast address of its subnet", prefix)
+	}
 	// A lease inside the VM prefixes would break the routes to the VMs.
 	if r, ok := vmnet.Overlap(prefix); ok {
 		return dhcpReply{}, fmt.Errorf("lease %v overlaps %v, which fenice keeps for its VMs", prefix, r)
@@ -302,18 +305,22 @@ func parseDHCPReply(b []byte, xid uint32, mac net.HardwareAddr) (dhcpReply, erro
 }
 
 // usableRouter reports whether a can be the gateway for lease. The kernel
-// refuses the lease's own address, and on a subnet larger than a /31 also
-// its network and broadcast addresses (a /31 has neither, RFC 3021).
+// refuses an address off the subnet, the lease's own address, and the
+// subnet's network and broadcast addresses.
 func usableRouter(lease netip.Prefix, a netip.Addr) bool {
-	if !lease.Contains(a) || a == lease.Addr() {
-		return false
-	}
-	if lease.Bits() >= 31 {
+	return lease.Contains(a) && a != lease.Addr() && hostAddr(lease, a)
+}
+
+// hostAddr reports whether a, inside p, can be a host's address: on a
+// subnet larger than a /31 the network and broadcast addresses cannot (RFC
+// 1122 section 3.2.1.3); a /31 has neither (RFC 3021).
+func hostAddr(p netip.Prefix, a netip.Addr) bool {
+	if p.Bits() >= 31 {
 		return true
 	}
-	network := lease.Masked().Addr()
+	network := p.Masked().Addr()
 	b := network.As4()
-	binary.BigEndian.PutUint32(b[:], binary.BigEndian.Uint32(b[:])|(1<<(32-lease.Bits())-1))
+	binary.BigEndian.PutUint32(b[:], binary.BigEndian.Uint32(b[:])|(1<<(32-p.Bits())-1))
 	return a != network && a != netip.AddrFrom4(b)
 }
 

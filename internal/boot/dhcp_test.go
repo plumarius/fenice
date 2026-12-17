@@ -353,11 +353,27 @@ func lanOpts(ones int, routers, dns []byte) [][]byte {
 // (ADR 0013), and a /32 leaves no room for a router on the subnet.
 func TestParseDHCPReplyRefusesLeases(t *testing.T) {
 	router := []byte{192, 168, 1, 1}
-	for _, lease := range []string{"10.200.3.2/24", "10.201.0.9/24", "10.0.0.5/8", "192.168.1.20/32"} {
+	for _, lease := range []string{"10.200.3.2/24", "10.201.0.9/24", "10.0.0.5/8", "192.168.1.20/32", "192.168.1.0/24", "192.168.1.255/24"} {
 		p := netip.MustParsePrefix(lease)
 		b := serverMsg(dhcpAck, 7, testMAC, p.Addr(), lanOpts(p.Bits(), router, router)...)
 		if r, err := parseDHCPReply(b, 7, testMAC); err == nil {
 			t.Errorf("%s: no error, got lease %v", lease, r.lease.Addr)
+		}
+	}
+}
+
+// A /31 has no network or broadcast address (RFC 3021), and on a /16
+// 192.168.1.0 and 192.168.1.255 are hosts like any other.
+func TestParseDHCPReplyAcceptsHostAddresses(t *testing.T) {
+	router := []byte{192, 168, 1, 1}
+	for _, lease := range []string{"192.168.1.0/31", "192.168.1.0/16", "192.168.1.255/16"} {
+		p := netip.MustParsePrefix(lease)
+		b := serverMsg(dhcpAck, 7, testMAC, p.Addr(), lanOpts(p.Bits(), router, router)...)
+		r, err := parseDHCPReply(b, 7, testMAC)
+		if err != nil {
+			t.Errorf("%s: %v", lease, err)
+		} else if r.lease.Addr != p {
+			t.Errorf("%s: got lease %v", lease, r.lease.Addr)
 		}
 	}
 }
@@ -420,6 +436,9 @@ func FuzzParseDHCPReply(f *testing.F) {
 		}
 		if !r.lease.Addr.IsValid() {
 			t.Errorf("an ack with no address: %+v", r)
+		}
+		if !hostAddr(r.lease.Addr, r.lease.Addr.Addr()) {
+			t.Errorf("lease %v is the network or broadcast address", r.lease.Addr)
 		}
 		if p, ok := vmnet.Overlap(r.lease.Addr); ok {
 			t.Errorf("lease %v overlaps %v", r.lease.Addr, p)
