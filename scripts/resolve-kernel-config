@@ -1,43 +1,79 @@
 #!/bin/sh
-# Makes the kernel .config of a board without building anything, for
-# scripts/check-kernel-config in CI. It follows Buildroot's steps: the arch
-# default config, the board's fragments with merge_config.sh -m, olddefconfig
-# (which resolves the dependencies), Buildroot's fixups, and olddefconfig
-# again.
+# Makes a kernel .config without building anything, for
+# scripts/check-kernel-config in CI.
 #
 # Usage: resolve-kernel-config DEFCONFIG CACHE_DIR OUT
-#   DEFCONFIG  a Buildroot defconfig in os/configs
-#   CACHE_DIR  downloads go to CACHE_DIR/dl/linux (Buildroot's layout, so a
-#              tarball that Buildroot fetched is used again)
-#   OUT        where to write the .config
+#        resolve-kernel-config --base BASE_CONFIG DEFCONFIG CACHE_DIR OUT FRAGMENT...
+#   DEFCONFIG    a Buildroot defconfig in os/configs; it names the kernel
+#                version, and the tarball's hash is in os/patches/linux
+#   CACHE_DIR    downloads go to CACHE_DIR/dl/linux (Buildroot's layout, so a
+#                tarball that Buildroot fetched is used again)
+#   OUT          where to write the .config
+#   BASE_CONFIG  a full .config to start from, such as the guest kernel's
+#                guest/kernel/microvm-kernel-ci-x86_64-6.18.config
+#   FRAGMENT     a fragment file to merge on top of it; at least one
+#
+# The first form makes a Board's Host kernel config. It follows Buildroot's
+# steps: the arch default config, the board's fragments with
+# merge_config.sh -m, olddefconfig (which resolves the dependencies),
+# Buildroot's fixups, and olddefconfig again.
 #
 # Two of the fixups (linux/linux.mk, LINUX_KCONFIG_FIXUP_CMDS) are made here,
 # because rules depend on them: the kernel compression that
 # BR2_LINUX_KERNEL_<format> names, and CONFIG_INITRAMFS_SOURCE when the
 # initramfs is built in.
 #
+# The second form makes the guest kernel config. It follows the steps of
+# os/package/guest-kernel: the base config, the fragments with
+# merge_config.sh -m, and olddefconfig. Buildroot's fixups belong to its own
+# linux package, so they do not apply. The guest kernel is built from the
+# Host kernel's tarball, so DEFCONFIG names the version here too.
+#
 # The result can still differ a little from the real build: Buildroot
 # changes a few other options, and its own compiler can differ from this
 # one. The real build checks its own .config too (make os).
 set -eu
 
-if [ "$#" -ne 3 ]; then
+usage() {
 	echo "usage: resolve-kernel-config DEFCONFIG CACHE_DIR OUT" >&2
+	echo "       resolve-kernel-config --base BASE_CONFIG DEFCONFIG CACHE_DIR OUT FRAGMENT..." >&2
 	exit 2
+}
+
+base=
+if [ "$#" -ge 1 ] && [ "$1" = --base ]; then
+	if [ "$#" -lt 6 ]; then
+		usage
+	fi
+	base=$2
+	shift 2
+elif [ "$#" -ne 3 ]; then
+	usage
 fi
 defconfig=$1
 cache=$2
 out=$3
+shift 3
 os=$(cd "$(dirname "$defconfig")/.." && pwd)
 
 value() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$defconfig"; }
 
-if [ "$(value BR2_x86_64)" != y ] || [ "$(value BR2_LINUX_KERNEL_USE_ARCH_DEFAULT_CONFIG)" != y ]; then
-	echo "resolve-kernel-config: $defconfig: only x86_64 with the arch default config is supported" >&2
-	exit 2
+if [ -n "$base" ]; then
+	for f in "$defconfig" "$base" "$@"; do
+		if [ ! -f "$f" ]; then
+			echo "resolve-kernel-config: $f: no such file" >&2
+			exit 2
+		fi
+	done
+else
+	if [ "$(value BR2_x86_64)" != y ] || [ "$(value BR2_LINUX_KERNEL_USE_ARCH_DEFAULT_CONFIG)" != y ]; then
+		echo "resolve-kernel-config: $defconfig: only x86_64 with the arch default config is supported" >&2
+		exit 2
+	fi
+	# shellcheck disable=SC2046 # the fragment list is split on spaces on purpose
+	set -- $(value BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES | sed "s|\$(BR2_EXTERNAL_FENICE_PATH)|$os|g")
 fi
 version=$(value BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE)
-fragments=$(value BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES | sed "s|\$(BR2_EXTERNAL_FENICE_PATH)|$os|g")
 tarball="linux-$version.tar.xz"
 sha256=$(awk -v f="$tarball" '$1 == "sha256" && $3 == f { print $2 }' "$os/patches/linux/$version/linux.hash")
 if [ -z "$sha256" ]; then
@@ -77,14 +113,22 @@ fi
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 kmake() { make -s -C "$src" O="$build" ARCH=x86_64 CROSS_COMPILE="$cross" "$@"; }
-kmake defconfig
-# shellcheck disable=SC2086 # the fragment list is split on spaces on purpose
-"$src/scripts/kconfig/merge_config.sh" -m -O "$build" "$build/.config" $fragments >/dev/null
+if [ -n "$base" ]; then
+	cp "$base" "$build/.config"
+else
+	kmake defconfig
+fi
+"$src/scripts/kconfig/merge_config.sh" -m -O "$build" "$build/.config" "$@" >/dev/null
 # Buildroot runs olddefconfig after the merge and again after its fixups
 # (package/pkg-kconfig.mk). The first run already drops a fragment line
 # whose dependencies are not met yet, such as an INITRAMFS_COMPRESSION line
 # before the fixup sets INITRAMFS_SOURCE.
 kmake olddefconfig
+if [ -n "$base" ]; then
+	mkdir -p "$(dirname "$out")"
+	cp "$build/.config" "$out"
+	exit 0
+fi
 # Buildroot's compression choice: the BR2_LINUX_KERNEL_<format> that is y,
 # or gzip, the first entry of its choice, when none is. Only that
 # CONFIG_KERNEL_<format> stays on.

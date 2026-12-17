@@ -1,10 +1,14 @@
 #!/bin/sh
-# Checks a kernel .config against the board's config fragments and against
-# os/kernel/rules.txt.
+# Checks a kernel .config against its config fragments and a rules file.
 #
 # Usage: check-kernel-config DEFCONFIG CONFIG
-#   DEFCONFIG  a Buildroot defconfig in os/configs; it names the fragments
+#        check-kernel-config --rules RULES CONFIG FRAGMENT...
+#   DEFCONFIG  a Buildroot defconfig in os/configs; it names the fragments,
+#              and the rules are os/kernel/rules.txt (the Host kernel)
+#   RULES      the rules file, such as guest/kernel/rules.txt
 #   CONFIG     the kernel .config to check
+#   FRAGMENT   a fragment file; at least one (the guest kernel has no
+#              defconfig, so its fragments are named here)
 #
 # Why: when a fragment asks for an option whose dependencies are not met,
 # Kconfig drops it, and Buildroot does not say so (it runs merge_config.sh
@@ -20,39 +24,76 @@
 # A line that looks like a "not set" rule but is not in exactly that form,
 # such as "#CONFIG_X is not set" or one with a space at the end, is an error,
 # not a comment: otherwise a mistyped rule would silently check nothing.
-# The defconfig must have a BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES list.
+# The defconfig must have a BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES list:
+# without fragments the check would pass on the rules alone.
 #
 # Exit status: 0 when every rule holds, 1 when one does not, 2 on bad input.
 set -eu
 
-if [ "$#" -ne 2 ]; then
+usage() {
 	echo "usage: check-kernel-config DEFCONFIG CONFIG" >&2
+	echo "       check-kernel-config --rules RULES CONFIG FRAGMENT..." >&2
 	exit 2
-fi
-defconfig=$1
-config=$2
-os=$(cd "$(dirname "$defconfig")/.." && pwd)
-rules="$os/kernel/rules.txt"
+}
 
-for f in "$defconfig" "$config" "$rules"; do
+if [ "$#" -ge 1 ] && [ "$1" = --rules ]; then
+	if [ "$#" -lt 4 ]; then
+		usage
+	fi
+	rules=$2
+	config=$3
+	shift 3
+	for f in "$@"; do
+		if [ ! -f "$f" ]; then
+			echo "check-kernel-config: $f: no such file" >&2
+			exit 2
+		fi
+	done
+else
+	if [ "$#" -ne 2 ]; then
+		usage
+	fi
+	defconfig=$1
+	config=$2
+	os=$(cd "$(dirname "$defconfig")/.." && pwd)
+	rules="$os/kernel/rules.txt"
+	if [ ! -f "$defconfig" ]; then
+		echo "check-kernel-config: $defconfig: no such file" >&2
+		exit 2
+	fi
+	# The fragments, with Buildroot's variable for the os/ tree filled in.
+	fragments=$(sed -n 's/^BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="\(.*\)"$/\1/p' "$defconfig" |
+		sed "s|\$(BR2_EXTERNAL_FENICE_PATH)|$os|g")
+	# A defconfig without the line, or with a list of only blanks, names
+	# no fragment.
+	if [ -z "$(printf '%s' "$fragments" | tr -d ' \t')" ]; then
+		echo "check-kernel-config: $defconfig: no BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES list" >&2
+		exit 2
+	fi
+	# shellcheck disable=SC2086 # the fragment list is split on spaces on purpose
+	set -- $fragments
+fi
+
+for f in "$config" "$rules"; do
 	if [ ! -f "$f" ]; then
 		echo "check-kernel-config: $f: no such file" >&2
 		exit 2
 	fi
 done
 
-# The fragments, with Buildroot's variable for the os/ tree filled in.
-fragments=$(sed -n 's/^BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="\(.*\)"$/\1/p' "$defconfig" |
-	sed "s|\$(BR2_EXTERNAL_FENICE_PATH)|$os|g")
-# A defconfig without the line, or with a list of only blanks, names no
-# fragment. Without fragments the check would pass on the rules alone.
-if [ -z "$(printf '%s' "$fragments" | tr -d ' \t')" ]; then
-	echo "check-kernel-config: $defconfig: no BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES list" >&2
-	exit 2
-fi
+# awk reads an operand such as "X=1.config" as a variable assignment, not as
+# a file, so that file would be skipped and the check could pass without it.
+# A "./" in front of a relative path makes every operand a file.
+file_path() { case $1 in /*) printf '%s' "$1" ;; *) printf './%s' "$1" ;; esac; }
+config=$(file_path "$config")
+rules=$(file_path "$rules")
+for f in "$@"; do
+	shift
+	set -- "$@" "$(file_path "$f")"
+done
 
-# One awk run reads the rules (every file but the last) and then CONFIG.
-# shellcheck disable=SC2086 # the fragment list is split on spaces on purpose
+# One awk run reads the fragments and the rules (every file but the last)
+# and then CONFIG.
 awk '
 FNR == 1 { file = FILENAME }
 file != config {
@@ -92,4 +133,4 @@ END {
 	}
 	exit failed
 }
-' config="$config" $fragments "$rules" "$config"
+' config="$config" "$@" "$rules" "$config"

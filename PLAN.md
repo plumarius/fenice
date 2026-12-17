@@ -266,7 +266,7 @@ fenice/
   AGENTS.md  CLAUDE.md (@AGENTS.md)
   README.md  LICENSE (MIT)  SECURITY.md  THREAT_MODEL.md  GLOSSARY.md
   CHANGELOG.md  CONTRIBUTING.md  CODE_OF_CONDUCT.md
-  Makefile               # entry point: make cli, agent, check, generate, os BOARD=..., kernel-config BOARD=..., board-config REPORT=... BOARD=..., rescue, guest-image, test, release
+  Makefile               # entry point: make cli, agent, check, generate, os BOARD=..., kernel-config BOARD=..., guest-kernel-config, board-config REPORT=... BOARD=..., rescue, guest-image, test, release
   go.mod  go.sum         # one Go module: github.com/plumarius/fenice
   release-please-config.json  .release-please-manifest.json
   cmd/
@@ -301,7 +301,7 @@ fenice/
                          # and firmware.list (ADR 0009)
     kernel/              # fragments by feature: kvm, hardening, efi, net, microcode, ...
                          # and rules.txt, the rules for the final config (check-kernel-config)
-    package/             # fenice-init, feniced, firecracker (pinned version and hash)
+    package/             # fenice-init, guest-kernel, feniced, firecracker (pinned version and hash)
     patches/             # also the hashes of pinned packages, such as the kernel
                          # (Buildroot itself is not in git: the Makefile downloads the pinned
                          #  release into ~/.cache/fenice on the build machine and checks its hash)

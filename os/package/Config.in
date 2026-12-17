@@ -1,2 +1,3 @@
 source "$BR2_EXTERNAL_FENICE_PATH/package/fenice-init/Config.in"
 source "$BR2_EXTERNAL_FENICE_PATH/package/firecracker/Config.in"
+source "$BR2_EXTERNAL_FENICE_PATH/package/guest-kernel/Config.in"
