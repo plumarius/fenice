@@ -160,6 +160,50 @@ about to expire, low disk space, an update waiting for confirmation.
 - The host runs for 30 days with no rescue boot, no reinstall and no failed
   nightly backup.
 
+### The MVP: the first stop before version 1
+
+The MVP is done when **I do my daily coding in one VM per project on the
+fenice host, and my work is no less safe than it was on Proxmox.** It is a
+subset of version 1: nothing above moves out of version 1, it only comes
+later.
+
+A feature is in the MVP if it is hard to add later: adding it after the
+switch over would mean reinstalling the host, moving VMs or changing every
+client. The disk layout and the encrypted data partition (ADR 0019), the
+Connect API and pinned-key TLS enrollment are in that group. An allowlist,
+snapshots or `fenice host update` can be added to a running host without
+moving any VM, so they wait.
+
+The MVP is done when these pass:
+
+- The isolation test, on VMs made by `feniced` (test VM).
+- `fenice create myproj` and then `ssh myproj` work from the Mac.
+- A VM survives a host reboot, and killing `feniced` loses nothing.
+- Inside a `--repo` VM, the dev setup script finishes, `git push` works with
+  a token only that VM has, and `claude` logs in.
+- The restore-after-host-loss test (the commit need not be signed).
+- On the laptop: the power pull and the uplink unplug tests.
+- The project VMs run on the new NVMe disk; the old Proxmox disk is kept
+  aside, so going back is a disk swap.
+
+| In the MVP | After the MVP, still in version 1 |
+|---|---|
+| Milestones 1b, 2, 3, 4, 6, 8 and 9 | Milestone 3b: egress allowlist, `fenice kill`, `fenice log` |
+| Milestone 5: the dev setup script, the token flow, the Claude login | Milestone 3c: suspend, snapshots, `reset` and `fork` |
+| Milestone 7: the disk layout, the provisioning tool, the encrypted data partition | Milestone 5: signing keys per VM, the revoke list, code-server |
+| | Milestone 7: `fenice host update` and `confirm`, the watchdog, the four update tests |
+| | Milestone 7b: the Rescue image and generated Boards |
+
+Until `fenice host update` exists, the host is updated by hand: boot a
+Debian live USB stick, copy the new EFI file into the unused slot, and set
+`BootNext` with `efibootmgr`. That is fine for a few weeks, not for longer:
+kernel security fixes need a new image. Milestone 8 in the MVP uses the
+hand-written Dell Board and a Debian live USB stick in place of the Rescue
+image.
+
+Issues in the MVP carry the `mvp` label, and #386 holds its "done when". A new issue outside it gets no
+`mvp` label and waits until milestone 9 is done.
+
 ## 3. How the parts fit
 
 ```
@@ -451,6 +495,10 @@ other issues of the milestone.
 
 Done so far: milestone 0 (closed 2026-12-14) and milestone 1 (closed
 2026-12-16).
+
+The MVP (section 2) ends with milestone 9. It leaves out milestones 3b, 3c
+and 7b, and parts of milestones 5 and 7; the `mvp` label marks the issues it
+keeps.
 
 Every issue says where its test runs: on the Mac (QEMU, no KVM, so no
 Firecracker), on the CI runner, in the test VM on Proxmox, or on the laptop.
