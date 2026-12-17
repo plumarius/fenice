@@ -107,6 +107,8 @@ packages=$(tar -xOf "$out/base.tar" ./var/lib/dpkg/status | awk '
 {
 	echo "snapshot $snapshot"
 	echo "SOURCE_DATE_EPOCH $SOURCE_DATE_EPOCH"
+	# The e2fsprogs version and its mke2fs.conf change the image bytes.
+	echo "mke2fs $e2version"
 	echo "image $image"
 	echo "sha256 $sum"
 	printf '%s\n' "$packages" | awk '{ n++; t += $3 } END { printf "packages %d\ninstalled-size %d KiB\n", n, t }'

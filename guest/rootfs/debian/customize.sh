@@ -40,7 +40,8 @@ ln -sf /proc/net/pnp "$root/etc/resolv.conf"
 # in name order, before the rest of sshd_config. A name that starts with
 # 00- comes before any package drop-in with a number, so these values win.
 # AuthorizedKeysFile: one key file, the one the pre-boot step writes; by
-# default sshd also reads the old .ssh/authorized_keys2.
+# default sshd also reads the old .ssh/authorized_keys2. DisableForwarding
+# turns off every kind of forwarding at once, also kinds added later.
 cat >"$root/etc/ssh/sshd_config.d/00-fenice.conf" <<'EOF'
 PasswordAuthentication no
 KbdInteractiveAuthentication no
@@ -57,6 +58,7 @@ MaxAuthTries 3
 LoginGraceTime 15
 UseDNS no
 AuthorizedKeysFile .ssh/authorized_keys
+DisableForwarding yes
 EOF
 
 # Check the settings sshd really uses. sshd -T needs a host key and its
@@ -92,10 +94,12 @@ ln -sf /dev/null "$root/etc/systemd/network/99-default.link"
 # The package's /etc/chrony/chrony.conf (with its NTP pool) and
 # /etc/default/chrony stay as they are, so a chrony update never stops at a
 # changed config file. chronyd reads fenice's own file instead, a file no
-# package owns, through -f in the drop-in below.
+# package owns, through -f in the drop-in below. cmdport 0: no UDP command
+# port; chronyc still works through the Unix socket.
 cat >"$root/etc/chrony/fenice.conf" <<'EOF'
 refclock PHC /dev/ptp0 poll 3 dpoll -2 offset 0
 makestep 1 -1
+cmdport 0
 EOF
 # The guest kernel has the KVM PTP clock built in, so a missing /dev/ptp0
 # means a wrong guest kernel. chrony is then skipped instead of failed, and

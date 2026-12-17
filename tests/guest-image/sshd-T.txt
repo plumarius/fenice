@@ -44,7 +44,7 @@ gatewayports no
 usedns no
 allowtcpforwarding no
 allowagentforwarding no
-disableforwarding no
+disableforwarding yes
 allowstreamlocalforwarding no
 streamlocalbindunlink no
 fingerprinthash SHA256

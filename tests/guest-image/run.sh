@@ -20,7 +20,7 @@ good=$(cat tests/guest-image/sshd-T.txt)
 settings='passwordauthentication kbdinteractiveauthentication authenticationmethods
 pubkeyacceptedalgorithms hostkey allowagentforwarding allowtcpforwarding
 allowstreamlocalforwarding x11forwarding permittunnel permituserenvironment
-maxauthtries logingracetime usedns authorizedkeysfile'
+maxauthtries logingracetime usedns authorizedkeysfile disableforwarding'
 
 # expect WANT_EXIT WANT_TEXT NAME: runs the check on $dir/sshd-T.txt.
 expect() {
