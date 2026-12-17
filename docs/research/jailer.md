@@ -49,6 +49,8 @@ first one that studies it.
   differ, section 1.4 lists it, and the code wins.
 - Nothing was built or run for this note. Every claim about behavior is
   from reading code. Section 10 lists what is still open.
+  `lab-verification.md` later ran these claims in a lab VM; where a run
+  differed, the text here says so.
 
 ## Result
 
@@ -58,9 +60,9 @@ first one that studies it.
    unshare the mount namespace, `pivot_root`, make device nodes, fork (if
    asked), exec as the VM's uid. Section 1.
 2. **It never cleans up, and it cannot start twice in the same jail.**
-   `mknod` and the pid file fail with `EEXIST` on a jail that exists, so
-   `feniced` must remove the jail folder and the cgroup before each start
-   (section 1.3).
+   `mknod` fails with `EEXIST` on a jail that exists (and the binary copy
+   with `ETXTBSY` while the old Firecracker still runs), so `feniced` must
+   remove the jail folder and the cgroup before each start (section 1.3).
 3. **Bind mounts work; hard links are not needed.** The jailer bind-mounts
    the jail with `MS_BIND | MS_REC`, so files that `feniced` bind-mounts
    into the jail before the start are carried in. Firecracker's own test
@@ -255,7 +257,11 @@ internal process" rule, `init-process-design.md` section 8 explains it).
   existing folders, but `mknod` returns `EEXIST` (`env.rs` lines 466 to
   474), and the pid file is opened with `O_EXCL` (`env.rs` lines 425 to
   429). The error is `Failed to create /dev/net/tun via mknod inside the
-  jail: File exists`.
+  jail: File exists`. The lab run (`lab-verification.md` section 1) shows
+  one more case: while the old Firecracker still runs, the jailer fails
+  earlier, at step 8, with `Failed to open .../root/firecracker: Text file
+  busy (os error 26)`, because that copy is being executed. The pid file
+  comes after `mknod`, so it is never reached.
 - An existing cgroup folder is reused without an error (`cgroup.rs` lines
   458 to 459). If a stale Firecracker still lives in it, the new one joins
   the same cgroup and shares its limits. If the stale folder is empty, old
@@ -362,7 +368,9 @@ source binary on the same XFS, the jail's copy would be a reflink: a new
 inode with its own page cache, sharing disk blocks. This answers the last
 open point of `speed-and-efficiency.md` (line 1368). It does not apply to
 fenice's layout: `/usr/bin/firecracker` is on the root tmpfs, so the copy
-is a real copy.
+is a real copy. In the lab (`lab-verification.md` section 8), from ext4 and
+from a tmpfs into the per-VM tmpfs, `copy_file_range` returned `EXDEV` and
+Rust fell back to `sendfile`; the copy was a new inode on the jail's tmpfs.
 
 ### 2.4 The tap device must belong to the VM's uid
 
@@ -381,8 +389,12 @@ ip -n vm3 tuntap add dev tap0 mode tap user 100003 group 100003
 In Go this is `TUNSETIFF`, `TUNSETOWNER`, `TUNSETGROUP` and `TUNSETPERSIST`
 on `/dev/net/tun`, from a thread inside the VM namespace. No fenice
 document says this yet. Firecracker's own tests make the tap without an
-owner (`tests/host_tools/network.py` line 278), and I could not find what
-lets those tests pass; section 10 lists it.
+owner (`tests/host_tools/network.py` line 278). A lab run
+(`lab-verification.md` section 3) shows why they pass: older kernels allow
+any uid to attach to a tap with neither owner nor group. On Ubuntu's 6.8
+that attach works; on 6.18.67 it gives `EPERM`, as the code above says. A
+tap owned by another uid gives `EPERM` on both, and a tap with only the
+VM's gid as group works on both.
 
 ### 2.5 `fsize` and the disks
 
@@ -472,11 +484,17 @@ failure, or a `feniced` restart:
    `cgroup.events` says `populated 0`.
 2. `umount2(<base>/firecracker/<id>, MNT_DETACH)`, which removes the
    per-VM tmpfs, the binary copy, the device nodes and the bind mounts.
+   "Already gone" here is `ENOENT`, or `EINVAL` when the folder still
+   exists but is no longer a mount point (`lab-verification.md` section
+   1). The other steps give `ENOENT`.
 3. `rmdir <base>/firecracker/<id>`.
 4. `rmdir` the VM's cgroup. `cgroup.kill` skips kernel threads
    (`kernel/cgroup/cgroup.c` line 4170), so if #164 moved `kvm-pit` into
    the cgroup, the `rmdir` can fail with `EBUSY` until KVM stops that
-   thread when the VM's fd closes. Retry for a short time.
+   thread when the VM's fd closes. Retry for a short time. In the lab
+   (`lab-verification.md` section 6), `rmdir` gave `EBUSY` only while
+   `cgroup.events` still said `populated 1`, about 20 ms, so the wait in
+   step 1 already covers the thread.
 5. The netns, tap and veth are `feniced`'s own steps (#225 and ADR 0013).
 
 Every step must accept "already gone", so it can run again after a crash
@@ -789,14 +807,20 @@ fenice-init already mounts `/proc` and cgroup2 at `/sys/fs/cgroup`
 - Check every thread under `/proc/<pid>/task/`, after `InstanceStart`:
   `Seccomp: 2`, `Seccomp_filters: 1`, `NoNewPrivs: 1`; all four `Uid:` and
   `Gid:` fields equal to the VM's; `Groups:` empty; `CapInh`, `CapPrm`,
-  `CapEff`, `CapAmb` 0; `CapBnd` recorded, not required to be 0.
+  `CapEff`, `CapAmb` 0; `CapBnd` recorded, not required to be 0. The task
+  list also holds KVM's `kvm-nx-lpage-recovery` thread, which lives in
+  Firecracker's thread group and inherits the main thread's filter
+  (`lab-verification.md` section 4); do not expect exactly "main,
+  `fc_api`, one per vCPU".
 - Compare the root by `stat` of `/proc/<pid>/root/` against the jail
   folder (device and inode), not by `readlink`.
 - Check fds by `stat` too: each is in the jail, an anonymous inode
   (`kvm-vm`, `kvm-vcpu`, `eventfd`, `timerfd`, `eventpoll`), a socket, or
   one of fds 0 to 2 that `feniced` gave.
 - Add gVisor's core scheduling check: `PR_SCHED_CORE_GET` gives a cookie
-  that is not 0 and differs from every other VM's (ADR 0010).
+  that is not 0 and differs from every other VM's (ADR 0010). On a Host
+  without SMT, or with SMT off, every `PR_SCHED_CORE` call gives `ENODEV`
+  (`kernel/sched/core_sched.c` line 139); the check must skip then.
 - The SIGSYS half as in section 4.5, with `seccompiler-bin --split-output`
   from v1.18.0 and the syscall list there.
 - Fail once with `--no-seccomp` (`Seccomp: 0`) and once with an empty
@@ -812,13 +836,18 @@ fenice-init already mounts `/proc` and cgroup2 at `/sys/fs/cgroup`
 - Moving it is allowed: the kernel refuses only threads with
   `PF_NO_SETAFFINITY` or `no_cgroup_migration` (`kernel/cgroup/cgroup.c`
   lines 3022 to 3030), and `kthread_run_worker` does not bind the thread.
+  Write its tid to the VM cgroup's `cgroup.procs`; `cgroup.threads` gives
+  `EOPNOTSUPP` (`lab-verification.md` section 6).
 - Cleanup: `cgroup.kill` does not kill it, so `rmdir` may need a retry
   (section 3.3).
 - A cookie for the thread: `PR_SCHED_CORE_SHARE_FROM` the Firecracker pid
   on a throwaway locked thread of `feniced`, then `PR_SCHED_CORE_SHARE_TO`
   the PIT thread's pid. The kernel checks only
   `ptrace_may_access(..., PTRACE_MODE_READ_REALCREDS)`
-  (`kernel/sched/core_sched.c` lines 163 to 170). Read, not tried.
+  (`kernel/sched/core_sched.c` lines 163 to 170). Tried in a nested guest
+  with SMT on 6.18.67 (`lab-verification.md` section 7): after
+  `CREATE` the PIT thread has no cookie, and after `SHARE_FROM` and
+  `SHARE_TO` it has Firecracker's.
 
 **#134 (ruleset)**
 
@@ -872,18 +901,17 @@ fenice-init already mounts `/proc` and cgroup2 at `/sys/fs/cgroup`
 
 ## 10. Open questions
 
-- **How Firecracker's tests attach to a tap with no owner.** The kernel
-  code says a process without `CAP_NET_ADMIN` gets `EPERM`
-  (`drivers/net/tun.c` lines 525 to 536 and 2814), and the tests make the
-  tap without `user` (`tests/host_tools/network.py` line 278). #225 should
-  try both, so the answer comes from a run.
+- **How Firecracker's tests attach to a tap with no owner.** Answered by
+  `lab-verification.md` section 3: older kernels (Ubuntu's 6.8) allow it;
+  6.18.67 gives `EPERM`, as `drivers/net/tun.c` lines 525 to 538 say.
 - **Firecracker's memory overhead and thread count** for `memory.max` and
   `pids.max`. Not measured.
 - **`readlink /proc/<pid>/root` from the Host** for a process in another
   mount namespace. Not checked; #237 should use `stat` either way.
 - **Whether Firecracker can write to its own running binary** in 6.18
   (`ETXTBSY`). Not checked; a fresh jail per start makes it harmless.
-- **A cookie for `kvm-pit`** (#164): read, not tried.
+- **A cookie for `kvm-pit`** (#164): answered by `lab-verification.md`
+  section 7 (it works, as root, in a nested guest with SMT).
 - **Where snapshot files go** in milestone 3c: a per-VM tmpfs is too small
   for a memory file, so they need a bind-mounted folder on the data
   partition and an `fsize` at least the guest memory size.

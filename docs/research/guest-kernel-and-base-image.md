@@ -65,6 +65,8 @@ it relies on the older note, it says so.
   - On the build machine I read package versions and the enabled timers
     with `apt-cache` and `ls`.
 - Where a doc and the code differ, section 8 lists it, and the code wins.
+- `lab-verification.md` later built the kernel and the image and booted
+  them under the jailer. Where a run differed, the text here says so.
 
 ## Result
 
@@ -72,9 +74,10 @@ it relies on the older note, it says so.
    config, on the same upstream 6.18.67 source as the Host.** Firecracker
    writes these configs for Amazon Linux kernels and says it does not
    promise they work upstream. In practice, `olddefconfig` on upstream
-   6.18.67 with fenice's cross compiler drops only five Amazon Linux
-   options (FIPS, `MICROVM`, `SYSGENID`, one jitter entropy size) and
-   compiler version lines. Section 1.3.
+   6.18.67 with fenice's cross compiler drops only seven options (four
+   Amazon Linux ones: `CRYPTO_FIPS140_*`, `MICROVM`, `SYSGENID`; and
+   three upstream ones that need `MODULES` off, which fenice's fragment
+   turns off) and compiler version lines. Section 1.3.
 2. **The guest kernel config is not a security control for the Host.**
    THREAT_MODEL.md assumes root in the guest, so the guest can run any
    kernel code it likes in its own VM. What the Host is exposed to is
@@ -85,8 +88,9 @@ it relies on the older note, it says so.
    Firecracker describes each MMIO device in ACPI and also on the command
    line; the 6.18 config turns the command line way off and needs `CONFIG_PCI`
    for ACPI. The fragment adds Docker's missing options (`IP_NF_RAW`,
-   `IP6_NF_RAW`, and IPVS) and turns modules off. Do not copy Kata's
-   `acpi=off`. Sections 1.1 and 1.5.
+   `IP6_NF_RAW`, and IPVS), the i8042 keyboard that `SendCtrlAltDel`
+   needs, and turns modules off. Do not copy Kata's `acpi=off`. Sections
+   1.1 and 1.5.
 4. **Build the guest kernel in Buildroot as a second kernel package** that
    reuses the Host kernel's tarball and hash, so one point release updates
    both. Ship `vmlinux` in the Host image and bind-mount it read-only into
@@ -99,8 +103,9 @@ it relies on the older note, it says so.
    options. Pin the Debian snapshot date and `SOURCE_DATE_EPOCH`; fix the
    ext4 UUID and hash seed. Section 3.
 6. **Use `--variant=minbase` plus an explicit package list**, not the
-   default `debootstrap` variant. Add `systemd-sysv`, `iproute2` and
-   `chrony` (with the KVM PTP clock only) to PLAN.md decision 31's list.
+   default `debootstrap` variant. Add `systemd-sysv`, `udev`, `iproute2`
+   and `chrony` (with the KVM PTP clock only) to PLAN.md decision 31's
+   list.
    Point `/etc/resolv.conf` at `/proc/net/pnp`, ship no `/etc/hostname`, and
    leave `/etc/machine-id` empty. Section 3.3.
 7. **The hostname needs no pre-boot write.** The `ip=` argument sets the
@@ -142,6 +147,15 @@ CONFIG_IP6_NF_RAW=y
 CONFIG_IP_VS=y
 CONFIG_NETFILTER_XT_MATCH_IPVS=y
 CONFIG_BRIDGE_VLAN_FILTERING=y
+# BRIDGE_VLAN_FILTERING depends on VLAN_8021Q, which the base config has off.
+CONFIG_VLAN_8021Q=y
+# SendCtrlAltDel needs the i8042 keyboard. The base config has SERIO off;
+# Firecracker adds these lines only in ci.config (lab-verification.md section 9).
+CONFIG_SERIO=y
+CONFIG_SERIO_I8042=y
+CONFIG_SERIO_LIBPS2=y
+CONFIG_INPUT_KEYBOARD=y
+CONFIG_KEYBOARD_ATKBD=y
 # Built in only, like the Host and like E2B and Kata; nothing to load.
 # CONFIG_MODULES is not set
 # systemd 257 README: legacy hotplug helper and user-space firmware loading off.
@@ -174,13 +188,15 @@ CONFIG_OVERLAY_FS=y          # Docker
 # CONFIG_MODULES is not set
 ```
 
-For #224, the build (run as a normal user on the build machine):
+For #224, the build (run as a normal user on the build machine; tried in
+`lab-verification.md` section 10, which added `udev`, the UTF-8 locale for
+`mke2fs`, and the hook path rule below):
 
 ```
 export SOURCE_DATE_EPOCH=1797292800        # 2026-12-15, pinned in git
 snap=20261215T000000Z
 mmdebstrap --mode=unshare --variant=minbase \
-  --include=systemd-sysv,openssh-server,ca-certificates,curl,tmux,unattended-upgrades,iproute2,chrony \
+  --include=systemd-sysv,udev,openssh-server,ca-certificates,curl,tmux,unattended-upgrades,iproute2,chrony \
   --aptopt='Acquire::Check-Valid-Until "false"' \
   --customize-hook='rm "$1/etc/hostname"' \
   --customize-hook='ln -sf /proc/net/pnp "$1/etc/resolv.conf"' \
@@ -191,11 +207,18 @@ mmdebstrap --mode=unshare --variant=minbase \
   "deb http://snapshot.debian.org/archive/debian-security/$snap trixie-security main"
 
 truncate -s 2G base.ext4
-mke2fs -t ext4 -b 4096 -J size=64 -m 0 \
+LC_ALL=C.UTF-8 mke2fs -t ext4 -b 4096 -J size=64 -m 0 \
   -U 2c5c0d0e-0000-4000-8000-000000000001 \
   -E lazy_itable_init=0,lazy_journal_init=0,root_owner=0:0,hash_seed=2c5c0d0e-0000-4000-8000-000000000002 \
   -d base.tar base.ext4
 ```
+
+The `customize.sh` path must be readable by any uid: the hooks run as the
+mapped root, a subuid. `mke2fs` needs e2fsprogs 1.47.1 or newer for a
+tarball, and a UTF-8 locale, because some file names in the tarball are
+not ASCII (in the C locale it fails with "Pathname can't be converted from
+UTF-8 to current locale"). On a build machine that is not Debian, also
+pass `--keyring=/usr/share/keyrings/debian-archive-keyring.gpg`.
 
 `customize.sh` writes the real `sources.list` (the normal mirrors, not the
 snapshot), deletes the package's SSH host keys, masks `sshd-keygen.service`,
@@ -204,10 +227,13 @@ writes the chrony config. Section 3 explains each line. The UUIDs above are
 examples; derive them from `SOURCE_DATE_EPOCH` as mmdebstrap does.
 
 For #163, the line `feniced` passes (Firecracker appends `root=/dev/vda rw`
-and `pci=off` itself):
+and `pci=off` itself). No `i8042.nopnp`: with ACPI, the i8042 driver finds
+its IRQ only through PNP, and `SendCtrlAltDel` does nothing without it
+(Firecracker v1.18.0 `CHANGELOG.md` lines 521 to 524;
+`lab-verification.md` section 11):
 
 ```
-console=ttyS0 quiet reboot=k panic=1 i8042.noaux i8042.nomux i8042.nopnp
+console=ttyS0 quiet reboot=k panic=1 i8042.noaux i8042.nomux
 i8042.dumbkbd swiotlb=noforce net.ifnames=0
 ip=10.200.3.2::10.200.3.1:255.255.255.252:fowl:eth0:off:10.200.3.1
 ```
@@ -325,9 +351,20 @@ I resolved the Firecracker config on the pinned upstream tarball, as
 described under "How each claim is known". With fenice's x86_64 cross
 compiler, `olddefconfig` changed these lines and no others:
 
-| Dropped (Amazon Linux only) | Dropped or changed (compiler and tools) | Added |
+| Dropped | Dropped or changed (compiler and tools) | Added |
 |---|---|---|
 | `CRYPTO_FIPS`, `CRYPTO_FIPS_NAME`, `CRYPTO_FIPS140_EXTMOD`, `CRYPTO_FIPS140_HMAC_KEY`, `CRYPTO_JITTERENTROPY_MEMSIZE_2`, `MICROVM`, `SYSGENID` | `CC_VERSION_TEXT`, `GCC_VERSION`, `AS_VERSION`, `LD_VERSION`, `PAHOLE_VERSION`, `CC_HAS_MARCH_NATIVE` | `ACPI_PLATFORM_PROFILE`, `GCC_PLUGINS`, `CC_HAS_*` lines |
+
+Only `CRYPTO_FIPS140_*`, `MICROVM` and `SYSGENID` are Amazon Linux
+options. `CRYPTO_FIPS`, `CRYPTO_FIPS_NAME` and
+`CRYPTO_JITTERENTROPY_MEMSIZE_2` are upstream options: `CRYPTO_FIPS`
+`depends on (MODULE_SIG || !MODULES)` (`crypto/Kconfig` line 29), and the
+base config has `MODULES=y` without `MODULE_SIG`. With fenice's fragment,
+which turns modules off, the three come back, with the Amazon name string
+(`lab-verification.md` section 9). That is harmless: FIPS mode still needs
+`fips=1` on the command line. The compiler column depends on the compiler:
+the lab's native x86_64 gcc 13.3 kept `CC_HAS_MARCH_NATIVE` and added no
+`GCC_PLUGINS`, so it changed 12 set lines, not 13.
 
 None of the dropped options is needed by fenice. `SYSGENID` is an Amazon
 Linux patch for snapshot generation IDs; upstream 6.18 has `VMGENID`
@@ -345,7 +382,7 @@ resolve with the cross toolchain, or the rules file must require the
 **So the full Firecracker config cannot be a fragment for
 `check-kernel-config`.** That script requires every fragment line to be in
 the final config (`scripts/check-kernel-config` lines 9 to 13). The 13
-dropped lines would fail it. Use the Firecracker file as the base config
+dropped lines (12 with gcc 13.3) would fail it. Use the Firecracker file as the base config
 (Buildroot's `BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG` way), and check only
 `fenice.config` and the guest `rules.txt`.
 
@@ -535,9 +572,13 @@ arm64), `mmdebstrap` and `e2fsprogs` are not installed, and `/etc/subuid`
 is empty. Unprivileged user namespaces work (`unshare --user
 --map-root-user true` succeeds). `scripts/build-machine` must install
 `mmdebstrap`, `uidmap` and `e2fsprogs` and add a subuid and subgid range.
-The build machine is arm64 and the image is amd64, so mmdebstrap also needs
-`qemu-user-static` and binfmt support to run the amd64 maintainer scripts
-(mmdebstrap(1), "foreign architecture chroots using qemu-user"). Not tried.
+The build machine is arm64 and the image is amd64. On OrbStack no emulator
+package is needed: OrbStack registers Rosetta as the x86_64 binfmt handler
+(with the F flag) in every machine, and mmdebstrap runs the amd64
+maintainer scripts through it (`lab-verification.md` section 13). Do not
+install `qemu-user-static` or `binfmt-support` there: binfmt_misc looks
+shared across OrbStack machines, so they could replace Rosetta's entry for
+all of them.
 
 **Pinning the packages.** snapshot.debian.org serves the archive as it was
 at a given time. Its old `Release` files have expired `Valid-Until` dates,
@@ -554,8 +595,12 @@ unreproducible and writes an empty `/etc/machine-id`, but it copies the
 build machine's `/etc/resolv.conf` and `/etc/hostname`; remove or replace
 them in a hook (mmdebstrap(1), cleanup step and "SOURCE_DATE_EPOCH"). For
 the ext4 layer, pass a fixed `-U` and `hash_seed`, and `root_owner=0:0`.
-Whether mke2fs 1.47.2 also takes inode times from `SOURCE_DATE_EPOCH` is
-not in its man page; #224's "build twice and compare" answers it. E2B
+mke2fs 1.47.2 takes the superblock times and each inode's crtime from
+`SOURCE_DATE_EPOCH` (mtime comes from the tar entry; atime and ctime are
+0); this is not in its man page, but was run (`lab-verification.md`
+section 13). The SSH host keys that openssh-server's postinst makes are
+the only difference between two builds, so the customize hook deletes
+them. E2B
 pins neither UUID nor hash seed; Kata pins both.
 
 ### 3.2 ext4 settings
@@ -596,9 +641,10 @@ Proposed list for `--variant=minbase --include=...`:
 | Package | Why |
 |---|---|
 | `systemd-sysv` | The init; `minbase` has none (`speed-and-efficiency.md`) |
+| `udev` | Without it, systemd's device units never appear: `serial-getty@ttyS0` waits 90 s for `dev-ttyS0.device`, and the boot is "finished" only after that timeout (`lab-verification.md` section 11). `minbase` does not have it, and mmdebstrap installs no Recommends |
 | `openssh-server`, `ca-certificates`, `curl`, `tmux`, `unattended-upgrades` | Decision 31 |
 | `iproute2` | `ip -br addr` (#163's check) and any network debugging over SSH |
-| `chrony` | A clock for VMs that run for weeks or are suspended. Configured with only `refclock PHC /dev/ptp0 poll 3 dpoll -2 offset 0` and `makestep 1 -1` (`vm-density-and-overcommit.md`, "The guest clock"; Firecracker `FAQ.md`). It needs no NTP traffic, so it also works under `egress: allowlist` |
+| `chrony` | A clock for VMs that run for weeks or are suspended. Configured with only `refclock PHC /dev/ptp0 poll 3 dpoll -2 offset 0` and `makestep 1 -1` (`vm-density-and-overcommit.md`, "The guest clock"; Firecracker `FAQ.md`). It needs no NTP traffic, so it also works under `egress: allowlist`. With only the PHC source, `chrony.service` fails when `/dev/ptp0` is missing, as it was in the nested lab, whose own clocksource is not the TSC (`lab-verification.md` section 11) |
 
 Versions in Debian 13 today (from `apt-cache` on the build machine):
 openssh-server `1:10.0p1-7+deb13u4`, unattended-upgrades `2.12`, tmux
@@ -618,7 +664,10 @@ Settings, all in `customize.sh`:
   as Firecracker's CI image does "to keep ethN names" (`resources/rootfs/setup-ubuntu-ci.sh`
   lines 63 to 65), or `net.ifnames=0` on the command line, as Kata does.
   This settles the speed note's open question about a rename of `eth0`
-  without a measurement.
+  without a measurement. A lab boot later showed that neither is needed:
+  udev offers only a MAC-based name for the ACPI platform device, which
+  Debian's default policy does not use, so `eth0` stays (`lab-verification.md`
+  section 11).
 - **Hostname:** delete `/etc/hostname` (section 5.1).
 - **machine-id:** leave mmdebstrap's empty file; the pre-boot step writes
   the real one (#170).
@@ -676,13 +725,18 @@ analysis. What this note adds:
     60 to 65). Debian's `chrony` package ships `chrony-wait.service`; check
     that it is not enabled, or mask it.
   - `systemd-binfmt`: "~1s of CPU early in boot" (`init.go` lines 67 to
-    71). Only matters if a package installs binfmt rules.
+    71). Measured in the lab on this image: 858 ms, on the critical chain
+    of `ssh.service`, the largest single item (`lab-verification.md`
+    section 11). Mask it.
   - console output: `quiet` (#163). E2B also uses `loglevel=1`.
   - `e2scrub_reap.service`: Firecracker CI and E2B disable it. It is part
     of `e2fsprogs` (in `minbase`); check with `systemd-analyze blame`.
 - **Kernel arguments** for boot time: the i8042 arguments from
   Firecracker's default line and test (`boot_source.rs` lines 15 to 20;
-  `test_boottime.py` lines 18 to 21). Do not add `cryptomgr.notests`
+  `test_boottime.py` lines 18 to 21), but not `i8042.nopnp`: Firecracker
+  removed it from its default line because it breaks `SendCtrlAltDel` on
+  ACPI guests, and the lab saw the same (`lab-verification.md` section
+  11). Do not add `cryptomgr.notests`
   (`speed-and-efficiency.md`). E2B uses `i8042.nokbd`; fenice cannot,
   because Ctrl-Alt-Del goes through the keyboard (`ci.config` line 7).
 - **Firecracker's boot timer** (`--boot-timer`) logs "Guest-boot-time" when
@@ -752,15 +806,17 @@ write /run/fenice/vm3/ssh_host_ed25519_key /etc/ssh/ssh_host_ed25519_key
 set_inode_field /etc/ssh/ssh_host_ed25519_key mode 0100600
 write /run/fenice/vm3/ssh_host_ed25519_key.pub /etc/ssh/ssh_host_ed25519_key.pub
 set_inode_field /etc/ssh/ssh_host_ed25519_key.pub mode 0100644
-mkdir /root/.ssh
-set_inode_field /root/.ssh mode 040700
 write /run/fenice/vm3/authorized_keys /root/.ssh/authorized_keys
 set_inode_field /root/.ssh/authorized_keys mode 0100600
 ```
 
   The Base image already has an empty `/etc/machine-id`, so the batch
   starts with `rm /etc/machine-id`, as the speed note's batch does. Never
-  write `uninitialized` (#170).
+  write `uninitialized` (#170). `/root/.ssh` (mode 0700) is already in the
+  `minbase` image, so the batch does not make it.
+- `debugfs -f` exits 0 even when a command in the batch fails
+  (`lab-verification.md` section 12). After the batch, check each written
+  path, for example with `debugfs -R "stat <path>"`, before the boot.
 - Buildroot 2026.11 packages e2fsprogs 1.47.4 with separate switches for
   `debugfs` and `resize2fs` (`package/e2fsprogs/Config.in` lines 24 and 71;
   `e2fsprogs.mk` line 7). Turn on only those two (and the default `fsck`
@@ -821,8 +877,8 @@ set_inode_field /root/.ssh/authorized_keys mode 0100600
   guest kernel package for milestone 2.
 - Host kernel: none new for this note. `CONFIG_XFS_FS` for reflinks is
   #246.
-- Build machine: `mmdebstrap`, `uidmap`, `e2fsprogs`, `qemu-user-static`,
-  and subuid and subgid ranges (section 3.1).
+- Build machine: `mmdebstrap`, `uidmap`, `e2fsprogs`, and subuid and
+  subgid ranges (section 3.1). No `qemu-user-static`.
 
 ## 8. Errors found in fenice documents
 
@@ -855,8 +911,8 @@ set_inode_field /root/.ssh/authorized_keys mode 0100600
    section 7 says the guest kernel ships with the Host image. The source
    path should be in the Host image (section 2.3).
 7. **PLAN.md decision 31 and must have 4** ("Nothing else"): the image also
-   needs `systemd-sysv` with `minbase`, and this note proposes `iproute2`
-   and `chrony`. PLAN.md section 7 already says the guest has the `fstrim`
+   needs `systemd-sysv` and `udev` with `minbase`, and this note proposes
+   `iproute2` and `chrony`. PLAN.md section 7 already says the guest has the `fstrim`
    timer; that comes with `util-linux` and needs nothing extra.
 
 Upstream documents that differ from their code (not fenice's errors, but
@@ -887,7 +943,9 @@ worth knowing):
   and fails on the "Generally Necessary" list.
 - Require the `MITIGATION_*` lines in the guest rules, so a resolve with
   the wrong compiler fails.
-- Report the `vmlinux` size and the resulting Host RAM cost.
+- Report the `vmlinux` size and the resulting Host RAM cost. The lab build
+  was 27,846,416 bytes (24,541,464 stripped), in 21 minutes on two nested
+  vCPUs (`lab-verification.md` section 9).
 
 **#224 (Base image)**
 
@@ -899,13 +957,15 @@ worth knowing):
   replace the snapshot sources with the normal mirrors, mask
   `99-default.link`.
 - Prepare the build machine (`scripts/build-machine`): `mmdebstrap`,
-  `uidmap`, `e2fsprogs`, `qemu-user-static`, subuid and subgid.
+  `uidmap`, `e2fsprogs`, subuid and subgid. Not `qemu-user-static` or
+  `binfmt-support` (section 3.1).
 - Write a manifest (section 6).
 
 **#163 (command line)**
 
 - Leave out `pci=off` and `root=`; Firecracker adds both.
-- Add `net.ifnames=0`, or mask `99-default.link` in the image.
+- Leave out `i8042.nopnp`; it breaks `SendCtrlAltDel`.
+- `net.ifnames=0` is not needed, but harmless.
 - The hostname field of `ip=` is the VM's hostname; nothing else sets it.
 
 **#162 (timings)**
@@ -942,7 +1002,7 @@ worth knowing):
 - Section 3 and milestone 4: the Host writes the authorized key, the host
   key and the machine-id; the hostname comes from `ip=`.
 - Decision 31: name `minbase` and the extra packages (`systemd-sysv`,
-  `iproute2`, `chrony`).
+  `udev`, `iproute2`, `chrony`).
 - Section 6 layout: `guest/kernel/` holds the base config, a fenice
   fragment and a rules file; the comment "Firecracker's CI config for the
   same LTS + Docker options" can stay.
@@ -967,17 +1027,18 @@ worth knowing):
   overlay` or `modprobe br_netfilter` fails because
   `/lib/modules/$(uname -r)` does not exist. Docker probably only warns.
   Check in #223's boot test.
-- **Whether mke2fs 1.47.2 takes file times from `SOURCE_DATE_EPOCH`** with
-  `-d`; #224's double build answers it.
-- **mmdebstrap on an arm64 build machine for an amd64 image**: needs
-  qemu-user; not tried. If it is slow or fails, the image build can run in
-  CI on an x86_64 runner instead.
+- Answered: mke2fs 1.47.2 takes the superblock times and each inode's
+  crtime from `SOURCE_DATE_EPOCH`, and the build is byte-for-byte
+  reproducible (`lab-verification.md` section 13).
+- Answered: mmdebstrap on the arm64 build machine builds the amd64 image
+  in about 82 s, through OrbStack's Rosetta (`lab-verification.md`
+  section 13).
 - **Whether Debian 13 ships `/usr/lib/tmpfiles.d/provision.conf`.** Only
   matters if `authorized_keys` ever moves to a credential.
 - **The APIC timer calibration and the PIT** in a 6.18 guest on kvm-clock
   (section 1.2). Does not change #164.
-- **The size of `vmlinux`** built from this config, and so its Host RAM
-  cost. #223 measures it.
+- **The size of `vmlinux`**: about 27.8 MB (`lab-verification.md` section
+  9). Its Host RAM cost on the real Host is for #223.
 - **Fork and per-copy identity** (section 5.4), for the #125 ADR.
 
 ## Sources
