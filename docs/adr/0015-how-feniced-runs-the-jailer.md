@@ -45,8 +45,10 @@ decision below (#249). The rest of ADR 0010 stands.
   Never `--daemonize`, `--new-pid-ns`, `--no-seccomp`, `--seccomp-filter`
   or `--enable-pci`.
 - **`feniced` cleans up, before each start and after each stop.** The
-  jailer never does, and it fails on a jail that exists (`mknod` and its
-  pid file give `EEXIST`). The steps, each of which accepts "already
+  jailer never does, and it fails on a jail that exists: while the old
+  Firecracker still runs, with `ETXTBSY` on its copy of the binary; after
+  it died, with `EEXIST` at `mknod` (`lab-verification.md` section 1).
+  The steps, each of which accepts "already
   gone": write `1` to `cgroup.kill` and wait for `populated 0`;
   `umount2(<jail>, MNT_DETACH)`; `rmdir` the jail folder; `rmdir` the
   cgroup, with a short retry (the `kvm-pit` thread of #164 is not killed
