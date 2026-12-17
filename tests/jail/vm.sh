@@ -126,6 +126,9 @@ supervise() {
 	mkdir -p "$logs" || exit 1
 	"$JAILER" "$@" </dev/null >"$logs/$id.sv$$.console" 2>"$logs/$id.sv$$.jailer.log" &
 	pid=$!
+	# Pids repeat after a reboot, and the logs live on the staging disk:
+	# files of an older run with this pid must not count for this one.
+	rm -f "$logs/$id.$pid.exit" "$logs/$id.$pid.stopped"
 	mv "$logs/$id.sv$$.console" "$logs/$id.$pid.console"
 	mv "$logs/$id.sv$$.jailer.log" "$logs/$id.$pid.jailer.log"
 	echo $$ >"$logs/$id.$pid.supervisor"
@@ -174,7 +177,10 @@ clean() {
 	if [ -n "$r" ] && [ ! -f "$logs/$id.$r.exit" ]; then
 		sv=$(cat "$logs/$id.$r.supervisor" 2>/dev/null)
 		i=0
-		while [ ! -f "$logs/$id.$r.exit" ] && [ -n "$sv" ] && [ -d "/proc/$sv" ]; do
+		# After a reboot the pid may belong to another process: wait only
+		# while it is still a supervise of this script.
+		while [ ! -f "$logs/$id.$r.exit" ] && [ -n "$sv" ] &&
+			tr '\0' ' ' <"/proc/$sv/cmdline" 2>/dev/null | grep -q 'vm\.sh supervise'; do
 			i=$((i + 1))
 			if [ "$i" -gt 500 ]; then
 				echo "vm.sh: $id: the supervisor $sv of pid $r did not end within 5 s" >&2

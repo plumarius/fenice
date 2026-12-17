@@ -80,8 +80,9 @@ recorded 1 'exit 1'
 fake 'kill -9 $$'
 expect 1 'SIGKILL without stop' 'exited with code 137' 'FAILED'
 recorded 137 'SIGKILL without stop'
+# Like clean, the fake marks the run only once vm-7.current names it.
 # shellcheck disable=SC2016 # the fake jailer expands these
-fake ': >"$JAIL_LOGS/vm-7.$$.stopped"; kill -9 $$'
+fake 'until [ "$(cat "$JAIL_LOGS/vm-7.current" 2>/dev/null)" = $$ ]; do sleep 0.01; done; : >"$JAIL_LOGS/vm-7.$$.stopped"; kill -9 $$'
 expect 0 'SIGKILL after stop' 'exited with code 137' 'killed by stop or clean'
 recorded 137 'SIGKILL after stop'
 
@@ -95,6 +96,31 @@ args='clean 7'
 expect 1 'clean after 148' 'ended with 148' 'use --force'
 args='start 7'
 expect 1 'start after 148' 'ended with 148' 'use --force'
+
+# Pids repeat after a reboot: exit and stop files of an older run with the
+# same pid must not count for a new run. Plant them for the next pids.
+fake 'sleep 1; exit 0'
+p=$(sh -c 'echo $$')
+i=1
+while [ "$i" -le 400 ]; do
+	echo 148 >"$dir/logs/vm-7.$((p + i)).exit"
+	: >"$dir/logs/vm-7.$((p + i)).stopped"
+	i=$((i + 1))
+done
+rm -f "$dir/logs/vm-7.current"
+sh "$vm" supervise 7 --id vm-7 >"$dir/sv.out" 2>&1 &
+sv=$!
+i=0
+until [ -s "$dir/logs/vm-7.current" ] || [ "$i" -gt 100 ]; do sleep 0.01; i=$((i + 1)); done
+args='status 7'
+expect 0 'status while running, with stale files of the same pid' 'running'
+wait "$sv"
+recorded 0 'a new run with stale files of the same pid'
+pid=$(cat "$dir/logs/vm-7.current")
+if [ -e "$dir/logs/vm-7.$pid.stopped" ]; then
+	echo "FAIL: a stale stop mark is left for the new run $pid" >&2
+	failed=1
+fi
 
 if [ "$failed" -ne 0 ]; then
 	exit 1

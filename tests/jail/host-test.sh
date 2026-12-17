@@ -116,6 +116,9 @@ posture() {
 	size=$(size_of "$here/disks/vm-$pn.ext4")
 	lim=$(awk '/^Max file size/ { print $4, $5 }' "/proc/$pp/limits")
 	check "vm-$pn: Max file size is the disk's size, $size ($lim)" [ "$lim" = "$size $size" ]
+	# This cannot fail through vm.sh alone: POSIX gives a background
+	# command /dev/null as stdin when job control is off. It still guards
+	# against a later change that hands Firecracker another stdin.
 	check "vm-$pn: stdin is /dev/null" [ "$(readlink "/proc/$pp/fd/0")" = /dev/null ]
 	# What Firecracker itself sees, in its own mount namespace.
 	line=$(mount_opts "/proc/$pp/mountinfo" /)
@@ -249,7 +252,6 @@ verdict "vm-2: stop, nothing left"
 echo "== 5. 20 jails (Firecracker waits on its API)"
 used() { df -k "$1" | tail -n 1 | awk '{ print $(NF - 3) }'; }
 root0=$(used /)
-run0=$(used /run)
 info "df / before: $(df -k / | tail -n 1)"
 ok=1
 for n in $(seq 21 40); do
@@ -262,13 +264,13 @@ done
 [ -n "$ok" ]
 verdict "20 jails started, pids agree"
 root1=$(used /)
-run1=$(used /run)
 info "df / after: $(df -k / | tail -n 1)"
-info "used KiB: / $root0 -> $root1, /run $run0 -> $run1"
+info "used KiB: / $root0 -> $root1 (/run is on the same tmpfs)"
 # Each jail adds one empty folder to the root tmpfs, and a folder holds no
 # pages. 64 KiB covers anything else the Host may write in the meantime.
 check "df / grew by at most 64 KiB" [ $((root1 - root0)) -le 64 ]
-check "df /run grew by at most 64 KiB" [ $((run1 - run0)) -le 64 ]
+# Each tmpfs is capped at 16 MiB, so this only fails when a jail is full;
+# the used size printed below is the real number.
 ok=1
 for n in $(seq 21 40); do
 	[ "$(used "$base/vm-$n")" -lt 16384 ] || ok=
@@ -294,18 +296,18 @@ verdict "all 20 cleaned: no jail, mount or cgroup left"
 echo "== 6. Cleanup when parts are already gone"
 vm clean 3 && vm clean 3
 verdict "clean twice, when nothing was ever there"
-crash && umount -l "$base/vm-1"
+{ crash && umount -l "$base/vm-1"; } || fail "setup: a crash after umount"
 vm clean 1 && gone 1
 verdict "a crash after umount (jail folder and cgroup left): clean works"
-crash && umount -l "$base/vm-1" && rmdir "$base/vm-1"
+{ crash && umount -l "$base/vm-1" && rmdir "$base/vm-1"; } || fail "setup: a crash after rmdir of the jail"
 vm clean 1 && gone 1
 verdict "a crash after rmdir of the jail (cgroup left): clean works"
-crash && rmdir "$cgroups/vm-1"
+{ crash && rmdir "$cgroups/vm-1"; } || fail "setup: the cgroup gone"
 vm clean 1 && gone 1
 verdict "the cgroup gone, the jail still mounted: clean works"
 vm clean 1 && gone 1
 verdict "clean again right after"
-crash && umount -l "$base/vm-1" && touch "$base/vm-1/stray"
+{ crash && umount -l "$base/vm-1" && touch "$base/vm-1/stray"; } || fail "setup: a file in the unmounted jail folder"
 ! vm clean 1 && [ -d "$cgroups/vm-1" ]
 verdict "a real error stops the cleanup: a file in the unmounted jail folder fails clean, the cgroup stays"
 rm -f "$base/vm-1/stray"
