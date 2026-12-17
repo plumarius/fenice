@@ -300,9 +300,12 @@ judged_by    CONFIG_SYSVIPC
   an Intel IOMMU and the serial port (`tests/boot/run.sh`), and in the
   Proxmox test VM (q35, virtio-net, a virtio-scsi disk). For the Dell,
   `docs/research/laptop-hardware-check.md` and PLAN.md section 8: USB RTL8153
-  uplink on xHCI, Thunderbolt, no Wi-Fi, no battery, the CM246 chipset. The
-  repo has no full `lspci` of the Dell; claims that need one are marked
-  (for example that it has no EHCI controller).
+  uplink on xHCI, Thunderbolt, no Wi-Fi, no battery, the CM246 chipset.
+  An `lspci -nnk` and `lsusb` on the same laptop (taken under Proxmox on
+  2026-12-17) confirm this: two xHCI controllers (CM246 and the JHL6340),
+  no EHCI, no PCI network or Wi-Fi device, the RTL8153 (`0bda:8153`) as the
+  only USB device, a Toshiba XG6 NVMe disk, an AHCI controller with no disk,
+  Intel UHD 630 (`i915`) and an NVIDIA Quadro T1000.
 
 ## The listed options, by area
 
@@ -804,9 +807,10 @@ is turned on:
   functional needs that Kconfig does not state, such as `KVM_X86`, whose
   default is `KVM`.
 - **The Dell's hardware** is known from PLAN.md, the hardware check and
-  memory; there is no full `lspci` in the repo. The milestone 7b Hardware
-  report will give it. Until then the Dell rows for USB controllers and
-  input are marked medium or low.
+  one `lspci` taken under Proxmox (see Inputs). The judgments were made
+  before that `lspci`, so the Dell rows for USB controllers and input are
+  still marked medium or low. The milestone 7b Hardware report will give the
+  list as fenice sees it.
 - **dnsmasq and nft** are judged from what they do, not from their code in
   the image, since M02 adds them.
 - **Proposals with "low"** are the ones the maintainer should look at
