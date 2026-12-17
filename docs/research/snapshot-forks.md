@@ -1,7 +1,10 @@
 # Unique state for snapshot forks
 
-Date: 2026-12-16. Issues #125 (decisions 1, 2 and 5, and facts for 3 and
-6), #81 and #126. PLAN.md must have 12, section 3, decisions 9, 11 and 17,
+Date: 2026-12-16, updated 2026-12-17 for ADR 0013 (filters, NAT and
+conntrack in the root namespace), ADR 0014 (conntrack entries go with a
+VM), ADR 0015 (how `feniced` runs the jailer) and
+`docs/research/lab-verification.md`. Issues #125 (decisions 1, 2, 5 and 7,
+and facts for 3 and 6), #81 and #126. PLAN.md must have 12, section 3, decisions 9, 11 and 17,
 and section 9 (milestone 3c). THREAT_MODEL.md sections 1, 2, 5 and 6.
 
 ## Question
@@ -72,8 +75,10 @@ go1.27.0, because Go programs carry their own runtime. E2B was checked in
 - **Open connections are the most dangerous item.** Two forks that send on
   the same TLS or SSH connection use the same key with the same nonce
   sequence. The Host must drop them. Linux picks up a mid-stream TCP
-  connection by default (`nf_conntrack_tcp_loose=1`), so each fork's
-  namespace needs `nf_conntrack_tcp_loose=0` and `ct state invalid drop`.
+  connection by default (`nf_conntrack_tcp_loose=1`). ADR 0013 keeps all
+  conntrack in the root namespace, so the setting
+  `nf_conntrack_tcp_loose=0` and a `ct state invalid drop` rule belong
+  there, where they apply to every VM (section 3).
 - **E2B** gives every sandbox the same guest address in its own network
   namespace and NATs it to a unique Host address. After a resume, its guest
   agent sets the clock and thaws the workload, which it froze before the
@@ -86,14 +91,18 @@ Proposal, in short (section 5):
   no open UDP flows. After each fork, the Mac runs one step over SSH: check
   the reseed line, make a new SSH host key, set the hostname. Accept that
   the machine ID, `boot_id`, the MAC and the kernel layout stay the same.
-- **Decision 2:** each fork is a new VM with its own network namespace and
-  its own Mac-facing `/30`. Inside the namespace the guest keeps the
-  snapshot's address, and a 1:1 NAT maps it to the fork's address. Copies
-  cannot share one `/30`.
+- **Decision 2:** each fork is a new VM with its own short id, network
+  namespace and `/30` (ADR 0013). Inside its namespace the guest keeps the
+  snapshot's address. A stateless rewrite in the VM namespace, with no
+  conntrack, maps it to the fork's own address, so the root namespace sees
+  only the fork's address and ADR 0013's rules apply unchanged. Copies
+  cannot share one `/30`. Not yet run.
 - **Decision 5:** a reflink copy of the disk, taken while the VM is paused
   for the snapshot. Each fork and each reset gets a new reflink of that
   copy. The memory file stays read-only and is shared by all forks of the
-  snapshot.
+  snapshot. Because each jail is a 16 MiB tmpfs (ADR 0015), `feniced`
+  creates the snapshot files on the data partition and bind-mounts them
+  into the jail before `PUT /snapshot/create`.
 
 ## 1. VMGenID in Firecracker 1.18
 
@@ -270,7 +279,7 @@ ensuring de-duplication" (`snapshot-support.md` lines 616 to 621).
 | Kernel random generator | No, after the reseed | Host, automatically | VMGenID on each load |
 | SSH host key | Yes, on disk and in `sshd`'s memory | Guest, after resume | New key, then `systemctl reload ssh` (SIGHUP makes `sshd` re-exec and reload keys, `sshd.c` lines 514 to 525) |
 | MAC address | Yes | Nobody needs to | Saved in the device state (`devices/virtio/net/persist.rs` lines 28 and 101). `network_overrides` changes only `host_dev_name` (`vmm_config/snapshot.rs` lines 64 to 69). Each fork has its own namespace and TAP, so two forks never share a link |
-| Guest IP address | Yes, set at boot by `ip=` (decision 11) | Host, before resume | Keep it. A 1:1 NAT in the fork's namespace gives the fork its own Mac-facing address |
+| Guest IP address | Yes, set at boot by `ip=` (decision 11) | Host, before resume | Keep it. A stateless rewrite in the fork's VM namespace gives the fork its own address (section 3) |
 | Machine ID | Yes | Guest only, and only fully after a reboot | systemd caches it per process (`sd-id128.c` lines 127 to 140). Accept it |
 | Hostname | Yes | Guest, after resume | `hostnamectl hostname target-3` |
 | `boot_id` | Yes | Guest only, with a bind mount | Accept it |
@@ -285,9 +294,15 @@ Firecracker needs the disk files "set up and accessible" at the same paths
 file holds the ext4 state and the page cache of that disk. If the Host
 changes a file on the disk before the resume, the guest does not know it.
 It may serve the old file from its cache or overwrite the change. So the
-pre-boot setup of milestone 4 (host key, hostname and machine ID written
-with `debugfs`) cannot be used for forks. This is my reasoning, not a quote
-from Firecracker.
+pre-boot setup of milestone 4 (host key and machine ID written with
+`debugfs`) cannot be used for forks. This is my reasoning, not a quote
+from Firecracker. There is a second, security reason: a fork's disk was
+written by a guest, and the Host must never parse a file system a guest
+wrote (THREAT_MODEL.md section 1, #257).
+
+ADR 0015 makes the paths easy: every jail sees its disk at the same path
+inside its own jail root, so a fork's reflink copy is bind-mounted at the
+path the snapshot recorded.
 
 ### Network
 
@@ -297,29 +312,57 @@ namespace for this reason (`network-for-clones.md` lines 13 to 20 and 32 to
 62). The guest's address is in its memory, set by `ip=` at boot. The Host
 cannot reach the fork to change it before it has an address of its own.
 
-So the Host keeps the inner address and adds a 1:1 NAT in each fork's
-namespace. Firecracker's guide does the same with `iptables` (lines 106 to
-122 and 203 to 224). E2B does the same (section 4). Example, for a snapshot
-VM at `10.200.3.2` and a fork that the Mac reaches at `10.200.9.2`:
+So the Host keeps the inner address and translates it to the fork's own
+address. Firecracker's guide does this with a stateful `iptables` NAT in
+each clone's namespace (lines 106 to 122 and 203 to 224), and E2B does the
+same (section 4).
+
+fenice cannot copy that. ADR 0013 allows no `ct` and no NAT rule in a VM
+namespace, so that namespace registers no conntrack hooks; its rules test
+checks that `nf_conntrack_count` there stays 0. And the NAT cannot move to
+the root namespace: every fork has the same inner address, so the root
+cannot route to them by it.
+
+What fits ADR 0013 is a **stateless rewrite** in the fork's VM namespace,
+on the link to the root (`up0`). It rewrites the address in each packet and
+keeps no state. Example, for a snapshot VM at `10.200.3.2` and a fork with
+short id 9, which the Mac reaches at `10.200.9.2`:
 
 ```
-table ip fork_nat {
+table ip fenice_fork {
     chain pre {
-        type nat hook prerouting priority dstnat;
-        ip daddr 10.200.9.2 dnat to 10.200.3.2
+        type filter hook prerouting priority raw;
+        iifname "up0" ip daddr 10.200.9.2 ip daddr set 10.200.3.2
     }
     chain post {
-        type nat hook postrouting priority srcnat;
-        ip saddr 10.200.3.2 oifname "veth0" snat to 10.200.9.2
+        type filter hook postrouting priority raw;
+        oifname "up0" ip saddr 10.200.3.2 ip saddr set 10.200.9.2
     }
 }
 ```
 
-The connection log and the DNS log are per namespace, so they still belong
-to one fork. But the logged source address is the inner one, so the log must
-name the fork. Where this NAT sits next to the NAT to the uplink is the
-question of #188. A second NAT step means a second conntrack entry for each
-connection, the cost #188 already weighs.
+The fork's namespace is laid out as for any VM with short id 9 (`vf-9`,
+`up0`, route `10.200.9.0/30` in the root), except that `tap0` keeps the
+snapshot's gateway `10.200.3.1/30`, because the guest's route and ARP cache
+in the memory file point at it. dnsmasq listens on that inner gateway
+address; DNS from the guest to it never crosses `up0`, so it is not
+rewritten.
+
+What this gives:
+
+- The root namespace sees only `10.200.9.2`. ADR 0013's anti-spoof
+  element (`vm_src`), the per-VM chain, the `ct count` cap and the
+  connection log all work on the fork's own address. The log names the
+  fork with no extra work.
+- ADR 0014's conntrack deletion runs on the fork's own address when the
+  fork is deleted.
+- No second conntrack entry per connection: there is no conntrack in the
+  VM namespace.
+
+Not yet run: that `ip daddr set` and `ip saddr set` fix the IP and the
+TCP and UDP checksums (nftables marks an address rewrite as a change to
+the layer 4 pseudo-header), and that nothing else in the namespace needs
+state. A short lab run must show both before the ADR relies on this.
 
 ### Open connections
 
@@ -334,7 +377,7 @@ duplicated (Brooker et al., section 1.1).
 
 Firecracker says connections may not survive a restore
 (`snapshot-support.md` lines 56 to 61), but nothing stops the packets.
-With the 1:1 NAT, a fork's old connection leaves with the fork's new
+With the rewrite, a fork's old connection leaves with the fork's new
 address. The peer then answers with a reset, but the ciphertext has
 already crossed the internet. Linux conntrack accepts a mid-stream TCP
 segment as a new connection by default (`nf_conntrack_tcp_loose`, default
@@ -343,10 +386,18 @@ The setting is per network namespace (`nf_conntrack_proto_tcp.c` lines 907
 and 1640). With it off, a non-SYN segment gets no conntrack entry (lines 907
 to 909), so `ct state invalid drop` drops it (my reading).
 
+Under ADR 0013 the only conntrack is in the root namespace, so both go
+there: `nf_conntrack_tcp_loose=0` in the root, and `ct state invalid drop`
+in the root's `forward` chain before the per-VM chains. That changes every
+VM, not only forks: a TCP connection whose conntrack entry is gone (after
+a conntrack flush, or after ADR 0014's deletion) can no longer be picked
+up again; the guest must open a new one. The ADR for #125 must accept that
+for all VMs, or find another way to stop a fork's old segments.
+
 UDP has no such state. A QUIC or WireGuard flow from the snapshot looks new
 in every fork. So the Host must refuse a fork snapshot while the VM has UDP
 flows open, other than DNS to its gateway. The Host can see them in the
-VM's conntrack table.
+root namespace's conntrack table, by the VM's source address (ADR 0013).
 
 ### The clock
 
@@ -360,7 +411,11 @@ to 252). For a fork that jump is wanted: old timers fire, and old TCP
 connections time out. It also makes OpenSSL's 7-minute reseed rule fire on
 the next call, if the snapshot is older than that.
 
-After the load, chrony with the KVM PTP clock keeps the time right:
+After the load, chrony with the KVM PTP clock keeps the time right. One
+caveat from the lab (`lab-verification.md` section 11): in a nested VM
+`/dev/ptp0` was missing, and with a PHC as its only source
+`chrony.service` failed. What chrony does then is still open in #224; the
+fork clock depends on it.
 `refclock PHC /dev/ptp0 poll 3 dpoll -2 offset 0` (Firecracker `FAQ.md`
 line 168) and `makestep 1 -1` (chrony.conf `makestep`, `doc/chrony.conf.adoc`
 lines 1323 to 1335). The guest config has `CONFIG_PTP_1588_CLOCK_KVM=y`
@@ -422,8 +477,9 @@ lines 1323 to 1335). The guest config has `CONFIG_PTP_1588_CLOCK_KVM=y`
    programs that keep their own random state (OpenSSL, the Go runtime,
    chrony). It is a rule for the user, not something fenice can enforce.
 3. **`fenice snapshot` refuses** when the VM has open UDP flows other than
-   DNS to its gateway. Open TCP connections are allowed, because the fork's
-   namespace drops them (decision 2).
+   DNS to its gateway, read from the root's conntrack table by the VM's
+   address. Open TCP connections are allowed, because the root drops their
+   segments as `ct state invalid` (decision 2).
 4. **`fenice fork` loads with `clock_realtime: true`**, and the base image
    has chrony with the PHC reference and `makestep 1 -1`.
 5. **After each load, the Mac runs one step over SSH**, before the CLI
@@ -443,6 +499,9 @@ lines 1323 to 1335). The guest config has `CONFIG_PTP_1588_CLOCK_KVM=y`
    The Mac pins the printed key for `target-3` and drops the snapshot's key
    for it. The new key is made in the guest after the reseed, so the private
    key never leaves the fork.
+   This answers #125 decision 7: a fork gets its new host key inside the
+   guest, after the reseed, and the Host never runs its pre-boot step on a
+   fork's disk.
 6. **Accepted as the same in every fork:** the machine ID, `boot_id`, the
    MAC address, the kernel layout and `net_secret`. List them in the ADR.
    Delete `/var/lib/systemd/random-seed` over SSH before the snapshot, as
@@ -450,20 +509,23 @@ lines 1323 to 1335). The guest config has `CONFIG_PTP_1588_CLOCK_KVM=y`
 
 ### Decision 2: network per copy
 
-Each fork is a new VM with its own network namespace, its own TAP and its
-own Mac-facing `/30`, from the same pool as other VMs. Inside the namespace
-the guest keeps the snapshot's address. A 1:1 NAT maps it to the fork's
-address (example in section 3). In each fork's namespace (the table and
-chain names are examples):
+Each fork is a new VM with its own short id, uid (ADR 0015), network
+namespace, TAP and `/30`, from the same pool as other VMs. Inside the
+namespace the guest keeps the snapshot's address, and `tap0` keeps the
+snapshot's gateway. A stateless rewrite on `up0` maps the inner address to
+the fork's own address (example in section 3); the VM namespace still has
+no conntrack, as ADR 0013 requires. In the root namespace:
 
 ```
 sysctl -w net.netfilter.nf_conntrack_tcp_loose=0
-nft add rule inet fenice forward ct state invalid drop
+# in table inet fenice, chain forward, before the per-VM chains:
+ct state invalid drop
 ```
 
-Forks cannot reach each other or the original VM: they are in different
-namespaces, and the existing rules drop all VM-to-VM traffic. "Copies share
-one `/30`" is not possible, as section 3 explains. This depends on #188.
+Both apply to every VM (section 3). Forks cannot reach each other or the
+original VM: they are in different namespaces, and the existing rules drop
+all VM-to-VM traffic. "Copies share one `/30`" is not possible, as section
+3 explains. The rewrite is not yet run.
 
 ### Decision 5: disk
 
@@ -471,6 +533,14 @@ one `/30`" is not possible, as section 3 explains. This depends on #188.
   `fsync`s the disks, `snapshot-support.md` lines 279 to 284), then a
   reflink copy of the disk into the snapshot folder while the VM is still
   paused. The copy and the two snapshot files are read-only from then on.
+- Where Firecracker writes the snapshot: it creates both files itself
+  (`persist.rs` line 192, `OpenOptions::new().create(true)`), at paths
+  inside its jail. Under ADR 0015 the jail is a 16 MiB tmpfs, and the
+  jailer's `fsize` limit is the size of the largest disk. A memory file as
+  large as the guest's RAM fits neither. So `feniced` creates the two
+  files on the data partition, owned by the VM's uid, bind-mounts them into
+  the jail, and passes those paths; and `fsize` must be at least the
+  larger of the largest disk and the guest's memory size. Not yet run.
 - `fenice fork` and `fenice reset`: a new reflink of the snapshot's disk
   into the fork's jail, at the same path as before. The Host never writes
   into it before the resume (section 3).
@@ -480,7 +550,11 @@ one `/30`" is not possible, as section 3 explains. This depends on #188.
   snapshot is deleted only when no fork and no reset target needs it. This
   is different from #81, where the file is deleted after the one resume.
 - Sharing the file means that forks share physical pages until they write
-  to them. That is the same kind of sharing that KSM gives, which the
+  to them. Firecracker opens the memory file read-only on load
+  (`persist.rs` line 606, `File::open`), so one root-owned file, mode
+  0644, bind-mounted read-only into each fork's jail, works with one uid
+  per fork; no fork can reach another fork's jail. That is the same kind
+  of sharing that KSM gives, which the
   density research rejects for side channels. Here it is limited to the
   forks of one snapshot. A reflink copy of the memory file per fork avoids
   it, but then the forks do not share page cache, so each fork costs its full
@@ -535,15 +609,19 @@ VM, as #126 says.
 5. **An old TCP connection does not leave the Host.** Before the snapshot,
    the guest opens a TCP connection to a listener on the test VM's network
    and keeps it open. After the fork, both forks write to it. The listener
-   receives nothing from either fork, and the drop counter of
-   `ct state invalid drop` in each fork's namespace goes up.
-6. **A snapshot with an open UDP flow is refused.** With
+   receives nothing from either fork, and the counter of
+   `ct state invalid drop` in the root's `forward` chain goes up.
+6. **The rewrite keeps the VM namespace stateless.** In a fork's VM
+   namespace `nf_conntrack_count` stays 0 while the fork opens 100
+   connections (ADR 0013's test), and a TCP and a UDP exchange through the
+   rewrite reach the listener with valid checksums.
+7. **A snapshot with an open UDP flow is refused.** With
    `nc -u <host> 9999` running in the guest, `fenice snapshot` fails with a
    clear message.
-7. **A fork cannot reach another fork or the original.** From `target-1`,
+8. **A fork cannot reach another fork or the original.** From `target-1`,
    connections to `target-2`'s address and to the inner address fail (#126
    already lists this).
-8. **The fork's clock is right.** Right after the resume of a snapshot that
+9. **The fork's clock is right.** Right after the resume of a snapshot that
    is one hour old, `date +%s` in the fork is within 1 second of the Host's
    time.
 
@@ -560,6 +638,11 @@ decision 1 item 2 can be relaxed.
   the reseed uses the cycle counter and the VMGenID only.
 - That a non-SYN segment with no conntrack entry matches `ct state invalid`
   in nftables. This is my reading of `nf_conntrack_proto_tcp.c`.
+- That the stateless rewrite fixes the checksums and works in a VM
+  namespace with no conntrack hooks (section 3).
+- That `feniced` can pre-create the snapshot files on the data partition
+  and bind-mount them into the jail, and that Firecracker writes into them
+  (section 5, decision 5).
 - How long the reseed window is. Not measured.
 - That Debian's 6.12 kernel behaves the same. Only 6.18.67 was read.
 - How E2B's guest kernel handles VMGenID, and whether E2B does anything for
@@ -569,14 +652,18 @@ decision 1 item 2 can be relaxed.
 
 ## Follow-up issues
 
-1. `Fork network: 1:1 NAT and nf_conntrack_tcp_loose=0 per fork namespace`
-   (after #188).
+1. `Fork network: stateless address rewrite in the fork's VM namespace,
+   and nf_conntrack_tcp_loose=0 with ct state invalid drop in the root`
+   (a lab run first, then the ADR for #125).
 2. `fenice snapshot: refuse while the VM has open UDP flows`.
 3. `fenice fork: the post-fork step over SSH (reseed check, host key, hostname)`.
-4. `Guest kernel config check: CONFIG_VMGENID=y and CONFIG_VDSO_GETRANDOM=y`.
+4. Add `CONFIG_VDSO_GETRANDOM=y` to the guest rules of #223
+   (`CONFIG_VMGENID=y` is already there).
 5. `THREAT_MODEL.md: shared snapshot memory between forks, and state that stays the same in every fork`.
 6. Update #81: "restore exactly once" applies to suspend; fork and reset keep
    the snapshot files until no VM needs them.
+7. `fenice snapshot: write the snapshot files to the data partition through
+   bind mounts, and raise fsize to the guest memory size` (ADR 0015).
 
 ## Sources
 
