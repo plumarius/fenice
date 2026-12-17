@@ -11,8 +11,8 @@ everyone. In issues, pull requests and anywhere else the project meets:
 - No harassment, insults, or personal attacks.
 
 If someone is not excellent to you, or you see it happen to someone else,
-contact the maintainer privately. The contact details are on
-[their GitHub profile](https://github.com/agustingianni). Reports stay private.
+email the maintainer at
+[conduct@plumarius.dev](mailto:conduct@plumarius.dev). Reports stay private.
 
 The maintainer may edit or remove comments, close issues and pull requests,
 or block anyone who keeps breaking these rules.
