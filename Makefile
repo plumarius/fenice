@@ -19,7 +19,7 @@ LINT     = $(shell go tool -n -modfile=tools/golangci-lint/go.mod golangci-lint)
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check lint generate os toolchain toolchain-hash kernel-config test test-vm build-machine
+.PHONY: cli agent check check-linux lint generate os toolchain toolchain-hash kernel-config test test-vm build-machine
 
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh)
@@ -134,6 +134,13 @@ check:
 # the code that only Linux files use looks unused. No Go file is macOS only.
 lint:
 	GOOS=linux GOARCH=amd64 $(LINT) run ./...
+
+# The Go tests on a Linux VM with a stock Ubuntu kernel, also the ones that
+# need root, as CI runs them (scripts/check-linux). Runs on the Mac, and
+# needs linux_test_host and linux_test_key in the Site config. Not part of
+# make check: it needs the VM.
+check-linux:
+	scripts/check-linux
 
 build-machine:
 	scripts/build-machine $(BUILD_MACHINE)

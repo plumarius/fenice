@@ -53,6 +53,29 @@ for Linux and macOS, `go vet`, `go test`, and `golangci-lint` (`make lint`,
 pinned in `tools/golangci-lint/go.mod`). Go code is formatted with
 `gofmt` and `goimports`.
 
+On the Mac, `make check` cannot run the Linux-only Go tests: files with
+`//go:build linux` are not even built. `make check-linux` builds their test
+binaries on the Mac and runs them on an Ubuntu 24.04 x86-64 VM, the way CI
+does: every package as a user that is not root, then `internal/hardening`
+and `internal/boot` as root. It catches a stock kernel table entry that is
+wrong before CI does, in about 10 seconds. Run it before you push a change to
+Linux-only code. The VM is named in the Site config (`linux_test_host`,
+`linux_test_key`, see `docs/site.example.toml`). To make one on Proxmox
+from the Ubuntu 24.04 cloud image, with UEFI and the kernel flavor of the
+GitHub runners:
+
+```
+qm create 104 --name fenice-linux-tests --memory 1024 --cores 1 --cpu host \
+  --ostype l26 --bios ovmf --efidisk0 local-lvm:1,efitype=4m,pre-enrolled-keys=0 \
+  --net0 virtio,bridge=vmbr0 --scsihw virtio-scsi-single \
+  --scsi0 local-lvm:0,import-from=/var/lib/vz/template/iso/noble-server-cloudimg-amd64.img \
+  --ide2 local-lvm:cloudinit --boot order=scsi0 --serial0 socket --vga serial0 \
+  --ciuser goose --sshkeys fenice_linux_tests.pub --ipconfig0 ip=dhcp
+qm resize 104 scsi0 10G && qm start 104
+# then in the VM:
+sudo apt-get install -y linux-azure && sudo reboot
+```
+
 The image build runs in its own workflow, `Image`
 (`.github/workflows/image.yml`): `make os` and `make test` for `qemu-test`.
 It is slow, so it does not run on every pull request. It runs every Monday,

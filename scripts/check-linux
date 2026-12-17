@@ -1,0 +1,82 @@
+#!/bin/sh
+# Runs the Go tests on a Linux machine with a stock Ubuntu kernel, the way
+# CI runs them: every package as a user that is not root, then the tests of
+# internal/hardening and internal/boot that need root. On the Mac most of
+# these tests are not even built (//go:build linux), so before this a
+# mistake in them showed up only in CI, such as a proof that holds on the
+# stock kernel (TestEveryProofFailsOnAStockKernel).
+#
+# The machine comes from the Site config (docs/site.example.toml):
+#   linux_test_host  user@address of an Ubuntu 24.04 x86-64 VM; the user
+#                    needs sudo without a password
+#   linux_test_key   the ssh private key for it
+# CONTRIBUTING.md ("Checks") says how to make the VM.
+#
+# Usage: scripts/check-linux [site config]
+set -eu
+
+site=${1:-"$HOME/.config/fenice/site.toml"}
+[ -r "$site" ] || { echo "check-linux: no Site config at $site (docs/site.example.toml)" >&2; exit 1; }
+
+# One key = "value" per line, as tests/test-vm reads it.
+get() {
+	sed -n "s/^$1 *= *\"\(.*\)\"\$/\1/p" "$site" | tail -n 1
+}
+host=$(get linux_test_host)
+key=$(get linux_test_key)
+# shellcheck disable=SC2088 # a literal ~/ from the file, expanded here
+case $key in "~/"*) key=$HOME/${key#"~/"} ;; esac
+[ -n "$host" ] && [ -n "$key" ] || {
+	echo "check-linux: set linux_test_host and linux_test_key in $site" >&2
+	exit 1
+}
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# The source tree goes along: some tests read files next to them. Only
+# tracked files, so nothing git ignores (such as *.local.*) leaves the Mac.
+mkdir "$work/src" "$work/bin"
+git ls-files -z | xargs -0 tar -cf - | tar -xf - -C "$work/src"
+
+# One test binary per package that has tests, built here: the VM needs no Go.
+pkgs=$(GOOS=linux GOARCH=amd64 go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}} {{.Dir}}{{end}}' ./...)
+echo "$pkgs" | while read -r pkg dir; do
+	[ -n "$pkg" ] || continue
+	# The layer test runs go list, and the VM has no Go. It does not depend
+	# on the OS, and make check runs it on the Mac.
+	[ "$pkg" != github.com/plumarius/fenice/tests/layers ] || continue
+	rel=${dir#"$root"/}
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$work/bin/$(echo "$rel" | tr / _).test" "$pkg"
+	echo "$rel" >>"$work/bin/packages"
+done
+
+ssh_opts="-i $key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10"
+# shellcheck disable=SC2086 # ssh_opts is a list of options
+ssh $ssh_opts "$host" 'rm -rf ~/fenice-check && mkdir ~/fenice-check'
+# shellcheck disable=SC2086
+tar -C "$work" -czf - src bin | ssh $ssh_opts "$host" 'tar -C ~/fenice-check -xzf -'
+
+# The same steps as the check job in .github/workflows/ci.yml. CI=true is
+# what GitHub Actions sets: the stock kernel test then requires every proof
+# to fail here.
+# shellcheck disable=SC2086
+ssh $ssh_opts "$host" sh -eu <<'EOF'
+cd ~/fenice-check
+sudo modprobe -a msr cpuid binfmt_misc sit ip_tables pcmcia_core msdos
+status=0
+while read -r rel; do
+	t=$PWD/bin/$(echo "$rel" | tr / _).test
+	echo "== $rel"
+	(cd "src/$rel" && CI=true "$t" -test.count=1 </dev/null) || status=1
+done <bin/packages
+echo "== internal/hardening as root"
+(cd src/internal/hardening && sudo CI=true ../../../bin/internal_hardening.test \
+	-test.run 'DropsEveryPrivilege|Stock' -test.count=1 </dev/null) || status=1
+echo "== internal/boot as root"
+(cd src/internal/boot && sudo ../../../bin/internal_boot.test -test.count=1 </dev/null) || status=1
+exit "$status"
+EOF
+echo "check-linux: ok"
