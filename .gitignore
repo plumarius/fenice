@@ -1,3 +1,6 @@
+# Business notes. The repo is public; they stay on the owner's machine.
+/private/
+
 # Facts about one home network. Never commit.
 *.local.md
 *.local.toml
