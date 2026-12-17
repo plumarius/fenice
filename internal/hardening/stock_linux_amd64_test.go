@@ -175,6 +175,9 @@ var stock = map[string]string{
 	// loads, so the tuple without ports gives EINVAL.
 	"ctnetlink get UDP-Lite tuple without ports as root -> ENOENT": "fails",
 	"nft add flowtable as root -> ENOENT":                          "fails",
+	// Ubuntu builds the syslog logger as a module, nf_log_syslog, and the
+	// kernel loads it on request, so root adds the rule.
+	"nft log rule without group as root -> ENOENT": "fails",
 	// Ubuntu builds SCTP tracking into the nf_conntrack module, and CI loads
 	// it, so the sctp sysctls are there.
 	"/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established -> ENOENT": "fails",

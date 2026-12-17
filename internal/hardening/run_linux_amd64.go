@@ -154,6 +154,9 @@ var run = map[string]try{
 	"RTM_NEWLINK kind vxlan as root -> EOPNOTSUPP":                 {asRoot, tryNewLink("vxlan")},
 	"RTM_NEWLINK kind geneve as root -> EOPNOTSUPP":                {asRoot, tryNewLink("geneve")},
 	"RTM_NEWLINK kind bridge as root -> EOPNOTSUPP":                {asRoot, tryNewLink("bridge")},
+	// NF_LOG_ARP, NF_LOG_IPV4 and NF_LOG_IPV6 each select NF_LOG_SYSLOG, so
+	// with any of them on the syslog logger is there and the rule loads.
+	"nft log rule without group as root -> ENOENT": {asRoot, trySyslogLog},
 }
 
 // System call numbers that the syscall package lacks, from the kernel's

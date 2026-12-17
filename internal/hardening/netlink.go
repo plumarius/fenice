@@ -37,9 +37,21 @@ const (
 	nfprotoIPv4   = 2  // NFPROTO_IPV4
 
 	nftMsgNewTable     = 0  // NFT_MSG_NEWTABLE
+	nftMsgNewChain     = 3  // NFT_MSG_NEWCHAIN
+	nftMsgNewRule      = 6  // NFT_MSG_NEWRULE
 	nftMsgNewObj       = 18 // NFT_MSG_NEWOBJ
 	nftMsgNewFlowtable = 22 // NFT_MSG_NEWFLOWTABLE
 	nftaTableName      = 1  // NFTA_TABLE_NAME
+	nftaChainTable     = 1  // NFTA_CHAIN_TABLE
+	nftaChainName      = 3  // NFTA_CHAIN_NAME
+	nftaRuleTable      = 1  // NFTA_RULE_TABLE
+	nftaRuleChain      = 2  // NFTA_RULE_CHAIN
+	nftaRuleExprs      = 4  // NFTA_RULE_EXPRESSIONS
+	nftaListElem       = 1  // NFTA_LIST_ELEM
+	nftaExprName       = 1  // NFTA_EXPR_NAME
+	nftaExprData       = 2  // NFTA_EXPR_DATA
+	nftaLogGroup       = 1  // NFTA_LOG_GROUP
+	nftaLogPrefix      = 2  // NFTA_LOG_PREFIX
 	nftaObjTable       = 1  // NFTA_OBJ_TABLE
 	nftaObjName        = 2  // NFTA_OBJ_NAME
 	nftaObjType        = 3  // NFTA_OBJ_TYPE
@@ -145,6 +157,33 @@ func nftNew(msg uint16, seq uint32, attrs ...[]byte) []byte {
 // nftNewTable adds the table nftProofTable.
 func nftNewTable(seq uint32) []byte {
 	return nftNew(nftMsgNewTable, seq, nlAttr(nftaTableName, nlString(nftProofTable)))
+}
+
+// nftNewChain adds the regular chain "c", with no hook, to nftProofTable,
+// as `nft add chain inet fenice-proof c` does.
+func nftNewChain(seq uint32) []byte {
+	return nftNew(nftMsgNewChain, seq,
+		nlAttr(nftaChainTable, nlString(nftProofTable)),
+		nlAttr(nftaChainName, nlString("c")))
+}
+
+// nftNewLogRule adds a rule with one log expression to the chain "c" of
+// nftProofTable. With group, it is `log group 1 prefix "proof "`; without,
+// `log prefix "proof "`. The kernel reads the group in network byte order.
+// The rule has no level: nft_log_init takes the default, warning.
+func nftNewLogRule(seq uint32, group bool) []byte {
+	var data [][]byte
+	if group {
+		data = append(data, nlAttr(nftaLogGroup, be16(1)))
+	}
+	data = append(data, nlAttr(nftaLogPrefix, nlString("proof ")))
+	return nftNew(nftMsgNewRule, seq,
+		nlAttr(nftaRuleTable, nlString(nftProofTable)),
+		nlAttr(nftaRuleChain, nlString("c")),
+		nlAttr(nftaRuleExprs|nlaFNested,
+			nlAttr(nftaListElem|nlaFNested,
+				nlAttr(nftaExprName, nlString("log")),
+				nlAttr(nftaExprData|nlaFNested, data...))))
 }
 
 // nftNewCTHelper adds a ct helper object to nftProofTable, as
