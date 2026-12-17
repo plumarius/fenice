@@ -61,6 +61,20 @@ const (
 	nftaFlowHookNum    = 1  // NFTA_FLOWTABLE_HOOK_NUM
 	nftaFlowHookPrio   = 2  // NFTA_FLOWTABLE_HOOK_PRIORITY
 	nfNetdevIngress    = 0  // NF_NETDEV_INGRESS
+
+	nfnlSubsysCT    = 1   // NFNL_SUBSYS_CTNETLINK
+	ipctnlMsgCTGet  = 1   // IPCTNL_MSG_CT_GET
+	afInet          = 2   // AF_INET
+	ctaTupleOrig    = 1   // CTA_TUPLE_ORIG
+	ctaTupleIP      = 1   // CTA_TUPLE_IP
+	ctaTupleProto   = 2   // CTA_TUPLE_PROTO
+	ctaIPv4Src      = 1   // CTA_IP_V4_SRC
+	ctaIPv4Dst      = 2   // CTA_IP_V4_DST
+	ctaProtoNum     = 1   // CTA_PROTO_NUM
+	ctaProtoSrcPort = 2   // CTA_PROTO_SRC_PORT
+	ctaProtoDstPort = 3   // CTA_PROTO_DST_PORT
+	ipprotoUDP      = 17  // IPPROTO_UDP
+	ipprotoUDPLite  = 136 // IPPROTO_UDPLITE
 )
 
 // nftProofTable is the inet table that the nftables proofs add, each in a
@@ -176,6 +190,27 @@ func nftNewFlowtable(seq uint32) []byte {
 		nlAttr(nftaFlowtableHook|nlaFNested,
 			nlAttr(nftaFlowHookNum, be32(nfNetdevIngress)),
 			nlAttr(nftaFlowHookPrio, be32(0))))
+}
+
+// ctGetTuple asks ctnetlink for the conntrack entry of the IPv4 tuple
+// 192.0.2.1 -> 192.0.2.2 with protocol proto, as `conntrack -G` does.
+// With ports, the source port is 5000 and the destination port 5001;
+// without, the tuple has no port attributes. The addresses are from
+// TEST-NET-1, so no entry has them.
+func ctGetTuple(seq uint32, proto uint8, ports bool) []byte {
+	protoAttrs := [][]byte{nlAttr(ctaProtoNum, []byte{proto})}
+	if ports {
+		protoAttrs = append(protoAttrs,
+			nlAttr(ctaProtoSrcPort, be16(5000)),
+			nlAttr(ctaProtoDstPort, be16(5001)))
+	}
+	return nlMsg(nfnlSubsysCT<<8|ipctnlMsgCTGet, nlmFRequest|nlmFAck, seq,
+		nfGenMsg(afInet, 0),
+		nlAttr(ctaTupleOrig|nlaFNested,
+			nlAttr(ctaTupleIP|nlaFNested,
+				nlAttr(ctaIPv4Src, []byte{192, 0, 2, 1}),
+				nlAttr(ctaIPv4Dst, []byte{192, 0, 2, 2})),
+			nlAttr(ctaTupleProto|nlaFNested, protoAttrs...)))
 }
 
 // rtNewLink creates a link of kind, with a name the kernel picks, as

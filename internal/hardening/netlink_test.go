@@ -87,6 +87,56 @@ func TestNftNewCTExpect(t *testing.T) {
 	}
 }
 
+func TestCtGetTuple(t *testing.T) {
+	header := func(length, seq byte) []byte {
+		// struct nlmsghdr: NFNL_SUBSYS_CTNETLINK<<8 | IPCTNL_MSG_CT_GET,
+		// flags REQUEST|ACK.
+		return []byte{length, 0, 0, 0, 1, 1, 0x05, 0, seq, 0, 0, 0, 0, 0, 0, 0}
+	}
+	ip := join(
+		// CTA_TUPLE_IP, nested: CTA_IP_V4_SRC and CTA_IP_V4_DST.
+		[]byte{20, 0, 1, 0x80},
+		[]byte{8, 0, 1, 0, 192, 0, 2, 1},
+		[]byte{8, 0, 2, 0, 192, 0, 2, 2},
+	)
+	tests := []struct {
+		name string
+		got  []byte
+		want []byte
+	}{
+		{"UDP-Lite without ports", ctGetTuple(2, ipprotoUDPLite, false), join(
+			header(56, 2),
+			// struct nfgenmsg: AF_INET, version 0, res_id 0.
+			[]byte{2, 0, 0, 0},
+			// CTA_TUPLE_ORIG, nested, length 36.
+			[]byte{36, 0, 1, 0x80},
+			ip,
+			// CTA_TUPLE_PROTO, nested: CTA_PROTO_NUM 136, padded.
+			[]byte{12, 0, 2, 0x80},
+			[]byte{5, 0, 1, 0, 136, 0, 0, 0},
+		)},
+		{"UDP with ports", ctGetTuple(1, ipprotoUDP, true), join(
+			header(72, 1),
+			[]byte{2, 0, 0, 0},
+			[]byte{52, 0, 1, 0x80},
+			ip,
+			// CTA_TUPLE_PROTO: CTA_PROTO_NUM 17, then CTA_PROTO_SRC_PORT 5000
+			// and CTA_PROTO_DST_PORT 5001, big-endian u16s, padded.
+			[]byte{28, 0, 2, 0x80},
+			[]byte{5, 0, 1, 0, 17, 0, 0, 0},
+			[]byte{6, 0, 2, 0, 0x13, 0x88, 0, 0},
+			[]byte{6, 0, 3, 0, 0x13, 0x89, 0, 0},
+		)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !bytes.Equal(tt.got, tt.want) {
+				t.Errorf("got  % x\nwant % x", tt.got, tt.want)
+			}
+		})
+	}
+}
+
 func TestNftNewFlowtable(t *testing.T) {
 	want := join(
 		// struct nlmsghdr: length 68, NFT_MSG_NEWFLOWTABLE, flags

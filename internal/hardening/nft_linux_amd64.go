@@ -137,3 +137,26 @@ func tryNewLink(kind string) func() error {
 		return wantErrno(errnoOf(errno), syscall.EOPNOTSUPP)
 	}
 }
+
+// tryUDPLiteTuple asks ctnetlink for a UDP-Lite entry with a tuple that has
+// no ports. With UDP-Lite tracking on, ctnetlink_parse_tuple_proto hands
+// the tuple to the UDP-Lite tracker, whose nf_ct_port_nlattr_to_tuple
+// wants both ports and gives EINVAL. With it off, the generic tracker
+// reads no ports, so the lookup runs and finds no entry: ENOENT. The
+// control asks for a UDP tuple with both ports, which must find no entry
+// either; that shows the request is well formed. The request only reads,
+// so it runs in the Host's own network namespace.
+func tryUDPLiteTuple() error {
+	errno, err := nlTalk(syscall.NETLINK_NETFILTER, ctGetTuple(1, ipprotoUDP, true), 1)
+	if err == nil && errno != syscall.ENOENT {
+		err = fmt.Errorf("got %v, want ENOENT", errnoOf(errno))
+	}
+	if err != nil {
+		return fmt.Errorf("control: UDP tuple: %w", err)
+	}
+	errno, err = nlTalk(syscall.NETLINK_NETFILTER, ctGetTuple(2, ipprotoUDPLite, false), 2)
+	if err != nil {
+		return err
+	}
+	return wantErrno(errnoOf(errno), syscall.ENOENT)
+}

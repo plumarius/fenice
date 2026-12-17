@@ -145,14 +145,15 @@ var run = map[string]try{
 	"/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established -> ENOENT": {inInit,
 		tryGone("/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established",
 			"/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_established")},
-	"nft add flowtable as root -> ENOENT":            {asRoot, tryFlowtable},
-	"RTM_NEWLINK kind macvlan as root -> EOPNOTSUPP": {asRoot, tryNewLink("macvlan")},
-	"RTM_NEWLINK kind macvtap as root -> EOPNOTSUPP": {asRoot, tryNewLink("macvtap")},
-	"RTM_NEWLINK kind ipvlan as root -> EOPNOTSUPP":  {asRoot, tryNewLink("ipvlan")},
-	"RTM_NEWLINK kind vlan as root -> EOPNOTSUPP":    {asRoot, tryNewLink("vlan")},
-	"RTM_NEWLINK kind vxlan as root -> EOPNOTSUPP":   {asRoot, tryNewLink("vxlan")},
-	"RTM_NEWLINK kind geneve as root -> EOPNOTSUPP":  {asRoot, tryNewLink("geneve")},
-	"RTM_NEWLINK kind bridge as root -> EOPNOTSUPP":  {asRoot, tryNewLink("bridge")},
+	"ctnetlink get UDP-Lite tuple without ports as root -> ENOENT": {asRoot, tryUDPLiteTuple},
+	"nft add flowtable as root -> ENOENT":                          {asRoot, tryFlowtable},
+	"RTM_NEWLINK kind macvlan as root -> EOPNOTSUPP":               {asRoot, tryNewLink("macvlan")},
+	"RTM_NEWLINK kind macvtap as root -> EOPNOTSUPP":               {asRoot, tryNewLink("macvtap")},
+	"RTM_NEWLINK kind ipvlan as root -> EOPNOTSUPP":                {asRoot, tryNewLink("ipvlan")},
+	"RTM_NEWLINK kind vlan as root -> EOPNOTSUPP":                  {asRoot, tryNewLink("vlan")},
+	"RTM_NEWLINK kind vxlan as root -> EOPNOTSUPP":                 {asRoot, tryNewLink("vxlan")},
+	"RTM_NEWLINK kind geneve as root -> EOPNOTSUPP":                {asRoot, tryNewLink("geneve")},
+	"RTM_NEWLINK kind bridge as root -> EOPNOTSUPP":                {asRoot, tryNewLink("bridge")},
 }
 
 // System call numbers that the syscall package lacks, from the kernel's
