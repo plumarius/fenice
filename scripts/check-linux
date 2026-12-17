@@ -39,7 +39,9 @@ trap 'rm -rf "$work"' EXIT
 # The source tree goes along: some tests read files next to them. Only
 # tracked files, so nothing git ignores (such as *.local.*) leaves the Mac.
 mkdir "$work/src" "$work/bin"
-git ls-files -z | xargs -0 tar -cf - | tar -xf - -C "$work/src"
+# --no-xattrs: tar on the Mac would add macOS attributes, such as
+# com.apple.provenance, and tar in the VM prints a warning for each one.
+git ls-files -z | xargs -0 tar --no-xattrs -cf - | tar -xf - -C "$work/src"
 
 # One test binary per package that has tests, built here: the VM needs no Go.
 pkgs=$(GOOS=linux GOARCH=amd64 go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}} {{.Dir}}{{end}}' ./...)
@@ -57,7 +59,7 @@ ssh_opts="-i $key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10"
 # shellcheck disable=SC2086 # ssh_opts is a list of options
 ssh $ssh_opts "$host" 'rm -rf ~/fenice-check && mkdir ~/fenice-check'
 # shellcheck disable=SC2086
-tar -C "$work" -czf - src bin | ssh $ssh_opts "$host" 'tar -C ~/fenice-check -xzf -'
+tar --no-xattrs -C "$work" -czf - src bin | ssh $ssh_opts "$host" 'tar -C ~/fenice-check -xzf -'
 
 # The same steps as the check job in .github/workflows/ci.yml. CI=true is
 # what GitHub Actions sets: the stock kernel test then requires every proof
