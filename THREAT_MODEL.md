@@ -159,10 +159,8 @@ lists exactly what to revoke for a VM.
 
 ## 6. What a stolen laptop exposes
 
-- Every VM disk in plain text, and with it every secret in section 5 for
-  every VM. Disk encryption is not in v1; this is a known gap.
-- The restic password, so the thief can read the backups (not delete them:
-  the server on the NAS is append-only).
+- Not the VM disks, the database or the restic password: the data
+  partition is encrypted, and only the Mac holds its key (ADR 0019).
 - The Host's TLS key. Replace it by enrolling a new Host.
 
 What to do: revoke every VM's secrets (the list from `fenice`), change the
@@ -246,7 +244,6 @@ alone) and question 5 (commits stay "Verified" after their key is removed).
 
 ## Known gaps in v1
 
-- No disk encryption for the VM data partition.
 - Secure Boot is off until milestone 10.
 - Outgoing traffic is open and only logged.
 - No offsite backup copy.

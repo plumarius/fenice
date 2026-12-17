@@ -130,7 +130,6 @@ about to expire, low disk space, an update waiting for confirmation.
   (decision 30) is where these go later.
 - An offsite backup copy.
 - Access from outside the home network, until milestone 12 (ADR 0016).
-- Disk encryption for the VM data partition.
 - A web UI, more than one host, live migration, GPU passthrough.
 
 ### Done means these tests pass
@@ -250,9 +249,9 @@ column names the ADR in `docs/adr/`, or the milestone that will write it.
   removed; commits it already signed stay "Verified"), and its Claude login
   (it can be signed out alone on claude.ai). `fenice` lists exactly what to
   revoke for a VM.
-- **What a stolen laptop exposes:** every VM disk in plain text, the restic
-  password, and the host's TLS key. Disk encryption is not in v1; this is a
-  known gap.
+- **What a stolen laptop exposes:** the host's TLS key. The data partition,
+  with every VM disk and the restic password, is encrypted, and the Mac
+  holds its key (ADR 0019).
 - **Resource abuse:** a guest cannot grow host memory (capped, rate-limited
   logs on the data partition, bounded serial output) or fill the disk past
   the free-space floor.
@@ -471,11 +470,11 @@ milestone 7b. The install in milestone 8 goes onto a
 | 4 | **Images, storage and Mac access.** Base image build and upload (`fenice image push`, `fenice image list`), XFS reflink clones with a per-VM disk size, pre-boot setup (authorized key, host key, a fresh `/etc/machine-id`; the hostname comes from `ip=`) written into the fresh clone without mounting it (`debugfs` or `e2tools`), so the host never mounts a guest filesystem; Base images come only from the build recipe, never from a captured VM disk, and pre-boot setup never runs on a disk a guest has used (THREAT_MODEL.md section 1), `Writeback`, the `Sync` IO engine and `"discard": true`, free-space floor, capped logs, autostart. `~/.ssh/config.d/fenice` with pinned host keys and no forwarding, `fenice proxy` (ADR 0020), `fenice host logs`, DHCP reservations for the Mac and the host (#48). The `Async` (io_uring) engine is not used: in 1.18 it is a developer preview, it does not support discard, its workers run outside the jailer's cgroup, and the Host kernel has no io_uring | A VM survives a host reboot; `fenice create` then `ssh` works; the flood part of the isolation test passes (test VM). The 5-second target is measured on the laptop in milestone 8 |
 | 5 | **Coding features (`--repo`).** The dev setup script (CI runs it twice), the token flow over SSH and `fenice token`, signing keys per VM, Claude `/login` and its expiry in `list`, questions 4, 5 and 9, a command that lists what to revoke for a VM, code-server as an option (designed first; it gets its own certificate, never one issued by a VM's CA) | The dev setup script finishes in under 10 minutes and a second run changes nothing; a commit from the VM shows "Verified"; `fenice delete` removes the signing key; the isolation test still passes (test VM) |
 | 6 | **Backups.** rest-server container on the NAS (append-only, private repos, TLS), or a locked bucket (ADR 0021), question 6, restic password from the Mac, nightly pause, reflink, resume and restic, the spec in each backup, weekly `restic check --read-data-subset`, `backup` and `restore`, `--keep-within` prune on the NAS, prune tested on a real-size repository | The restore-after-host-loss test passes (test VM) |
-| 7 | **Host updates.** Release workflow (release-please, host image, CLI binaries, SHA-256 sums, SBOM, `legal-info`, attestations). Disk layout and a provisioning tool (two EFI partitions, the data partition, slot A written). `BootNext`, `fenice host update` and `confirm`, 10-minute confirmation window, the reboot after a panic, watchdog, database copy before migrations, image signature and attestation checks | The four update tests pass, automated (Mac, QEMU+OVMF) |
+| 7 | **Host updates.** Release workflow (release-please, host image, CLI binaries, SHA-256 sums, SBOM, `legal-info`, attestations). Disk layout and a provisioning tool (two EFI partitions, the data partition encrypted from the start as ADR 0019 says, slot A written). `BootNext`, `fenice host update` and `confirm`, 10-minute confirmation window, the reboot after a panic, watchdog, database copy before migrations, image signature and attestation checks | The four update tests pass, automated (Mac, QEMU+OVMF) |
 | 7b | **Rescue image and generated Boards** (ADR 0009). `# CONFIG_MODULES is not set` in the rules. The Hardware report and `fenice-probe`, first run read-only on the Proxmox install of the laptop, with that report kept as research input. The Rescue image kernel config and its module map. `make board-config`, with several reports per Board, and the Host firmware package. The Rescue image: the same kernel source with Debian's config, drivers as modules, an erofs root, the probe by default and a rescue shell on a key press. `qemu-test` generated from a probe in QEMU, and CI that generates every Board again | CI generates `qemu-test` from the Rescue image and finds no difference (CI runner); the full probe, KVM check included, passes in the test VM |
 | 8 | **Laptop and install.** the first boot of the Rescue image (milestone 7b) on the laptop, the Dell Board generated from its Hardware report and compared with the hand-written one, vzdump backups of the old VMs on the NAS, the new NVMe disk installed with the provisioning tool, the old disk kept aside. Then every test of section 2 on the laptop, including the power pull and the uplink unplug | The rescue image boots and can read the data partition; every test in section 2 except the 30-day run passes (laptop) |
 | 9 | **Switch over.** Check that the decision 22 rules are in place before any VM gets a token for the fenice repository. Push the work in the old VMs to GitHub, then create the project VMs on the new host | Project VMs run on the new host |
-| 10 | **Hardening.** Secure Boot with own keys; logs to the NAS (designed first); weekly CVE report; scheduled kernel point-release rebuilds; reproducible builds (two builds, same output); an ADR for disk encryption | The 30-day test passes, counted from a start date written in its issue (laptop) |
+| 10 | **Hardening.** Secure Boot with own keys; logs to the NAS (designed first); weekly CVE report; scheduled kernel point-release rebuilds; reproducible builds (two builds, same output) | The 30-day test passes, counted from a start date written in its issue (laptop) |
 | 11 | **Agent access.** For an agent on the Mac that drives VMs (`docs/research/agent-sandbox-interfaces.md`, #148): THREAT_MODEL.md section 2 for an agent that reads VM output (#182), `fenice exec` and `fenice cp` with `--json` (#183), scoped client keys that allow some calls on some VMs, with an ADR (#184), `fenice mcp`, a stdio MCP server (#185), and a fenice backend for `defending-code-reference-harness` (#186). Needs milestones 3b and 4 | An agent on the Mac creates, runs and deletes VMs through `fenice mcp` with a scoped client key, and cannot touch a VM that key did not create (test VM) |
 | 12 | **Cloud: AWS** (ADR 0016). The `aws-nitro` Board, `fenice host create --cloud aws` from the Mac with the user's own credentials, access from the Mac through `feniced` (ADR 0020), backups to a versioned bucket, the rollback fallback where `BootNext` is lost, and the isolation test against the platform addresses. Needs disk encryption (ADR 0019), the VM prefix setting (ADR 0017) and `fenice proxy` (ADR 0020) | Every condition of ADR 0016 holds on an AWS instance (AWS) |
 | later | Windows on Cloud Hypervisor; a guest agent (application-consistent backups); offsite backups; Hetzner and OVHcloud dedicated servers, then Google Cloud (ADR 0016); RAUC; UKI and TPM; more than one host | |
@@ -543,5 +542,5 @@ Speed and efficiency work is spread over these milestones. Its research, and the
   fix. GDS (Downfall) shows as "Vulnerable" under Proxmox, for a reason not
   yet known. The fallback is SMT off (ADR 0010).
 - **USB network adapter.** Less reliable than built-in Ethernet. Keep a spare.
-- **No offsite backup and no disk encryption in v1.**
+- **No offsite backup in v1.**
 - **A compromised VM keeps its secrets** until you revoke them by hand.
