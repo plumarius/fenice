@@ -4,6 +4,9 @@
 #   CONFIG_X=value            the config must have exactly this line
 #   # CONFIG_X is not set     the config must not set CONFIG_X
 #
+# A line that is almost a "not set" rule, such as "#CONFIG_X is not set", is
+# rejected, not ignored as a comment.
+#
 # A fragment says what we ask for; a rule says what must be true at the end,
 # also for options that come from the arch default config or from Buildroot.
 # Every rule has a reason.
