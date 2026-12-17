@@ -115,6 +115,13 @@ var stock = map[string]string{
 	"/sys/class/cpuid -> ENOENT":             "fails",
 	"/proc/filesystems lists no binfmt_misc": "fails",
 	"/sys/class/net/sit0 -> ENOENT":          "fails",
+	// Ubuntu has userfaultfd and KSM: userfaultfd gives EINVAL (the
+	// unknown flags), and madvise gives 0.
+	"userfaultfd -> ENOSYS":            "fails",
+	"madvise MADV_MERGEABLE -> EINVAL": "fails",
+	// Ubuntu builds nitro_enclaves as a module, and CI loads it: the driver
+	// registers with the PCI bus without the AWS device.
+	"/sys/bus/pci/drivers/nitro_enclaves -> ENOENT": "fails",
 	// Ubuntu has kprobes, and CI loads pcmcia_core, the PC Card core.
 	"/proc/sys/debug/kprobes-optimization -> ENOENT": "fails",
 	"/sys/class/pcmcia_socket -> ENOENT":             "fails",

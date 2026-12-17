@@ -51,6 +51,12 @@ var run = map[string]try{
 	"cachestat -> ENOSYS":       {inInit, tryNoSyscall(sysCachestat, ^uintptr(0), 0, 0)},
 	"modify_ldt -> ENOSYS":      {inInit, tryNoSyscall(syscall.SYS_MODIFY_LDT, 0, 0, 0)},
 	"iopl(3) as root -> ENOSYS": {asRoot, tryNoSyscall(syscall.SYS_IOPL, 3)},
+	// All flags include UFFD_USER_MODE_ONLY, so a kernel that has the call
+	// passes the permission check, refuses the unknown flags with EINVAL,
+	// and makes no fd.
+	"userfaultfd -> ENOSYS": {inInit, tryNoSyscall(sysUserfaultfd, ^uintptr(0))},
+	// In a child: a kernel with KSM would add the process to its list.
+	"madvise MADV_MERGEABLE -> EINVAL": {asRoot, tryMadviseMergeable},
 	// class msr and cpuid are the drivers of /dev/cpu/*/msr and cpuid; mem
 	// (/dev/null and others) is always there.
 	"/sys/class/msr -> ENOENT":                                {inInit, tryGone("/sys/class/msr", "/sys/class/mem")},
@@ -73,7 +79,11 @@ var run = map[string]try{
 		tryGone("/proc/sys/debug/kprobes-optimization", "/proc/sys/kernel/panic")},
 	// The class of PC Card sockets, which pcmcia_core registers at boot, with
 	// or without a socket (drivers/pcmcia/cs.c).
-	"/sys/class/pcmcia_socket -> ENOENT":                        {inInit, tryGone("/sys/class/pcmcia_socket", "/sys/class/mem")},
+	"/sys/class/pcmcia_socket -> ENOENT": {inInit, tryGone("/sys/class/pcmcia_socket", "/sys/class/mem")},
+	// The Nitro Enclaves driver registers with the PCI bus at boot on any
+	// machine, while /dev/nitro_enclaves appears only with AWS hardware.
+	"/sys/bus/pci/drivers/nitro_enclaves -> ENOENT": {inInit,
+		tryGone("/sys/bus/pci/drivers/nitro_enclaves", "/sys/bus/pci/drivers")},
 	"open a mounted loop device for writing as root -> EBUSY":   {asRoot, tryWriteMounted},
 	"active security modules are capability, lockdown and yama": {inInit, tryLSMs},
 	// The perf PMU for kprobes, which KPROBE_EVENTS in the FTRACE menu adds.

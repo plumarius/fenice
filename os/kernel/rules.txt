@@ -113,6 +113,14 @@ CONFIG_CGROUP_PIDS=y
 # Nothing on the host uses BPF: the jailer does not, and we use no cgroup v2
 # device control. With BPF_SYSCALL off, CGROUP_BPF stays off too.
 # CONFIG_BPF_SYSCALL is not set
+# cpu.max for VMs in the Shared pool (ADR 0010). CFS_BANDWIDTH needs
+# FAIR_GROUP_SCHED.
+CONFIG_FAIR_GROUP_SCHED=y
+CONFIG_CFS_BANDWIDTH=y
+# The pressure files, such as memory.pressure, for the memory limits of VMs.
+# With PSI_DEFAULT_DISABLED, PSI stays off unless the command line has psi=1.
+CONFIG_PSI=y
+# CONFIG_PSI_DEFAULT_DISABLED is not set
 
 # Hardening (os/kernel/hardening.config, #45). The Host has no shell, so
 # these remove ways to read or change the running kernel that nothing on the
@@ -310,6 +318,19 @@ CONFIG_PROC_MEM_NO_FORCE=y
 # No writes to a block device while a file system is mounted from it: such a
 # write can crash the kernel. The Host mounts no disk yet.
 # CONFIG_BLK_DEV_WRITE_MOUNTED is not set
+# Merging equal pages across VMs opens a side channel between them, and
+# Firecracker advises against KSM.
+# CONFIG_KSM is not set
+# Page faults handled in user space are a known exploit helper, and the
+# Firecracker jailer (v1.18.0) makes /dev/userfaultfd in every jail when the
+# Host has it. internal/boot/sysctl.go counts on it being off. Firecracker
+# needs it only for a snapshot restore with the Uffd memory backend, or one
+# backed by 2M huge pages. fenice restores with the File backend
+# (docs/research/jailer.md), so whoever wants lazy restore or huge pages
+# removes this rule on purpose.
+# CONFIG_USERFAULTFD is not set
+# AWS-only hardware; the jailer would make /dev/nitro_enclaves in every jail.
+# CONFIG_NITRO_ENCLAVES is not set
 
 # Memory hardening from the kernel-hardening-checker review (#29). Most of
 # it only acts when a kernel bug corrupts memory; with PANIC_ON_OOPS, a
