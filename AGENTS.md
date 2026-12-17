@@ -8,7 +8,7 @@ Issues live in GitHub Issues for plumarius/fenice, used through the `gh` CLI. Se
 
 ### Triage labels
 
-The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`, and `docs/agents/bug-policy.md` for what counts as a bug.
 
 ### Domain docs
 

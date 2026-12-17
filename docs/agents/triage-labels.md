@@ -18,6 +18,11 @@ Every triaged issue also gets one category label:
 | `bug` | Something is broken |
 | `enhancement` | New work or an improvement |
 
+Every `bug` also gets one severity label: `critical`, `major` or `minor`.
+`docs/agents/bug-policy.md` says what counts as a bug, how to pick its
+severity, and when it is ready to fix. Read it before you label an issue
+`bug`.
+
 A rejected `enhancement` is closed with `wontfix`, and its reason goes into
 `.out-of-scope/<concept>.md`. Triage reads that folder before it labels a
 new issue.
