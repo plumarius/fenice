@@ -154,6 +154,7 @@ run_expect 0 '' 'rules form: two fragments' \
 # Run from $dir, so every path is relative.
 printf 'CONFIG_EFI=y\n' >"$dir/X=1.config"
 printf '%s\n' "$guest_good" >"$dir/.config"
+# shellcheck disable=SC2016 # the inner sh expands $1 and $@, not this one
 run_expect 1 'CONFIG_EFI: want CONFIG_EFI=y' 'rules form: a fragment named like an awk assignment' \
 	sh -c 'cd "$1" && shift && exec "$@"' sh "$dir" "$check" --rules guest/rules.txt .config X=1.config
 printf '%s\nCONFIG_CMDLINE="console=ttyS0"\n' "$guest_good" >"$dir/.config"
