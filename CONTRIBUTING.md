@@ -189,7 +189,11 @@ feat(api)!: rename the VM service
 ```
 
 Pull requests are squash merged, and the title becomes the commit subject on
-`main`. CI checks the title and every commit of the pull request.
+`main`. CI checks the title and every commit of the pull request. GitHub adds
+the pull request number to the subject, as in `fix: keep the serial output
+bounded (#57)`, so a subject on `main` can be up to about 80 characters. That
+is expected. The hook and CI check only the commits of a pull request, never
+the ones already on `main`.
 
 ## Git hook
 
