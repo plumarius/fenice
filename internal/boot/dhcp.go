@@ -13,6 +13,8 @@ import (
 	"net/netip"
 	"slices"
 	"time"
+
+	"github.com/plumarius/fenice/internal/vmnet"
 )
 
 // DHCP message types, the value of option 53.
@@ -49,6 +51,10 @@ var (
 const minLease = time.Minute
 
 var errDHCPNak = errors.New("the DHCP server refused the address (NAK)")
+
+// errOtherClient is a reply that is not for this client. The network has
+// many of those, so await does not report them.
+var errOtherClient = errors.New("a reply to another client")
 
 // A Lease is what the DHCP server gave the Host.
 type Lease struct {
@@ -156,16 +162,26 @@ func (c *dhcpClient) deadline(wait time.Duration) time.Time {
 }
 
 // await returns the first reply to xid of one of kinds. Other messages on the
-// network, such as replies to other clients, are skipped.
+// network, such as replies to other clients, are skipped. When none comes,
+// the error also names the last reply that the client refused, such as a
+// lease inside the VM prefixes: otherwise the log would show only a
+// timeout.
 func (c *dhcpClient) await(conn dhcpConn, xid uint32, deadline time.Time, kinds ...byte) (dhcpReply, error) {
+	var refused error
 	for {
 		b, err := conn.Receive(deadline)
 		if err != nil {
+			if refused != nil {
+				return dhcpReply{}, fmt.Errorf("%w; refused a reply: %v", err, refused)
+			}
 			return dhcpReply{}, err
 		}
 		r, err := parseDHCPReply(b, xid, c.mac)
-		if err == nil && slices.Contains(kinds, r.kind) {
+		switch {
+		case err == nil && slices.Contains(kinds, r.kind):
 			return r, nil
+		case err != nil && !errors.Is(err, errOtherClient):
+			refused = err
 		}
 	}
 }
@@ -214,7 +230,7 @@ func parseDHCPReply(b []byte, xid uint32, mac net.HardwareAddr) (dhcpReply, erro
 		return dhcpReply{}, errors.New("not a reply")
 	}
 	if binary.BigEndian.Uint32(b[4:]) != xid || !bytes.Equal(b[28:34], mac) {
-		return dhcpReply{}, errors.New("a reply to another client")
+		return dhcpReply{}, errOtherClient
 	}
 	opts, err := dhcpOptions(b)
 	if err != nil {
@@ -240,6 +256,19 @@ func parseDHCPReply(b []byte, xid uint32, mac net.HardwareAddr) (dhcpReply, erro
 	if bits == 0 || ones == 0 {
 		return dhcpReply{}, fmt.Errorf("bad subnet mask %v", mask)
 	}
+	// A router must be on the client's subnet (RFC 2132 section 3.5), and
+	// a /32 has no room for one.
+	if ones == 32 {
+		return dhcpReply{}, fmt.Errorf("lease %v/32: a /32 lease can have no router on its subnet", yiaddr)
+	}
+	prefix := netip.PrefixFrom(yiaddr, ones)
+	if !hostAddr(prefix, yiaddr) {
+		return dhcpReply{}, fmt.Errorf("lease %v: the address is the network or broadcast address of its subnet", prefix)
+	}
+	// A lease inside the VM prefixes would break the routes to the VMs.
+	if r, ok := vmnet.Overlap(prefix); ok {
+		return dhcpReply{}, fmt.Errorf("lease %v overlaps %v, which fenice keeps for its VMs", prefix, r)
+	}
 	server, ok := addr4(opts[optServer])
 	if !ok {
 		return dhcpReply{}, errors.New("no server id")
@@ -253,15 +282,46 @@ func parseDHCPReply(b []byte, xid uint32, mac net.HardwareAddr) (dhcpReply, erro
 		return dhcpReply{}, fmt.Errorf("lease of %v, shorter than %v", duration, minLease)
 	}
 	r.lease = Lease{
-		Addr:     netip.PrefixFrom(yiaddr, ones),
+		Addr:     prefix,
 		Server:   server,
 		Duration: duration,
 	}
-	if routers := addrList(opts[optRouter]); len(routers) > 0 {
-		r.lease.Router = routers[0]
+	// The default route needs a router on the lease's subnet (RFC 2132
+	// section 3.5); with any other, adding it fails. The lease does not
+	// overlap the VM prefixes, so a router on its subnet is outside them.
+	for _, a := range addrList(opts[optRouter]) {
+		if usableRouter(prefix, a) {
+			r.lease.Router = a
+			break
+		}
 	}
-	r.lease.DNS = addrList(opts[optDNS])
+	// A DNS server inside the VM prefixes would be a VM or its gateway.
+	for _, a := range addrList(opts[optDNS]) {
+		if !vmnet.Contains(a) {
+			r.lease.DNS = append(r.lease.DNS, a)
+		}
+	}
 	return r, nil
+}
+
+// usableRouter reports whether a can be the gateway for lease. The kernel
+// refuses an address off the subnet, the lease's own address, and the
+// subnet's network and broadcast addresses.
+func usableRouter(lease netip.Prefix, a netip.Addr) bool {
+	return lease.Contains(a) && a != lease.Addr() && hostAddr(lease, a)
+}
+
+// hostAddr reports whether a, inside p, can be a host's address: on a
+// subnet larger than a /31 the network and broadcast addresses cannot (RFC
+// 1122 section 3.2.1.3); a /31 has neither (RFC 3021).
+func hostAddr(p netip.Prefix, a netip.Addr) bool {
+	if p.Bits() >= 31 {
+		return true
+	}
+	network := p.Masked().Addr()
+	b := network.As4()
+	binary.BigEndian.PutUint32(b[:], binary.BigEndian.Uint32(b[:])|(1<<(32-p.Bits())-1))
+	return a != network && a != netip.AddrFrom4(b)
 }
 
 // dhcpOptions reads the options of a message of at least 240 bytes: code ->
