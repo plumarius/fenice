@@ -25,6 +25,10 @@ plan or threat model), and the code change comes after it.
 
 With no reference point, the issue is an `enhancement`.
 
+Scripts, hooks, CI workflows and tests are code, and the same rules apply to
+them. A check that lets bad input pass is a bug; a slow CI job is an
+`enhancement`, as "Speed and size" says.
+
 Example:
 
 - "init panics when the kernel cmdline has no `fenice.net=` key" is a bug
@@ -42,9 +46,11 @@ Example:
   the details.
 - **Hardening gap.** No break is known, but a defense layer that a source
   promises is missing or weaker than promised, such as a sysctl from
-  `docs/research/hardening-sysctls.md` that is not set. A bug, `major`. The
-  fix follows `CONTRIBUTING.md` ("Hardening needs a proof"): a test shows the
-  dangerous thing fails.
+  `docs/research/hardening-sysctls.md` that is not set. A bug, `major`. It is
+  `minor` when the missing check has no reachable effect, and the issue says
+  why: for example, a parser skips a length check but still never reads past
+  the end of the packet. The fix follows `CONTRIBUTING.md` ("Hardening needs
+  a proof"): a test shows the dangerous thing fails.
 - **Defense-in-depth idea.** A new layer that no source promises. An
   `enhancement`.
 
