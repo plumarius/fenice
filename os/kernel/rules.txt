@@ -122,6 +122,25 @@ CONFIG_CFS_BANDWIDTH=y
 CONFIG_PSI=y
 # CONFIG_PSI_DEFAULT_DISABLED is not set
 
+# Firecracker and the jailer (os/package/firecracker, os/kernel/net.config).
+# Each VM's network device is a TAP device, which Firecracker opens through
+# /dev/net/tun.
+CONFIG_TUN=y
+# veth pairs link the jailer's network namespace of a VM to the Host.
+CONFIG_VETH=y
+# Firecracker installs a seccomp filter on each of its threads. Without
+# SECCOMP_FILTER the kernel refuses the filter and Firecracker does not
+# start; only its --no-seccomp flag would run it with no filter.
+CONFIG_SECCOMP_FILTER=y
+# The jailer puts Firecracker in a network namespace of its own (--netns).
+CONFIG_NET_NS=y
+# Firecracker's event loop is built on eventfd, epoll and timerfd.
+CONFIG_EVENTFD=y
+CONFIG_EPOLL=y
+CONFIG_TIMERFD=y
+# These five come from the x86 default config; the rules keep a review of
+# the config (#195) from turning them off.
+
 # Hardening (os/kernel/hardening.config, #45). The Host has no shell, so
 # these remove ways to read or change the running kernel that nothing on the
 # Host uses. #29 reviews the result with kernel-hardening-checker.

@@ -27,6 +27,8 @@ func ChildMain(args []string) int {
 		return targetMain()
 	case addressProbe:
 		return probeMain()
+	case seccompTarget:
+		return seccompMain()
 	}
 	t, ok := run[args[0]]
 	if !ok {

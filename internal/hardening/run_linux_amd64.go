@@ -114,6 +114,10 @@ var run = map[string]try{
 	"KVM_XEN_HVM_CONFIG on a VM -> ENOTTY":      {asRoot, tryXenConfig},
 	"KVM_GET_SUPPORTED_HV_CPUID -> EINVAL":      {asRoot, tryHypervCPUID},
 	"KVM_GET_SUPPORTED_CPUID has no VMX or SVM": {asRoot, tryNestedCPUID},
+	// The seccomp target is a child of this child, so that the try can
+	// judge how the kernel killed it.
+	"seccomp filter in a child -> SIGSYS":       {asRoot, trySeccomp},
+	"new tap device as root has disable_ipv6 1": {asRoot, tryTapIPv6},
 }
 
 // System call numbers that the syscall package lacks, from the kernel's

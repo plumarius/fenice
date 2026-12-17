@@ -2,6 +2,7 @@ package hardening
 
 import (
 	"fmt"
+	"os"
 	"runtime"
 	"syscall"
 	"unsafe"
@@ -47,4 +48,45 @@ func tryIPv6NewNetns() error {
 func ioctl(fd int, req uintptr, arg *[40]byte) error {
 	_, _, e := syscall.RawSyscall(syscall.SYS_IOCTL, uintptr(fd), req, uintptr(unsafe.Pointer(arg)))
 	return errnoOf(e)
+}
+
+// tapName is the name of the TAP device of tryTapIPv6. Nothing else on the
+// Host uses it, and it does not match the uplink pattern of a Board (eth*).
+const tapName = "fenice-proof"
+
+// TUNSETIFF, _IOW('T', 202, int), and its flags, from
+// include/uapi/linux/if_tun.h.
+const (
+	tunSetIFF = 0x400454ca
+	iffTap    = 0x0002
+	iffNoPI   = 0x1000
+)
+
+// tryTapIPv6 makes a TAP device, as Firecracker's network devices are
+// made, and wants its disable_ipv6 to be 1. A new device takes the value of
+// net.ipv6.conf.default.disable_ipv6. ipv6.disable_ipv6=1 on the command
+// line sets the same default at boot, so only a Host without both fails
+// this proof, as with the "all" sysctl. So it covers the command line
+// parameter; the sysctl alone has a NoProof entry. The device is made in
+// the Host's own network namespace: a new namespace does not inherit the
+// Host's sysctls (see tryIPv6NewNetns), so there the try would not read
+// the Host's default. The device is not persistent (no TUNSETPERSIST), so
+// the kernel removes it when the file closes, and it is never up.
+func tryTapIPv6() error {
+	fd, err := syscall.Open("/dev/net/tun", syscall.O_RDWR|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
+	defer func() { _ = syscall.Close(fd) }()
+	var ifr [40]byte // struct ifreq: the name, then the flags
+	copy(ifr[:], tapName)
+	*(*uint16)(unsafe.Pointer(&ifr[16])) = iffTap | iffNoPI
+	if err := ioctl(fd, tunSetIFF, &ifr); err != nil {
+		return fmt.Errorf("control: TUNSETIFF: %w", err)
+	}
+	data, err := os.ReadFile("/proc/sys/net/ipv6/conf/" + tapName + "/disable_ipv6")
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
+	return judgeParam(data, "1")
 }

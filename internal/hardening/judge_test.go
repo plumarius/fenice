@@ -45,6 +45,8 @@ func TestWantErrno(t *testing.T) {
 // exit status in the next byte.
 const (
 	killedBySEGV = syscall.WaitStatus(11)
+	// SIGSYS is 31 on Linux and 12 on the Mac, where make check runs this.
+	killedBySYS  = syscall.WaitStatus(syscall.SIGSYS)
 	killedByKILL = syscall.WaitStatus(9)
 	exit0        = syscall.WaitStatus(0)
 	exit2        = syscall.WaitStatus(2 << 8)
@@ -78,19 +80,31 @@ func TestJudgeCrash(t *testing.T) {
 	tests := []struct {
 		name string
 		end  boot.ChildEnd
+		sig  syscall.Signal
 		want string
 	}{
-		{"the kernel killed the try", boot.ChildEnd{Status: killedBySEGV, Out: []byte("armed\n")}, ""},
-		{"the instruction returned", boot.ChildEnd{Status: exit0, Out: []byte("armed\nsurvived\n")}, "the instruction returned"},
+		{"the kernel killed the try", boot.ChildEnd{Status: killedBySEGV, Out: []byte("armed\n")}, syscall.SIGSEGV, ""},
+		{"the instruction returned", boot.ChildEnd{Status: exit0, Out: []byte("armed\nsurvived\n")}, syscall.SIGSEGV,
+			"the instruction returned"},
 		// Without "armed", the child died of something before the try.
-		{"a crash before the try", boot.ChildEnd{Status: killedBySEGV}, "the child crashed before the try"},
+		{"a crash before the try", boot.ChildEnd{Status: killedBySEGV}, syscall.SIGSEGV, "the child crashed before the try"},
 		// What Go does with a SIGSEGV it handles itself.
-		{"a Go crash", boot.ChildEnd{Status: exit2, Out: []byte("armed\n")}, "exit status 2: armed"},
-		{"the timeout", boot.ChildEnd{Status: killedByKILL, Out: []byte("armed\n"), TimedOut: true}, "no result after 10s"},
+		{"a Go crash", boot.ChildEnd{Status: exit2, Out: []byte("armed\n")}, syscall.SIGSEGV, "exit status 2: armed"},
+		{"the timeout", boot.ChildEnd{Status: killedByKILL, Out: []byte("armed\n"), TimedOut: true}, syscall.SIGSEGV,
+			"no result after 10s"},
+		// The seccomp target: a filter kills it with SIGSYS.
+		{"the filter killed the try", boot.ChildEnd{Status: killedBySYS, Out: []byte("armed\n")}, syscall.SIGSYS, ""},
+		// A kernel without seccomp filters refuses the filter with EINVAL
+		// (the stubs in include/linux/seccomp.h).
+		{"no seccomp filters", boot.ChildEnd{Status: exit3, Out: []byte("setup: load the filter: invalid argument\n")},
+			syscall.SIGSYS, "exit status 3: setup: load the filter: invalid argument"},
+		// Another signal than the one the try wants is no pass.
+		{"the wrong signal", boot.ChildEnd{Status: killedBySEGV, Out: []byte("armed\n")}, syscall.SIGSYS,
+			"killed by segmentation fault: armed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := errText(judgeCrash(tt.end)); got != tt.want {
+			if got := errText(judgeCrash(tt.end, tt.sig)); got != tt.want {
 				t.Errorf("got %q, want %q", got, tt.want)
 			}
 		})
