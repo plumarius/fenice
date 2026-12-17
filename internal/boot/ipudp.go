@@ -61,8 +61,10 @@ func ipv4UDP(from, to netip.AddrPort, payload []byte) []byte {
 }
 
 // parseIPv4UDP returns the UDP payload of an IPv4 packet. The socket's
-// filter has already kept only UDP that is not a fragment. This checks only
-// the lengths, so that a bad packet cannot make it read past the end.
+// filter has already kept only UDP that is not a fragment. This checks the
+// version and the lengths: a header shorter than 20 bytes would put the UDP
+// header inside the IP header, and a bad length could make it read past the
+// end.
 //
 // It checks no checksum. The Ethernet frame check covers the wire, and the
 // DHCP parser refuses a reply that is not for this client. A packet from
@@ -70,6 +72,9 @@ func ipv4UDP(from, to netip.AddrPort, payload []byte) []byte {
 // carry a UDP checksum that the kernel has not finished (checksum offload).
 func parseIPv4UDP(b []byte) ([]byte, bool) {
 	if len(b) < 20 {
+		return nil, false
+	}
+	if b[0]>>4 != 4 || b[0]&0x0f < 5 {
 		return nil, false
 	}
 	hl := int(b[0]&0x0f) * 4
