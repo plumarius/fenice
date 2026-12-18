@@ -1,0 +1,40 @@
+# The table of one VM namespace (ADR 0013). feniced loads it from inside
+# that namespace with "nft -f", before it adds the VM's parts to the root
+# table.
+#
+# A text/template, rendered by network.RenderVMNamespace from checked
+# values:
+#   .Guest         the guest's address
+#   .Gateway       the gateway's address on tap0
+#   .Resolver      the address of up0, the VM namespace's end of the veth
+#   .ForwardFirst  the first and last port of the range that feniced's
+#   .ForwardLast   forwards bind to (ADR 0020)
+# The names tap0 and up0 are the same in every VM namespace (ADR 0013),
+# so they are written here.
+#
+# No rule uses ct, so the VM namespace registers no conntrack and no
+# defragmentation.
+
+table inet fenice_vm {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		meta nfproto != ipv4 drop
+		iifname "lo" accept
+		iifname "tap0" ip saddr != {{.Guest}} drop
+		iifname "tap0" ip daddr {{.Gateway}} meta l4proto { tcp, udp } th dport 53 accept
+		# The sockets of feniced's forwards (ADR 0020). dnsmasq never
+		# uses a port of this range, so the guest reaches no other
+		# socket.
+		iifname "tap0" ip saddr {{.Guest}} tcp dport {{.ForwardFirst}}-{{.ForwardLast}} accept
+		iifname "up0" ip daddr {{.Resolver}} accept
+	}
+
+	# Stateless. 0x3fff is the "more fragments" bit and the offset, so a
+	# first fragment is dropped too and never reaches the root's shared
+	# defragmentation queue. 0x1fff (the offset only) would let it pass.
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		meta nfproto != ipv4 drop
+		ip frag-off & 0x3fff != 0 drop
+	}
+}

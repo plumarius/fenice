@@ -1,0 +1,59 @@
+# One VM's parts in the root table inet fenice (fenice.nft.tmpl).
+# feniced applies the rendered file with "nft -f", so the VM is added in
+# one transaction (ADR 0013). vm-del.nft.tmpl removes the same parts.
+#
+# A text/template, rendered by network.RenderVMAdd from checked values:
+#   .ID        the VM's short id (ADR 0014)
+#   .Group     the VM's NFLOG group, 100 + the short id
+#   .Veth      the root end of the VM's veth, such as vf-3
+#   .Guest     the guest's address
+#   .Resolver  the resolver's address: the VM namespace's end of the veth
+#
+# Each VM has its own chain, set, log group and limit. None is shared by
+# two VMs, so one VM can neither fill another VM's set nor hide another
+# VM's log lines (ADR 0013).
+
+table inet fenice {
+	# Open connections per source address. Anti-spoof lets only two
+	# sources through this VM's veth, so the set holds at most two
+	# elements, and the size never stops an add.
+	set conns_{{.ID}} {
+		type ipv4_addr
+		flags dynamic
+		size 2
+	}
+
+	# Only new connections reach this chain: forward has already
+	# accepted established packets and dropped invalid and related ones.
+	# Each rule still says "ct state new", so the chain stays right if
+	# forward changes. Anything else returns to forward's policy drop.
+	chain vm_{{.ID}} {
+		# The mark lets feniced delete all of this VM's conntrack entries
+		# at once (ADR 0014, #285). It covers the guest's flows and the
+		# resolver's. There is no third kind: the Mac never routes to a
+		# VM, and feniced dials the guest from inside the VM namespace
+		# (ADR 0020), so no flow from the uplink reaches this chain.
+		ct state new ct mark set {{.ID}}
+		counter
+		# 50 new connections a second, with a burst of 200, so a package
+		# install that opens many at once still works. A connection over
+		# the rate is dropped, not let through without a log line.
+		ct state new limit rate over 50/second burst 200 packets drop
+		# The connection log. 128 bytes hold the IPv4 and the TCP header,
+		# each with options, which is all feniced reads.
+		ct state new log group {{.Group}} snaplen 128
+		# The refusals of UDP 443 and TCP 853 (#114) go here: after the
+		# log, so they are logged, and before the count.
+		# The cap is the last step before accept, so a later allowlist
+		# (M03b) comes before it and a refused connection takes no slot.
+		# It is keyed by source address, so each VM has two budgets: the
+		# guest's and the resolver's. 4096 each lets a busy build open
+		# many connections, while 32 VMs with both budgets full stay
+		# within the 262144 conntrack entries of ADR 0013.
+		ct state new add @conns_{{.ID}} { ip saddr ct count over 4096 } reject
+		ct state new accept
+	}
+}
+
+add element inet fenice vm_src { "{{.Veth}}" . {{.Guest}}, "{{.Veth}}" . {{.Resolver}} }
+add element inet fenice egress { "{{.Veth}}" : jump vm_{{.ID}} }

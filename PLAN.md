@@ -220,7 +220,8 @@ ssh fowl   -- SSH, pinned host key   |- SQLite state, reconcile loop
 ```
 
 - The `fenice` CLI is the only client of `feniced`. `feniced` listens on all
-  addresses; nftables lets only the Mac reach its port.
+  addresses; nftables limits new connections to its port per source
+  address, and the TLS handshake refuses any client but the Mac (ADR 0020).
 - The VMs never see the LAN. They reach the internet through the host's NAT.
 - All setup inside a VM after its first boot happens over SSH from the Mac.
   Before the first boot, the host writes the SSH authorized key, the VM's SSH
@@ -327,7 +328,8 @@ fenice/
                          #   GitHub tokens, signing keys, site config, the route
     core/                # reconcile loop; combines the packages below it
     driver/              # VMM driver interface; firecracker/ now
-    network/  store/  backup/  image/
+    network/             # the nftables ruleset as templates (nft/) and their renderer (ADR 0013)
+    store/  backup/  image/
     model/               # Spec, Status, VM: plain Go types with no dependencies
     keys/  version/      # pinned keys; the build version
     vmnet/               # the address prefixes kept for VMs (ADR 0013)
@@ -432,8 +434,9 @@ fenice/
 
 - Every pull request and push: `go vet`, golangci-lint, unit tests, `buf lint`
   and `buf breaking`, generated code up to date, commit subjects, shellcheck,
-  the kernel config check script, and that `os/kernel/metrics.txt` matches
-  the resolved config of each Board.
+  the kernel config check script, that `os/kernel/metrics.txt` matches
+  the resolved config of each Board, and the nftables ruleset loaded into
+  the runner's kernel (`tests/nft/run.sh`).
 - Firecracker integration tests on the runner (standard Linux runners have
   `/dev/kvm`).
 - The full OS build and the QEMU boot test: on a release tag, by hand, and

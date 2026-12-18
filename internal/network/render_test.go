@@ -1,0 +1,417 @@
+package network
+
+import (
+	"fmt"
+	"io/fs"
+	"net/netip"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The example values of the tests, inside the default prefixes of
+// ADR 0017.
+var (
+	exampleRoot = Root{
+		Uplink:      "eth0",
+		FenicedPort: 8443,
+		VMPrefix:    netip.MustParsePrefix("10.122.0.0/16"),
+		LinkPrefix:  netip.MustParsePrefix("10.123.0.0/16"),
+	}
+	exampleVM = VM{
+		ID:       3,
+		Veth:     "vf-3",
+		Guest:    netip.MustParseAddr("10.122.3.2"),
+		Resolver: netip.MustParseAddr("10.123.3.1"),
+	}
+	exampleNS = VMNamespace{
+		Guest:        netip.MustParseAddr("10.122.3.2"),
+		Gateway:      netip.MustParseAddr("10.122.3.1"),
+		Resolver:     netip.MustParseAddr("10.123.3.1"),
+		ForwardFirst: 40000,
+		ForwardLast:  40999,
+	}
+)
+
+func TestRenderRefusesBadValues(t *testing.T) {
+	root := func(f func(*Root)) func() error {
+		return func() error {
+			r := exampleRoot
+			f(&r)
+			_, err := RenderRoot(r)
+			return err
+		}
+	}
+	vm := func(f func(*VM)) func() error {
+		return func() error {
+			v := exampleVM
+			f(&v)
+			_, errAdd := RenderVMAdd(v)
+			_, errDel := RenderVMDel(v)
+			if (errAdd == nil) != (errDel == nil) {
+				return fmt.Errorf("add says %v, del says %v", errAdd, errDel)
+			}
+			return errAdd
+		}
+	}
+	ns := func(f func(*VMNamespace)) func() error {
+		return func() error {
+			n := exampleNS
+			f(&n)
+			_, err := RenderVMNamespace(n)
+			return err
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		render func() error
+	}{
+		{"uplink with a space", root(func(r *Root) { r.Uplink = "eth0 accept" })},
+		{"uplink with a quote", root(func(r *Root) { r.Uplink = `eth0" accept` })},
+		{"uplink with a star", root(func(r *Root) { r.Uplink = "eth*" })},
+		{"uplink of 16 bytes", root(func(r *Root) { r.Uplink = "abcdefghijklmnop" })},
+		{"empty uplink", root(func(r *Root) { r.Uplink = "" })},
+		{"feniced port 0", root(func(r *Root) { r.FenicedPort = 0 })},
+		{"VM prefix not a /16", root(func(r *Root) { r.VMPrefix = netip.MustParsePrefix("10.122.0.0/15") })},
+		{"VM prefix with host bits", root(func(r *Root) { r.VMPrefix = netip.MustParsePrefix("10.122.3.0/16") })},
+		{"link prefix in IPv6", root(func(r *Root) { r.LinkPrefix = netip.MustParsePrefix("fd00::/16") })},
+		{"no link prefix", root(func(r *Root) { r.LinkPrefix = netip.Prefix{} })},
+		{"VM prefix outside the private ranges", root(func(r *Root) { r.VMPrefix = netip.MustParsePrefix("198.18.0.0/16") })},
+		{"link prefix in CGNAT", root(func(r *Root) { r.LinkPrefix = netip.MustParsePrefix("100.64.0.0/16") })},
+		{"VM prefix equal to the link prefix", root(func(r *Root) { r.LinkPrefix = r.VMPrefix })},
+		{"id 0", vm(func(v *VM) { v.ID = 0 })},
+		{"id above MaxID", vm(func(v *VM) { v.ID = MaxID + 1 })},
+		{"negative id", vm(func(v *VM) { v.ID = -3 })},
+		{"veth with a space", vm(func(v *VM) { v.Veth = "vf 3" })},
+		{"veth with a brace", vm(func(v *VM) { v.Veth = "vf-3}" })},
+		{"guest in IPv6", vm(func(v *VM) { v.Guest = netip.MustParseAddr("fd00::2") })},
+		{"guest mapped into IPv6", vm(func(v *VM) { v.Guest = netip.MustParseAddr("::ffff:10.122.3.2") })},
+		{"no resolver", vm(func(v *VM) { v.Resolver = netip.Addr{} })},
+		{"gateway in IPv6", ns(func(n *VMNamespace) { n.Gateway = netip.MustParseAddr("fd00::1") })},
+		{"first forward port 0", ns(func(n *VMNamespace) { n.ForwardFirst = 0 })},
+		{"forward ports reversed", ns(func(n *VMNamespace) { n.ForwardFirst, n.ForwardLast = 40999, 40000 })},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if err := c.render(); err == nil {
+				t.Error("rendered; want an error")
+			}
+		})
+	}
+}
+
+func TestRenderTakesTheEdgesOfTheIDRange(t *testing.T) {
+	for _, id := range []int{MinID, MaxID} {
+		v := exampleVM
+		v.ID = id
+		b, err := RenderVMAdd(v)
+		if err != nil {
+			t.Fatalf("id %d: %v", id, err)
+		}
+		if want := fmt.Sprintf("log group %d snaplen", 100+id); !strings.Contains(string(b), want) {
+			t.Errorf("id %d: no %q in\n%s", id, want, b)
+		}
+	}
+}
+
+// rendered returns the example files, rendered, by template name.
+func rendered(t *testing.T) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for name, render := range map[string]func() ([]byte, error){
+		"fenice.nft.tmpl":    func() ([]byte, error) { return RenderRoot(exampleRoot) },
+		"vm-add.nft.tmpl":    func() ([]byte, error) { return RenderVMAdd(exampleVM) },
+		"vm-del.nft.tmpl":    func() ([]byte, error) { return RenderVMDel(exampleVM) },
+		"fenice_vm.nft.tmpl": func() ([]byte, error) { return RenderVMNamespace(exampleNS) },
+	} {
+		b, err := render()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		out[name] = string(b)
+	}
+	return out
+}
+
+// sources returns the templates as they are in nft/, by name.
+func sources(t *testing.T) map[string]string {
+	t.Helper()
+	names, err := fs.Glob(files, "nft/*.nft.tmpl")
+	if err != nil || len(names) != 4 {
+		t.Fatalf("templates: %v, %v; want 4", names, err)
+	}
+	out := map[string]string{}
+	for _, n := range names {
+		b, err := fs.ReadFile(files, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[strings.TrimPrefix(n, "nft/")] = string(b)
+	}
+	return out
+}
+
+// statements returns the lines of an nft file without comments,
+// indentation or empty lines. The files hold no "#" inside a string.
+func statements(text string) []string {
+	var out []string
+	for l := range strings.Lines(text) {
+		if i := strings.IndexByte(l, '#'); i >= 0 {
+			l = l[:i]
+		}
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// block returns the statements inside "head {" ... "}", such as the
+// body of "chain input", or nil when there is no such block.
+func block(text, head string) []string {
+	lines := statements(text)
+	start := slices.Index(lines, head+" {")
+	if start < 0 {
+		return nil
+	}
+	depth := 0
+	for i := start; i < len(lines); i++ {
+		depth += strings.Count(lines[i], "{") - strings.Count(lines[i], "}")
+		if depth == 0 {
+			return lines[start+1 : i]
+		}
+	}
+	return nil
+}
+
+// inOrder fails unless lines holds a line matching each pattern, in the
+// order given. With next, each match must be the line right after the
+// one before.
+func inOrder(lines []string, next bool, patterns ...string) error {
+	i := 0
+	for n, p := range patterns {
+		re := regexp.MustCompile("^" + p + "$")
+		found := false
+		for ; i < len(lines); i++ {
+			if re.MatchString(lines[i]) {
+				found = true
+				i++
+				break
+			}
+			if next && n > 0 {
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("no line %q in order in:\n%s", p, strings.Join(lines, "\n"))
+		}
+	}
+	return nil
+}
+
+// TestRuleset checks that each rule of #134 is in the rendered files: the
+// 13 rules of the root table and the additions to the VM namespace's
+// table, so a later edit cannot drop one without a test naming it.
+func TestRuleset(t *testing.T) {
+	r := rendered(t)
+	root, add, vmns := r["fenice.nft.tmpl"], r["vm-add.nft.tmpl"], r["fenice_vm.nft.tmpl"]
+	vmChain := block(add, "chain vm_3")
+	for _, c := range []struct {
+		name  string
+		check func() error
+	}{
+		{"1 every base chain of the root table drops what is not IPv4 first", func() error {
+			return nfprotoFirst(root, 5)
+		}},
+		{"2 anti-spoof at -450 with policy drop, only vm_src from other interfaces", func() error {
+			return inOrder(block(root, "chain antispoof"), true,
+				`type filter hook prerouting priority -450; policy drop;`,
+				`meta nfproto != ipv4 drop`,
+				`iifname \{ "eth0", "lo" \} accept`,
+				`iifname \. ip saddr @vm_src accept`)
+		}},
+		{"3 no interface name pattern", func() error { return noPattern(sources(t)) }},
+		{"4a input drops every interface but the uplink and lo first", func() error {
+			return inOrder(block(root, "chain input"), true,
+				`type filter hook input priority filter; policy drop;`,
+				`meta nfproto != ipv4 drop`,
+				`iifname != \{ "eth0", "lo" \} drop`)
+		}},
+		{"4b feniced's port takes a capped number of connections per source", func() error {
+			return inOrder(block(root, "chain input"), true,
+				`iifname "eth0" tcp dport 8443 ct state new add @feniced_conns \{ ip saddr ct count over \d+ \} drop`,
+				`iifname "eth0" tcp dport 8443 ct state new accept`)
+		}},
+		{"5a forward drops invalid packets first", func() error {
+			return inOrder(block(root, "chain forward"), true,
+				`meta nfproto != ipv4 drop`,
+				`ct state invalid drop`)
+		}},
+		{"5b forward accepts established, and related only from the uplink", func() error {
+			lines := block(root, "chain forward")
+			if err := inOrder(lines, false, `ct state established accept`, `iifname "eth0" ct state related accept`); err != nil {
+				return err
+			}
+			accepts := slices.DeleteFunc(slices.Clone(lines), func(l string) bool {
+				return !strings.Contains(l, "related") || !strings.HasSuffix(l, "accept")
+			})
+			if len(accepts) != 1 {
+				return fmt.Errorf("%d lines in forward accept related; want 1: %q", len(accepts), accepts)
+			}
+			return nil
+		}},
+		{"5c forward drops related from other interfaces before any VM chain", func() error {
+			return inOrder(block(root, "chain forward"), false,
+				`iifname "eth0" ct state related accept`,
+				`ct state related drop`,
+				`iifname vmap @egress`)
+		}},
+		{"6 private destinations dropped before any per-VM rule", func() error {
+			set := strings.FieldsFunc(strings.Join(block(root, "set private4"), " "), func(r rune) bool { return r == ' ' || r == ',' })
+			for _, p := range privateDestinations {
+				if !slices.Contains(set, p) {
+					return fmt.Errorf("set private4 lacks %s: %s", p, set)
+				}
+			}
+			return inOrder(block(root, "chain forward"), false, `ip daddr @private4 drop`, `iifname vmap @egress`)
+		}},
+		{"7 each VM's veth jumps to its own chain, which counts and accepts", func() error {
+			if err := inOrder(statements(add), false, `add element inet fenice egress \{ "vf-3" : jump vm_3 \}`); err != nil {
+				return err
+			}
+			return inOrder(vmChain, false, `counter`, `ct state new accept`)
+		}},
+		{"8 the ct count cap per VM is the last step before accept, and only new connections are accepted", func() error {
+			if len(vmChain) < 2 {
+				return fmt.Errorf("chain vm_3 is too short: %q", vmChain)
+			}
+			return inOrder(vmChain[len(vmChain)-2:], true,
+				`ct state new add @conns_3 \{ ip saddr ct count over \d+ \} reject`,
+				`ct state new accept`)
+		}},
+		{"9 one NFLOG group per VM, with a limit and a small snaplen", func() error {
+			return inOrder(vmChain, false,
+				`ct state new limit rate over \d+/second burst \d+ packets drop`,
+				`ct state new log group 103 snaplen \d+`)
+		}},
+		{"10 masquerade fully-random to the uplink", func() error {
+			return inOrder(block(root, "chain postrouting"), false,
+				`oifname "eth0" ip saddr \{ 10\.122\.0\.0/16, 10\.123\.0\.0/16 \} masquerade fully-random`)
+		}},
+		{"11 ct mark set to the short id, on new connections only", func() error {
+			if len(vmChain) == 0 {
+				return fmt.Errorf("no chain vm_3")
+			}
+			return inOrder(vmChain[:1], true, `ct state new ct mark set 3`)
+		}},
+		{"12 the Host opens no new connection to a VM or a link", func() error {
+			return inOrder(block(root, "chain output"), false,
+				`type filter hook output priority filter; policy accept;`,
+				`ip daddr \{ 10\.122\.0\.0/16, 10\.123\.0\.0/16 \} ct state new drop`)
+		}},
+		{"13 no flowtable", func() error { return noFlowtable(sources(t)) }},
+		{"VM table: every chain drops what is not IPv4 first", func() error {
+			return nfprotoFirst(vmns, 2)
+		}},
+		{"VM table: a stateless forward chain drops every fragment, first ones too", func() error {
+			if err := inOrder(block(vmns, "chain forward"), false, `ip frag-off & 0x3fff != 0 drop`); err != nil {
+				return err
+			}
+			for _, l := range statements(vmns) {
+				if regexp.MustCompile(`\bct\b`).MatchString(l) {
+					return fmt.Errorf("the VM table uses ct, so its namespace gets conntrack: %q", l)
+				}
+			}
+			return nil
+		}},
+		{"VM table: the guest reaches only the forward port range (ADR 0020)", func() error {
+			return inOrder(block(vmns, "chain input"), false,
+				`iifname "tap0" ip saddr 10\.122\.3\.2 tcp dport 40000-40999 accept`)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if err := c.check(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// privateDestinations are the destinations no VM may reach (#134, item 6).
+var privateDestinations = []string{
+	"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+	"172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
+}
+
+// nfprotoFirst fails unless text has want base chains, and each starts
+// with the drop of everything that is not IPv4.
+func nfprotoFirst(text string, want int) error {
+	lines := statements(text)
+	n := 0
+	for i, l := range lines {
+		if !regexp.MustCompile(`^type \w+ hook `).MatchString(l) {
+			continue
+		}
+		n++
+		if i+1 >= len(lines) || lines[i+1] != "meta nfproto != ipv4 drop" {
+			return fmt.Errorf("the base chain of %q does not start with meta nfproto != ipv4 drop", l)
+		}
+	}
+	if n != want {
+		return fmt.Errorf("%d base chains; want %d", n, want)
+	}
+	return nil
+}
+
+func noPattern(files map[string]string) error {
+	for name, text := range files {
+		for _, l := range statements(text) {
+			if strings.Contains(l, "ifname") && strings.Contains(l, "*") {
+				return fmt.Errorf("%s: an interface name pattern: %q", name, l)
+			}
+		}
+	}
+	return nil
+}
+
+func noFlowtable(files map[string]string) error {
+	for name, text := range files {
+		for _, l := range statements(text) {
+			if strings.Contains(strings.ToLower(l), "flowtable") {
+				return fmt.Errorf("%s: a flowtable: %q", name, l)
+			}
+		}
+	}
+	return nil
+}
+
+// TestEveryLogHasAGroup: a log statement without a group writes each
+// packet to the kernel log, with no rate limit of its own. The Host
+// kernel has no syslog logger and refuses it, but Ubuntu's kernel
+// accepts it, so the namespace test would not catch it.
+func TestEveryLogHasAGroup(t *testing.T) {
+	word := regexp.MustCompile(`\blog\b`)
+	for name, text := range sources(t) {
+		for _, l := range statements(text) {
+			if word.MatchString(l) && !regexp.MustCompile(`\blog\b.*\bgroup \S+`).MatchString(l) {
+				t.Errorf("%s: a log statement with no group: %q", name, l)
+			}
+		}
+	}
+}
+
+// TestNoVMPrefixInTemplates: the VM and link prefixes are a setting
+// (ADR 0017), so the templates hold no address of them. The only IPv4
+// literals allowed are the private destinations of set private4.
+func TestNoVMPrefixInTemplates(t *testing.T) {
+	ipv4 := regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}(/\d{1,2})?\b`)
+	for name, text := range sources(t) {
+		for _, l := range statements(text) {
+			for _, lit := range ipv4.FindAllString(l, -1) {
+				if !slices.Contains(privateDestinations, lit) {
+					t.Errorf("%s: the literal address %s: %q", name, lit, l)
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,17 @@
+table inet fenice_vm {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		meta nfproto != ipv4 drop
+		iifname "lo" accept
+		iifname "tap0" ip saddr != 10.122.3.2 drop
+		iifname "tap0" ip daddr 10.122.3.1 meta l4proto { tcp, udp } th dport 53 accept
+		iifname "tap0" ip saddr 10.122.3.2 tcp dport 40000-40999 accept
+		iifname "up0" ip daddr 10.123.3.1 accept
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		meta nfproto != ipv4 drop
+		ip frag-off & 0x3fff != 0x0 drop
+	}
+}

@@ -1,0 +1,16 @@
+# Removes one VM's parts from the root table inet fenice: the reverse of
+# vm-add.nft.tmpl. The whole file is one transaction. It uses destroy,
+# not delete, so a part that is already gone is no error, and feniced can
+# run the file again after a failure. destroy needs Linux 6.3 or later;
+# the Host has 6.18, and nft 1.0.9 of the CI runner has it.
+#
+# A text/template, rendered by network.RenderVMDel from the same checked
+# values as vm-add.nft.tmpl: .ID, .Veth, .Guest and .Resolver.
+#
+# After this transaction, feniced deletes the VM's conntrack entries by
+# their mark, and only then may the short id go to a new VM (ADR 0014).
+
+destroy element inet fenice vm_src { "{{.Veth}}" . {{.Guest}}, "{{.Veth}}" . {{.Resolver}} }
+destroy element inet fenice egress { "{{.Veth}}" }
+destroy chain inet fenice vm_{{.ID}}
+destroy set inet fenice conns_{{.ID}}

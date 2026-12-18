@@ -1,7 +1,7 @@
 // Package vmnet holds the address prefixes that fenice keeps for its VMs.
-// ADR 0013 lays out these addresses. The nftables ruleset of #134 and the
-// start script of #315 are not Go, so they must use the same prefixes by
-// hand.
+// ADR 0013 lays out these addresses. The nftables ruleset
+// (internal/network) takes them as values when it is rendered. The start
+// script of #315 is not Go, so it must use the same prefixes by hand.
 package vmnet
 
 import "net/netip"
