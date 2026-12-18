@@ -2,14 +2,17 @@
 # Builds the staging disk for the Host tests of the jail script (#225), of
 # the VMs' network (#315), of the ruleset (#316) and of boot timing (#162):
 # an ext4 file system image that holds vm.sh, lib.sh, host-test.sh,
-# net-test.sh, five tools built for linux/amd64 (fcapi, a client for
+# net-test.sh, six tools built for linux/amd64 (fcapi, a client for
 # Firecracker's API, tests/jail/fcapi; nftgen, the nftables text of
 # internal/network, tests/jail/nftgen; tapframe, which writes a hostile
 # guest's frames into a tap, tests/jail/tapframe; netprobe, the guest agent,
-# servers and probes of net-test.sh, tests/jail/netprobe; and sshprobe,
-# which times TCP port 22 accept and the SSH banner read,
-# tests/jail/sshprobe), a copy of the Base image for VM 1 and for VM 2, 21
-# small placeholder disks (VM 3 and VMs 21 to 40) and an empty logs folder.
+# servers and probes of net-test.sh, tests/jail/netprobe; sshprobe, which
+# times TCP port 22 accept and the SSH banner read, tests/jail/sshprobe; and
+# posture, which checks a jailed Firecracker's root, fds and core
+# scheduling cookie from the Host and tries its seccomp filters,
+# tests/jail/posture), Firecracker's seccomp filters in seccomp/ (#237), a
+# copy of the Base image for VM 1 and for VM 2, 21 small placeholder disks
+# (VM 3 and VMs 21 to 40) and an empty logs folder.
 # Run it in the build machine; it prints the image's path. None of it is in
 # a Host image: the debug build only gets it as a second disk of the Proxmox
 # test VM, for one test run.
@@ -44,8 +47,9 @@
 # sends it what the guest must do, such as a TCP connect or a forged
 # packet.
 #
-# Usage, in the build machine, after make guest-image, and after make
-# jail-tools on the Mac (the build machine has no Go of its own):
+# Usage, in the build machine, after make guest-image and make os (which
+# downloads the Firecracker release), and after make jail-tools on the Mac
+# (the build machine has no Go of its own):
 #   tests/jail/stage ~/.cache/fenice/output/<worktree folder>/guest/debian-13-<...>.ext4
 # The image is written to ~/.cache/fenice/output/<worktree folder>/jail-stage.
 #
@@ -88,19 +92,56 @@ bin=$repo/bin
 	echo "stage: no Base image $image: run make guest-image" >&2
 	exit 1
 }
-for t in fcapi nftgen tapframe netprobe sshprobe; do
+for t in fcapi nftgen tapframe netprobe sshprobe posture; do
 	[ -x "$bin/$t-linux-amd64" ] || {
 		echo "stage: no $bin/$t-linux-amd64: run make jail-tools on the Mac first" >&2
 		exit 1
 	}
 done
+# The Firecracker release tarball that make os downloaded, the one the
+# Host's firecracker comes from. Its version and hash come from the
+# package's files, so a version bump needs no change here.
+pkg=$repo/os/package/firecracker
+fcver=$(sed -n 's/^FIRECRACKER_VERSION = //p' "$pkg/firecracker.mk")
+tgz=firecracker-v$fcver-x86_64.tgz
+tarball=${BR_CACHE:-$HOME/.cache/fenice}/dl/firecracker/$tgz
+[ -n "$fcver" ] && [ -f "$tarball" ] || {
+	echo "stage: no Firecracker release $tarball: run make os first" >&2
+	exit 1
+}
+want=$(awk -v f="$tgz" '$1 == "sha256" && $3 == f { print $2 }' "$pkg/firecracker.hash")
+got=$(sha256sum "$tarball" | awk '{ print $1 }')
+[ -n "$want" ] && [ "$got" = "$want" ] || {
+	echo "stage: $tarball has sha256 $got, but firecracker.hash says \"$want\"" >&2
+	exit 1
+}
 rm -rf "$out"
-mkdir -p "$tree/disks" "$tree/logs"
+mkdir -p "$tree/disks" "$tree/logs" "$tree/seccomp" "$out/seccomp"
 cp "$src/vm.sh" "$src/lib.sh" "$src/host-test.sh" "$src/net-test.sh" "$tree/"
 # Built on the Mac by make jail-tools, with the project's Go and no cgo
 # (ADR 0004), so they are static and run on the Host as they are.
-for t in fcapi nftgen tapframe netprobe sshprobe; do
+for t in fcapi nftgen tapframe netprobe sshprobe posture; do
 	cp "$bin/$t-linux-amd64" "$tree/$t"
+done
+
+# Firecracker's seccomp filters for posture seccomp (#237): seccompiler-bin
+# of the same tarball compiles its JSON into one raw BPF file per thread
+# kind, as Firecracker's own build does for the filter it embeds
+# (jailer.md section 4.3). So these are the filters of the Host's
+# firecracker. seccompiler-bin is an x86_64 binary, and the build machine
+# is arm64: OrbStack runs it.
+rel=release-v$fcver-x86_64
+tar -xzf "$tarball" -C "$out" "$rel/seccompiler-bin-v$fcver-x86_64" "$rel/seccomp-filter-v$fcver-x86_64.json"
+"$out/$rel/seccompiler-bin-v$fcver-x86_64" --input-file "$out/$rel/seccomp-filter-v$fcver-x86_64.json" \
+	--target-arch x86_64 --output-file "$out/seccomp/out.bpf" --split-output
+# Each file is an array of 8-byte struct sock_filter, with no header.
+for f in vmm api vcpu; do
+	size=$(wc -c <"$out/seccomp/$f.bpf" 2>/dev/null) || size=0
+	[ "$size" -gt 0 ] && [ $((size % 8)) -eq 0 ] || {
+		echo "stage: $out/seccomp/$f.bpf is missing, empty, or not a multiple of 8 bytes ($size)" >&2
+		exit 1
+	}
+	cp "$out/seccomp/$f.bpf" "$tree/seccomp/"
 done
 # GNU cp keeps the holes of a sparse file by default.
 cp "$image" "$tree/disks/vm-1.ext4"

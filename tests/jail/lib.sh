@@ -13,6 +13,7 @@ bin=/run/fenice-test
 fcapi=$bin/fcapi
 tapframe=$bin/tapframe
 netprobe=$bin/netprobe
+posture=$bin/posture
 failed=0
 
 pass() { echo "PASS: $*"; }
@@ -118,7 +119,7 @@ ssh_open() {
 # folder).
 tools_up() {
 	mkdir -p "$bin" && mount -t tmpfs -o size=48m,mode=0700,nosuid,nodev fenice-test "$bin" &&
-		for t in fcapi nftgen tapframe netprobe sshprobe; do
+		for t in fcapi nftgen tapframe netprobe sshprobe posture; do
 			cp "$here/$t" "$bin/" && chmod 0700 "$bin/$t" || return 1
 		done
 }

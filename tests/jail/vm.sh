@@ -56,6 +56,9 @@
 # VMSH_CPUS sets cpuset.cpus (default: all online CPUs), and
 # VMSH_BOOT_ARGS adds words to the guest's command line, so host-test.sh can keep a VM off CPU 0
 # and tell the guest's fenice-pit unit what to do (section 10).
+# VMSH_NO_SECCOMP=1 adds --no-seccomp to Firecracker's arguments, so
+# Firecracker installs no seccomp filter. It exists only so host-test.sh
+# can show that its seccomp check of every thread can fail (section 12).
 #
 # The kvm-pit thread (#164): KVM makes one kernel thread per VM, named
 # kvm-pit/<Firecracker's pid>, when the VM is built, and leaves it in the
@@ -619,7 +622,7 @@ EOF
 		--chroot-base-dir "$base" --netns "$netns" --cgroup-version 2 --parent-cgroup fenice/vms \
 		--cgroup "cpuset.cpus=$cpus" --cgroup "memory.max=$mem" --cgroup "pids.max=$pids_max" \
 		--resource-limit "fsize=$size" \
-		-- --api-sock /run/firecracker.socket \
+		-- --api-sock /run/firecracker.socket ${VMSH_NO_SECCOMP:+--no-seccomp} \
 		</dev/null >>"$logs/$id.supervise.log" 2>&1 &
 
 	i=0
