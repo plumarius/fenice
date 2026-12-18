@@ -1,6 +1,7 @@
 package boot
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -80,5 +81,43 @@ func TestHealthSuperviseRestartsAfterAPanic(t *testing.T) {
 	}
 	if got := (*lines)[len(*lines)-1]; got != "fenice: HEALTHY root=tmpfs uplink=eth0 kvm=no" {
 		t.Errorf("last line = %q", got)
+	}
+}
+
+func TestHealthSnapshotAndOnChangeOutsideLock(t *testing.T) {
+	h, _ := newTestHealth()
+	h.Set("root", "tmpfs", nil)
+
+	var snaps []HealthSnapshot
+	h.OnChange(func(s HealthSnapshot) {
+		// Calling Snapshot inside OnChange proves h.mu is not held during I/O.
+		_ = h.Snapshot()
+		snaps = append(snaps, s)
+	})
+	if len(snaps) != 1 || !snaps[0].Pending || snaps[0].Healthy {
+		t.Fatalf("initial snapshot = %+v", snaps)
+	}
+
+	h.SetProofs(71, nil)
+	h.Set("uplink", "eth0", nil)
+	h.Set("kvm", "no", nil)
+
+	last := snaps[len(snaps)-1]
+	if !last.Healthy || last.Pending || last.Line != "fenice: HEALTHY root=tmpfs uplink=eth0 kvm=no" {
+		t.Fatalf("final snapshot = %+v", last)
+	}
+	if last.Proofs == nil || last.Proofs.Total != 71 || len(last.Proofs.Failed) != 0 {
+		t.Fatalf("proofs = %+v", last.Proofs)
+	}
+	b, err := json.Marshal(last)
+	if err != nil {
+		t.Fatalf("marshal snapshot: %v", err)
+	}
+	var roundtrip HealthSnapshot
+	if err := json.Unmarshal(b, &roundtrip); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	if len(roundtrip.Checks) != 3 || roundtrip.Checks[1].Name != "uplink" || roundtrip.Checks[1].Value != "eth0" {
+		t.Fatalf("roundtrip = %+v", roundtrip)
 	}
 }

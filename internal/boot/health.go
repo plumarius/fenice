@@ -8,20 +8,51 @@ package boot
 import (
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
+// CheckStatus is one check in a HealthSnapshot.
+type CheckStatus struct {
+	Name  string `json:"name"`
+	Done  bool   `json:"done"`
+	Value string `json:"value,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// ProofSummary records the hardening Proof pass/fail totals for health.json.
+type ProofSummary struct {
+	Total  int      `json:"total"`
+	Failed []string `json:"failed,omitempty"`
+}
+
+// HealthSnapshot is the structured form of the Health line written to
+// /run/fenice/health.json for feniced and fenice bugreport (ADR 0023).
+type HealthSnapshot struct {
+	Healthy bool          `json:"healthy"`
+	Pending bool          `json:"pending"`
+	Line    string        `json:"line,omitempty"`
+	Checks  []CheckStatus `json:"checks"`
+	Proofs  *ProofSummary `json:"proofs,omitempty"`
+}
+
 // Health holds the result of each boot check. Goroutines set results, so a
 // mutex guards them: concurrent map writes would kill PID 1, and recover
-// cannot stop that.
+// cannot stop that. External I/O callbacks (print and onChange) run under
+// emitMu after releasing mu so slow console or file writes never stall state
+// updates or Snapshot calls.
 type Health struct {
-	mu      sync.Mutex
-	names   []string // in the order of the line
-	results map[string]checkResult
-	print   func(string)
-	printed string // the last line printed
+	mu       sync.Mutex
+	names    []string // in the order of the line
+	results  map[string]checkResult
+	proofs   *ProofSummary
+	print    func(string)
+	printed  string // the last line printed
+	onChange func(HealthSnapshot)
+
+	emitMu sync.Mutex
 }
 
 type checkResult struct {
@@ -35,6 +66,37 @@ func NewHealth(print func(string), names ...string) *Health {
 	return &Health{names: names, results: map[string]checkResult{}, print: print}
 }
 
+// OnChange registers fn to run whenever the Health state changes (or proofs
+// are recorded) and immediately flushes the current snapshot when fn != nil.
+func (h *Health) OnChange(fn func(HealthSnapshot)) {
+	h.mu.Lock()
+	h.onChange = fn
+	h.mu.Unlock()
+	if fn != nil {
+		h.emit("", fn)
+	}
+}
+
+// Snapshot returns an immutable copy of the current Health state.
+func (h *Health) Snapshot() HealthSnapshot {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.snapshotLocked()
+}
+
+// SetProofs records the hardening Proof totals and any failure strings for
+// health.json, without changing the console Health line format.
+func (h *Health) SetProofs(total int, failed []string) {
+	h.mu.Lock()
+	h.proofs = &ProofSummary{
+		Total:  total,
+		Failed: slices.Clone(failed),
+	}
+	onChange := h.onChange
+	h.mu.Unlock()
+	h.emit("", onChange)
+}
+
 // Set records the result of check name: a value, or an error when the check
 // failed. Once every check has a result, it prints the health line, and
 // again each time the line changes:
@@ -43,41 +105,97 @@ func NewHealth(print func(string), names ...string) *Health {
 //	fenice: FAILED uplink: no address after 30s
 func (h *Health) Set(name, value string, err error) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.results[name] = checkResult{value, err}
-	h.printLine()
+	line := h.nextLineLocked()
+	onChange := h.onChange
+	h.mu.Unlock()
+	h.emit(line, onChange)
 }
 
 // FailIfPending fails check name with err, unless it has a result already.
 func (h *Health) FailIfPending(name string, err error) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if _, ok := h.results[name]; !ok {
-		h.results[name] = checkResult{err: err}
-		h.printLine()
+	if _, ok := h.results[name]; ok {
+		h.mu.Unlock()
+		return
 	}
+	h.results[name] = checkResult{err: err}
+	line := h.nextLineLocked()
+	onChange := h.onChange
+	h.mu.Unlock()
+	h.emit(line, onChange)
 }
 
-func (h *Health) printLine() {
+func (h *Health) nextLineLocked() string {
+	line, pending, _ := h.formatLineLocked()
+	if pending || line == h.printed {
+		return ""
+	}
+	h.printed = line
+	return line
+}
+
+func (h *Health) formatLineLocked() (line string, pending, healthy bool) {
 	var ok, failed []string
 	for _, name := range h.names {
 		r, done := h.results[name]
 		switch {
 		case !done:
-			return
+			return "", true, false
 		case r.err != nil:
 			failed = append(failed, name+": "+r.err.Error())
 		default:
 			ok = append(ok, name+"="+r.value)
 		}
 	}
-	line := "fenice: HEALTHY " + strings.Join(ok, " ")
 	if len(failed) > 0 {
-		line = "fenice: FAILED " + strings.Join(failed, "; ")
+		return "fenice: FAILED " + strings.Join(failed, "; "), false, false
 	}
-	if line != h.printed {
+	return "fenice: HEALTHY " + strings.Join(ok, " "), false, true
+}
+
+func (h *Health) snapshotLocked() HealthSnapshot {
+	line, pending, healthy := h.formatLineLocked()
+	checks := make([]CheckStatus, len(h.names))
+	for i, name := range h.names {
+		r, done := h.results[name]
+		cs := CheckStatus{Name: name, Done: done, Value: r.value}
+		if r.err != nil {
+			cs.Error = r.err.Error()
+		}
+		checks[i] = cs
+	}
+	var proofs *ProofSummary
+	if h.proofs != nil {
+		p := ProofSummary{
+			Total:  h.proofs.Total,
+			Failed: slices.Clone(h.proofs.Failed),
+		}
+		proofs = &p
+	}
+	return HealthSnapshot{
+		Healthy: healthy,
+		Pending: pending,
+		Line:    line,
+		Checks:  checks,
+		Proofs:  proofs,
+	}
+}
+
+// emit runs print and onChange under emitMu (outside h.mu). Re-reading
+// Snapshot under emitMu ensures concurrent updates never write stale state
+// over a newer snapshot.
+func (h *Health) emit(line string, onChange func(HealthSnapshot)) {
+	if line == "" && onChange == nil {
+		return
+	}
+	h.emitMu.Lock()
+	defer h.emitMu.Unlock()
+	if line != "" && h.print != nil {
 		h.print(line)
-		h.printed = line
+	}
+	if onChange != nil {
+		onChange(h.Snapshot())
 	}
 }
 
@@ -88,7 +206,7 @@ func (h *Health) printLine() {
 func (h *Health) Guard(name string, f func()) (panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			h.print(fmt.Sprintf("fenice-init: %s: panic: %v\n%s", name, r, debug.Stack()))
+			h.emit(fmt.Sprintf("fenice-init: %s: panic: %v\n%s", name, r, debug.Stack()), nil)
 			h.Set(name, "", fmt.Errorf("panic: %v", r))
 			panicked = true
 		}
