@@ -140,22 +140,19 @@ func stage2(signals *boot.Signals, health *boot.Health) {
 		go health.Supervise("getty", func() { keepGetty(reaper, gettyPort) })
 	}
 	// A restarted KeepUplink calls back again, so the Once keeps it to
-	// one SNTP loop. Uplink and SNTP keep logging full LAN/router/DNS/server
-	// details to /dev/console only (ADR 0023 keeps LAN IPs out of init.ndjson),
-	// while IP-free structured readiness events go to the ring.
+	// one SNTP loop. Their lines name addresses: the console shows them, and
+	// the oplog handler replaces them in init.ndjson (ADR 0023).
 	var clockOnce sync.Once
 	go health.Supervise("uplink", func() {
-		boot.KeepUplink(writeConsole, func(ifname string) {
+		boot.KeepUplink(say, func(ifname string) {
 			health.Set("uplink", ifname, nil)
-			logRingEvent("uplink ready", slog.String("ifname", ifname))
 			// The kernel adds IPv6 addresses only to an interface that is
 			// up, so this is the first moment the check means something.
 			checkIPv6(health)
 			clockOnce.Do(func() {
 				// "sntp" is not a check: clock=ok means the floor holds,
 				// and a restarted loop does not change that.
-				logRingEvent("sntp started")
-				go health.Supervise("sntp", func() { boot.KeepClock(version.Floor(), writeConsole) })
+				go health.Supervise("sntp", func() { boot.KeepClock(version.Floor(), say) })
 			})
 		})
 	})

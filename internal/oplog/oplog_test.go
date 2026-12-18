@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +21,8 @@ func TestHandlerSlogtest(t *testing.T) {
 	var buf bytes.Buffer
 	slogtest.Run(t, func(t *testing.T) slog.Handler {
 		buf.Reset()
-		return NewHandler(&buf, &Options{Level: slog.LevelDebug})
+		// slogtest logs its own short keys and groups.
+		return NewHandler(&buf, &Options{Level: slog.LevelDebug, AllowKeys: []string{"a", "b", "c", "e", "k", "G", "H"}})
 	}, func(t *testing.T) map[string]any {
 		line := bytes.TrimSpace(buf.Bytes())
 		if len(line) == 0 {
@@ -33,9 +36,10 @@ func TestHandlerSlogtest(t *testing.T) {
 	})
 }
 
-func TestSafeHandlerRedactsBannedKeysAndUnstructuredAny(t *testing.T) {
+func TestSafeHandlerRedactsUnknownKeysAndUnstructuredAny(t *testing.T) {
 	var buf bytes.Buffer
-	logger := slog.New(NewHandler(&buf, &Options{Strict: false}))
+	// "auth" and "cfg" are allowed so the test can look inside them.
+	logger := slog.New(NewHandler(&buf, &Options{Strict: false, AllowKeys: []string{"auth", "cfg"}}))
 
 	logger.With("token", "ghp_secret123").
 		WithGroup("auth").
@@ -91,7 +95,31 @@ func TestSafeHandlerRedactsBannedKeysAndUnstructuredAny(t *testing.T) {
 	}
 	sec := auth["secret"].(map[string]any)
 	if sec["nested"] != redactedValue {
-		t.Errorf("banned group child not redacted: %v", sec)
+		t.Errorf("child of a group that is not allowed was not redacted: %v", sec)
+	}
+}
+
+func TestUnknownGroupRedactsAllowedKeys(t *testing.T) {
+	var buf bytes.Buffer
+	slog.New(NewHandler(&buf, nil)).WithGroup("vm").Info("x", Component("init"), slog.String("line", "fowl"))
+	if strings.Contains(buf.String(), "fowl") || strings.Contains(buf.String(), `"init"`) {
+		t.Errorf("group %q is not allowed, but its attributes leaked: %s", "vm", buf.String())
+	}
+}
+
+func TestAllowedKeysPass(t *testing.T) {
+	var buf bytes.Buffer
+	l := slog.New(NewHandler(&buf, &Options{Strict: true}))
+	l.Info("ok", Component("init"), ReqID("r"), ErrCode("E"), VMIdx(1), slog.String("event", "e"),
+		Err(errors.New("boom")), BootID("b"), slog.Float64("up", 1), slog.Bool("healthy", true), slog.String("line", "l"))
+	var m map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	for k := range allowedKeys {
+		if m[k] == nil || m[k] == redactedValue {
+			t.Errorf("allowed key %q = %v", k, m[k])
+		}
 	}
 }
 
@@ -101,7 +129,7 @@ func (secretValuer) LogValue() slog.Value {
 	return slog.GroupValue(slog.String("token", "lazy-secret"))
 }
 
-func TestSafeHandlerStrictPanicsOnBannedKeyAndUnstructuredAny(t *testing.T) {
+func TestSafeHandlerStrictPanicsOnUnknownKeyAndUnstructuredAny(t *testing.T) {
 	cases := []struct {
 		name string
 		run  func(*slog.Logger)
@@ -115,7 +143,9 @@ func TestSafeHandlerStrictPanicsOnBannedKeyAndUnstructuredAny(t *testing.T) {
 		{"banned_group", func(l *slog.Logger) { l.Info("hi", slog.Group("secret", slog.String("a", "b"))) }},
 		{"with_group", func(l *slog.Logger) { l.WithGroup("password").Info("hi", "a", "b") }},
 		{"log_valuer", func(l *slog.Logger) { l.Info("hi", "ctx", secretValuer{}) }},
-		{"unstructured_map", func(l *slog.Logger) { l.Info("hi", slog.Any("cfg", map[string]string{"a": "b"})) }},
+		{"unknown_key", func(l *slog.Logger) { l.Info("hi", "ms", 1200) }},
+		{"ip_key", func(l *slog.Logger) { l.Info("hi", "router", "192.168.1.1") }},
+		{"unstructured_map", func(l *slog.Logger) { l.Info("hi", slog.Any("line", map[string]string{"a": "b"})) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -338,7 +368,7 @@ func (panicStringer) String() string { panic("boom-str") }
 
 func TestSafeHandlerRecoversTypedNilAndPanickingErrorOrStringer(t *testing.T) {
 	var buf bytes.Buffer
-	l := slog.New(NewHandler(&buf, &Options{Strict: true}))
+	l := slog.New(NewHandler(&buf, &Options{Strict: true, AllowKeys: []string{"nil_err", "nil_str", "panic_err", "panic_str"}}))
 
 	var nilErr *valueErr
 	var nilStr *valueStringer
@@ -451,4 +481,63 @@ func checkNoControl(t *testing.T, v any) {
 			checkNoControl(t, x)
 		}
 	}
+}
+
+func TestScrubAddrs(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"uplink: eth0 192.168.1.23/24 router=192.168.1.1 dns=[192.168.1.1 fd00::1]",
+			"uplink: eth0 [ip]/24 router=[ip] dns=[[ip] [ip]]"},
+		{"error: uplink: no address after 30s, router 10.0.0.1.", "error: uplink: no address after 30s, router [ip]."},
+		{"sntp: 162.159.200.1:123: timeout", "sntp: [ip]:123: timeout"},
+		{"peer [fe80::1%eth0]:53 id:10.0.0.7", "peer [[ip]%eth0]:53 id:[ip]"},
+		{"link eth0 aa:bb:cc:dd:ee:ff up", "link eth0 [mac] up"},
+		{"no addresses here: 12:30:45, v1.2, deadbeef, 4.21s", "no addresses here: 12:30:45, v1.2, deadbeef, 4.21s"},
+	}
+	for _, c := range cases {
+		if got := ScrubAddrs(c.in); got != c.want {
+			t.Errorf("ScrubAddrs(%q)\n got %q\nwant %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestHandlerScrubsAddrsInMsgValuesAndErrors(t *testing.T) {
+	var buf bytes.Buffer
+	slog.New(NewHandler(&buf, nil)).Error("uplink: router=192.168.1.1",
+		slog.String("line", "dns 1.1.1.1"), Err(errors.New("dial 10.0.0.1:53: refused")))
+	for _, ip := range []string{"192.168.1.1", "1.1.1.1", "10.0.0.1"} {
+		if strings.Contains(buf.String(), ip) {
+			t.Errorf("address %s leaked: %s", ip, buf.String())
+		}
+	}
+}
+
+// FuzzScrubAddrs puts a random IPv4, IPv6 or MAC address between random
+// words and checks that ScrubAddrs removes it. The words end and start with
+// a byte that cannot be part of an address, as in real log text.
+func FuzzScrubAddrs(f *testing.F) {
+	f.Add([]byte{192, 168, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, uint8(0), "router=", " up")
+	f.Add([]byte{0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, uint8(1), "addr ", "%eth0")
+	f.Add([]byte{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, uint8(2), "mac ", "")
+	f.Fuzz(func(t *testing.T, raw []byte, kind uint8, before, after string) {
+		var b [16]byte
+		copy(b[:], raw)
+		var addr string
+		switch kind % 3 {
+		case 0:
+			addr = netip.AddrFrom4([4]byte(b[:4])).String()
+		case 1:
+			addr = netip.AddrFrom16(b).String()
+		default:
+			addr = net.HardwareAddr(b[:6]).String()
+		}
+		if before != "" && isAddrByte(before[len(before)-1]) || after != "" && isAddrByte(after[0]) {
+			t.Skip()
+		}
+		if strings.Contains(before, addr) || strings.Contains(after, addr) {
+			t.Skip() // the check below could not tell the copies apart
+		}
+		if got := ScrubAddrs(before + addr + after); strings.Contains(got, addr) {
+			t.Fatalf("address %s survived: %q", addr, got)
+		}
+	})
 }
