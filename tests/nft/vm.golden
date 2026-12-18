@@ -12,6 +12,8 @@ table inet fenice_vm {
 	chain forward {
 		type filter hook forward priority filter; policy accept;
 		meta nfproto != ipv4 drop
+		iifname "tap0" ip saddr != 10.122.3.2 drop
 		ip frag-off & 0x3fff != 0x0 drop
+		ip hdrlength != 5 drop
 	}
 }

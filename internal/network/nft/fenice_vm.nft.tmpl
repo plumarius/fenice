@@ -32,9 +32,15 @@ table inet fenice_vm {
 	# Stateless. 0x3fff is the "more fragments" bit and the offset, so a
 	# first fragment is dropped too and never reaches the root's shared
 	# defragmentation queue. 0x1fff (the offset only) would let it pass.
+	# The source check repeats the root's anti-spoof, as a second layer.
+	# A header length other than 5 words means IP options, such as record
+	# route, which would make the Host write its own addresses into the
+	# packet; no guest needs them.
 	chain forward {
 		type filter hook forward priority filter; policy accept;
 		meta nfproto != ipv4 drop
+		iifname "tap0" ip saddr != {{.Guest}} drop
 		ip frag-off & 0x3fff != 0 drop
+		ip hdrlength != 5 drop
 	}
 }

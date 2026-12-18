@@ -24,7 +24,12 @@ table inet fenice {
 			127.0.0.0/8
 			169.254.0.0/16
 			172.16.0.0/12
+			192.0.0.0/24
+			192.0.2.0/24
 			192.168.0.0/16
+			198.18.0.0/15
+			198.51.100.0/24
+			203.0.113.0/24
 			224.0.0.0/4
 			240.0.0.0/4
 		}
@@ -45,6 +50,7 @@ table inet fenice {
 	chain antispoof {
 		type filter hook prerouting priority -450; policy drop;
 		meta nfproto != ipv4 drop
+		iifname "eth0" ip saddr { 10.122.0.0/15 } drop
 		iifname { "lo", "eth0" } accept
 		iifname . ip saddr @vm_src accept
 	}
@@ -65,6 +71,7 @@ table inet fenice {
 		meta nfproto != ipv4 drop
 		ct state invalid drop
 		ct state established accept
+		icmp type redirect drop
 		iifname "eth0" ct state related accept
 		ct state related drop
 		ip daddr @private4 drop

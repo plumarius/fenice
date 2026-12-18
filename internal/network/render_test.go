@@ -227,6 +227,7 @@ func TestRuleset(t *testing.T) {
 			return inOrder(block(root, "chain antispoof"), true,
 				`type filter hook prerouting priority -450; policy drop;`,
 				`meta nfproto != ipv4 drop`,
+				`iifname "eth0" ip saddr \{ 10\.122\.0\.0/16, 10\.123\.0\.0/16 \} drop`,
 				`iifname \{ "eth0", "lo" \} accept`,
 				`iifname \. ip saddr @vm_src accept`)
 		}},
@@ -265,6 +266,11 @@ func TestRuleset(t *testing.T) {
 				`iifname "eth0" ct state related accept`,
 				`ct state related drop`,
 				`iifname vmap @egress`)
+		}},
+		{"5d forward drops ICMP redirects before it accepts related", func() error {
+			return inOrder(block(root, "chain forward"), false,
+				`icmp type redirect drop`,
+				`iifname "eth0" ct state related accept`)
 		}},
 		{"6 private destinations dropped before any per-VM rule", func() error {
 			set := strings.FieldsFunc(strings.Join(block(root, "set private4"), " "), func(r rune) bool { return r == ' ' || r == ',' })
@@ -328,6 +334,14 @@ func TestRuleset(t *testing.T) {
 			return inOrder(block(vmns, "chain input"), false,
 				`iifname "tap0" ip saddr 10\.122\.3\.2 tcp dport 40000-40999 accept`)
 		}},
+		{"VM table: forward drops a source other than the guest from tap0", func() error {
+			return inOrder(block(vmns, "chain forward"), false,
+				`meta nfproto != ipv4 drop`,
+				`iifname "tap0" ip saddr != 10\.122\.3\.2 drop`)
+		}},
+		{"VM table: forward drops packets with IP options", func() error {
+			return inOrder(block(vmns, "chain forward"), false, `ip hdrlength != 5 drop`)
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if err := c.check(); err != nil {
@@ -341,6 +355,7 @@ func TestRuleset(t *testing.T) {
 var privateDestinations = []string{
 	"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
 	"172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
+	"192.0.0.0/24", "198.18.0.0/15", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24",
 }
 
 // nfprotoFirst fails unless text has want base chains, and each starts
