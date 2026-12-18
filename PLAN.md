@@ -242,7 +242,7 @@ column names the ADR in `docs/adr/`, or the milestone that will write it.
 | 2 | Host OS built with Buildroot as an EFI-stub kernel with the initramfs built in, running from RAM | One file to boot, sign and update; nothing on the host drifts || 0003 |
 | 3 | Two-stage init: copy the initramfs to tmpfs, then `switch_root` | The jailer's `pivot_root` fails when root is the initramfs | |
 | 4 | One Buildroot board folder per machine; hardware found at boot (uplink by name pattern and carrier, partitions by label) | A new machine needs one new folder, not code changes | |
-| 5 | Go for `feniced` and `fenice`, with `CGO_ENABLED=0` | Pure-Go netlink, nftables and SQLite; static binaries; easy cross-builds from the Mac || 0004 |
+| 5 | Go for `feniced` and `fenice`, with `CGO_ENABLED=0` | Pure-Go netlink and SQLite; static binaries; easy cross-builds from the Mac. The ruleset is loaded with the `nft` binary (ADR 0024) || 0004 |
 | 6 | Our own small Firecracker API client, no SDK | `firecracker-go-sdk` was archived on 2026-11-10; we need about 10 calls | |
 | 7 | API: Connect (connect-go v2) + protobuf, package `fenice.v1`, breaking-change check `WIRE_JSON`, declarative spec and status with a reconcile loop, a `host` field on every resource, a request id on every change | Typed clients, curl still works, self-repair after crashes || 0005 |
 | 8 | State in SQLite (`modernc.org/sqlite`); `feniced` adopts running VMs after a restart; a copy of the database before every schema migration | No cgo; a rollback must find a database it can read | |
