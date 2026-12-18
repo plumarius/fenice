@@ -22,11 +22,23 @@ reboot.
 - **The key is 64 random bytes made on the Mac at install.** It is the
   volume key itself; there is no passphrase and no key derivation.
 - **No LUKS header: plain dm-crypt, plus a key check value.** The Host
-  stores `HMAC-SHA256(key, "fenice data partition v1")` outside the
-  partition. `feniced` maps the partition only when the key matches it,
-  so a wrong key never mounts garbage. With no header, there is nothing
-  an attacker can change to weaken the cipher (such as a `cipher_null`
-  header).
+  stores this value outside the partition:
+
+  ```
+  HMAC-SHA256(key, "fenice data partition v1 aes-xts-plain64 key=512 sector=512 iv_offset=0 offset=0")
+  ```
+
+  `feniced` maps the partition only when the key matches it, so a wrong
+  key never mounts garbage. With no header, there is nothing an attacker
+  can change to weaken the cipher (such as a `cipher_null` header).
+- **The check value also covers the dm-crypt settings.** With no header,
+  the settings live only as constants in `feniced` and in the Rescue
+  image's `cryptsetup` command below. If a later Host image changed one
+  (for example the sector size to 4096), the key would still match, the
+  mapping would open, and XFS would see garbage. With the settings in the
+  check value, a changed setting fails like a wrong key and mounts
+  nothing. Fly.io hit the same kind of drift with LUKS2 header sizes
+  (https://fly.io/blog/machine-migrations/).
 - **The Mac holds the key.** It is kept in the macOS Keychain, one item
   per Host. At install, `fenice` also writes a recovery file with the key
   and the restic password, and tells the user to store it away from the
