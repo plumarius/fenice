@@ -158,11 +158,15 @@ reboot.
   checked. A VM disk or the
   database can also be corrupted without any error from dm-crypt. In the
   cloud this is the provider, whom the threat model already trusts. On
-  the laptop it is not covered. LUKS, BitLocker and FileVault without
-  integrity have the same limit. A TPM-measured boot (the "Later" item
-  above) protects the boot chain, not the data partition; detecting
-  changed data blocks needs dm-integrity or an AEAD cipher, which this
-  ADR declined for speed and space.
+  the laptop it is the attacker with long physical access, whom
+  THREAT_MODEL.md puts out of scope until Secure Boot (milestone 10).
+  That attacker has an easier path today: change the unsigned Host image
+  and catch the key at the next `Unlock`. So data integrity is worth
+  adding only after the boot chain is protected. LUKS, BitLocker and
+  FileVault without integrity have the same limit. A TPM-measured boot
+  (the "Later" item above) protects the boot chain, not the data
+  partition; detecting changed data blocks needs dm-integrity or an AEAD
+  cipher, which this ADR declined for speed and space.
 - The provisioning tool of milestone 7 makes the data partition
   encrypted from the start, so no plain partition ever needs migration.
 - **`feniced` makes the XFS filesystem on the first `Unlock`, not the
