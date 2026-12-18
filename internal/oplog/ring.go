@@ -112,23 +112,22 @@ func (r *RingFile) Write(p []byte) (int, error) {
 }
 
 func (r *RingFile) rotateLocked() error {
-	if err := r.file.Close(); err != nil {
-		r.file = nil
-		_ = r.openActiveLocked(false)
-		return err
-	}
+	err := r.file.Close()
 	r.file = nil
-	if err := os.Rename(r.path, r.path+".1"); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err == nil {
+		if err = os.Rename(r.path, r.path+".1"); errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+	}
+	if err == nil {
+		err = r.openActiveLocked(true)
+	}
+	if err != nil {
 		// Reopen the existing segment in append mode so logging survives a
 		// failed rotation (e.g. transient ENOSPC or rename failure).
 		_ = r.openActiveLocked(false)
-		return err
 	}
-	if err := r.openActiveLocked(true); err != nil {
-		_ = r.openActiveLocked(false)
-		return err
-	}
-	return nil
+	return err
 }
 
 // Dropped returns the number of writes that failed.
@@ -158,8 +157,8 @@ func ReadRingLines(path string) ([][]byte, error) {
 	const maxAttempts = 3
 	rotPath := path + ".1"
 
-	var lastOut [][]byte
-	for attempt := range maxAttempts {
+	var out [][]byte
+	for range maxAttempts {
 		activeBefore, err := statOptional(path)
 		if err != nil {
 			return nil, err
@@ -169,7 +168,7 @@ func ReadRingLines(path string) ([][]byte, error) {
 			return nil, err
 		}
 
-		var out [][]byte
+		out = nil
 		for _, p := range []string{rotPath, path} {
 			data, err := os.ReadFile(p)
 			if errors.Is(err, os.ErrNotExist) {
@@ -180,7 +179,6 @@ func ReadRingLines(path string) ([][]byte, error) {
 			}
 			out = append(out, completeValidJSONLines(data)...)
 		}
-		lastOut = out
 
 		activeAfter, err := statOptional(path)
 		if err != nil {
@@ -193,11 +191,8 @@ func ReadRingLines(path string) ([][]byte, error) {
 		if sameFileOrMissing(activeBefore, activeAfter) && sameFileOrMissing(rotBefore, rotAfter) {
 			return out, nil
 		}
-		if attempt == maxAttempts-1 {
-			return lastOut, nil
-		}
 	}
-	return lastOut, nil
+	return out, nil
 }
 
 func statOptional(path string) (os.FileInfo, error) {
@@ -226,7 +221,8 @@ func completeValidJSONLines(data []byte) [][]byte {
 			// Skip incomplete trailing fragment lacking '\n'.
 			break
 		}
-		line := bytes.Clone(data[:idx])
+		// data is a fresh os.ReadFile buffer, so lines can share it.
+		line := data[:idx:idx]
 		if len(line) > 0 && json.Valid(line) {
 			lines = append(lines, line)
 		}

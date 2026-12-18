@@ -18,6 +18,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,14 +46,10 @@ const stage2Arg = "stage2"
 // port. A normal build has no getty (PLAN.md, must have 1).
 var gettyPort string
 
-// stage2Logger fans out stage 2 operational logs to /dev/console and
-// /run/fenice/init.ndjson via slog.NewMultiHandler (ADR 0023). Stage 1 stays
-// console-only because switch_root replaces the root filesystem.
-var stage2Logger atomic.Pointer[slog.Logger]
-
-// ringOnlyLogger writes IP-free structured events directly to
-// /run/fenice/init.ndjson without duplicating console output.
-var ringOnlyLogger atomic.Pointer[slog.Logger]
+// ringLogger writes stage 2 operational logs to /run/fenice/init.ndjson
+// (ADR 0023). It is nil in stage 1, which stays console-only because
+// switch_root replaces the root filesystem.
+var ringLogger atomic.Pointer[slog.Logger]
 
 // uplinkDeadline is how long the uplink has to get an address before the
 // health line fails it. fenice-init keeps trying after it.
@@ -214,20 +211,22 @@ func setupStage2Logging(health *boot.Health) {
 	} else {
 		// Strict is always false in PID 1 so a stray attribute can never panic
 		// the kernel; tests verify banned keys with Strict: true.
-		jsonHandler := oplog.NewHandler(ring, &oplog.Options{Strict: false}).
-			WithAttrs([]slog.Attr{oplog.Component("init")})
-		ringOnlyLogger.Store(slog.New(jsonHandler))
-		stage2Logger.Store(slog.New(slog.NewMultiHandler(consoleHandler{}, jsonHandler)))
+		jsonHandler := oplog.NewHandler(ring, &oplog.Options{Strict: false, Uptime: boot.Uptime}).
+			WithAttrs([]slog.Attr{oplog.Component("init"), oplog.BootID(oplog.ReadBootID())})
+		ringLogger.Store(slog.New(jsonHandler))
 		say("oplog: " + oplog.InitLogPath)
 	}
 
 	var lastLine string
+	var lastJSON []byte
 	health.OnChange(func(snap boot.HealthSnapshot) {
-		b, err := json.Marshal(snap)
-		if err == nil {
-			b = append(b, '\n')
-			if err := oplog.AtomicWriteFile(oplog.HealthPath, b, 0o640); err != nil {
+		// A restarted check can set the same result again: skip the rewrite
+		// when health.json would not change.
+		if b, err := json.Marshal(snap); err == nil && !bytes.Equal(b, lastJSON) {
+			if err := oplog.AtomicWriteFile(oplog.HealthPath, append(b, '\n'), 0o640); err != nil {
 				say("error: health.json: " + err.Error())
+			} else {
+				lastJSON = b
 			}
 		}
 		if snap.Line != "" && snap.Line != lastLine {
@@ -238,7 +237,7 @@ func setupStage2Logging(health *boot.Health) {
 }
 
 func logRingEvent(msg string, attrs ...slog.Attr) {
-	if l := ringOnlyLogger.Load(); l != nil {
+	if l := ringLogger.Load(); l != nil {
 		l.LogAttrs(context.Background(), slog.LevelInfo, msg, attrs...)
 	}
 }
@@ -344,20 +343,6 @@ func keepGetty(reaper *boot.Reaper, port string) {
 	}
 }
 
-// consoleHandler formats slog records in fenice-init's existing serial console
-// format ("fenice-init: <msg> up=X.XXs").
-type consoleHandler struct{}
-
-func (consoleHandler) Enabled(context.Context, slog.Level) bool { return true }
-
-func (consoleHandler) Handle(_ context.Context, r slog.Record) error {
-	writeConsole(r.Message)
-	return nil
-}
-
-func (h consoleHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
-func (h consoleHandler) WithGroup(string) slog.Handler      { return h }
-
 func writeConsole(line string) {
 	_, _ = fmt.Fprintln(os.Stdout, boot.WithUptime("fenice-init: "+line, boot.Uptime()))
 }
@@ -366,13 +351,12 @@ func writeConsole(line string) {
 // /dev/console and /run/fenice/init.ndjson in stage 2. A failed write is
 // dropped: PID 1 has no other place to report it.
 func say(line string) {
-	if l := stage2Logger.Load(); l != nil {
-		if strings.HasPrefix(line, "error:") {
-			l.Error(line)
-			return
-		}
-		l.Info(line)
-		return
-	}
 	writeConsole(line)
+	if l := ringLogger.Load(); l != nil {
+		level := slog.LevelInfo
+		if strings.HasPrefix(line, "error:") {
+			level = slog.LevelError
+		}
+		l.LogAttrs(context.Background(), level, line)
+	}
 }

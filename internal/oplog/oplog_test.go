@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"testing/slogtest"
+	"time"
 )
 
 func TestHandlerSlogtest(t *testing.T) {
@@ -171,7 +172,7 @@ func TestSanitizeEscapesC0DELAndC1ControlChars(t *testing.T) {
 
 func TestMaxLineBytesProducesValidJSON(t *testing.T) {
 	var buf bytes.Buffer
-	l := slog.New(NewHandler(&buf, &Options{MaxLineBytes: 512}))
+	l := slog.New(NewHandler(&buf, &Options{MaxLineBytes: 512})).With(Component("init"), BootID("b-1"))
 
 	var args []any
 	for i := range 40 {
@@ -192,6 +193,9 @@ func TestMaxLineBytesProducesValidJSON(t *testing.T) {
 	}
 	if m["truncated"] != true {
 		t.Errorf("expected truncated=true, got %v", m)
+	}
+	if m["component"] != "init" || m["boot_id"] != "b-1" {
+		t.Errorf("truncated record lost component or boot_id: %v", m)
 	}
 }
 
@@ -360,5 +364,91 @@ func TestSafeHandlerRecoversTypedNilAndPanickingErrorOrStringer(t *testing.T) {
 	}
 	if !strings.Contains(m["panic_str"].(string), "!PANIC=boom-str") {
 		t.Errorf("panic_str = %v", m["panic_str"])
+	}
+}
+
+func TestUptimeAndUTCTime(t *testing.T) {
+	var buf bytes.Buffer
+	uptime := func() time.Duration { return 4210600 * time.Microsecond }
+	slog.New(NewHandler(&buf, &Options{Uptime: uptime})).Info("uplink ready", slog.String("ifname", "eth0"))
+
+	var m map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["up"] != 4.211 {
+		t.Errorf("up = %v, want 4.211", m["up"])
+	}
+	ts, _ := m["time"].(string)
+	if !strings.HasSuffix(ts, "Z") {
+		t.Errorf("time = %q, want UTC with a Z suffix", ts)
+	}
+}
+
+func TestErrUsesTheErrKey(t *testing.T) {
+	var buf bytes.Buffer
+	slog.New(NewHandler(&buf, nil)).Error("attach", Err(errors.New("no space")))
+	if !strings.Contains(buf.String(), `"err":"no space"`) {
+		t.Errorf("got %s, want \"err\":\"no space\"", buf.String())
+	}
+}
+
+func TestReadBootID(t *testing.T) {
+	old := bootIDPath
+	t.Cleanup(func() { bootIDPath = old })
+
+	bootIDPath = filepath.Join(t.TempDir(), "boot_id")
+	if got := ReadBootID(); got != "" {
+		t.Errorf("missing file: ReadBootID() = %q, want empty", got)
+	}
+	if err := os.WriteFile(bootIDPath, []byte("6f1c2d3e-aaaa-bbbb-cccc-1234567890ab\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadBootID(); got != "6f1c2d3e-aaaa-bbbb-cccc-1234567890ab" {
+		t.Errorf("ReadBootID() = %q", got)
+	}
+}
+
+// FuzzHandler checks the handler's promises for any message, key and value:
+// each record is one valid JSON line within MaxLineBytes, and no decoded
+// string holds a C0, DEL or C1 control character.
+func FuzzHandler(f *testing.F) {
+	f.Add("plain", "k", "v", 0)
+	f.Add("bad\x1b[2Jtext", "githubToken", "v\u009b31m", 0)
+	f.Add(strings.Repeat("<", 3000), "field", strings.Repeat("\x00", 3000), 1)
+	f.Add("\xff\xfe", "\x1b", "\r\n", 2)
+	f.Fuzz(func(t *testing.T, msg, key, val string, extra int) {
+		var buf bytes.Buffer
+		l := slog.New(NewHandler(&buf, &Options{MaxLineBytes: 256 + (extra&7)*512})).With(Component("init"))
+		l.Info(msg, slog.String(key, val), Err(errors.New(val)))
+
+		out := buf.Bytes()
+		max := 256 + (extra&7)*512
+		if len(out) > max {
+			t.Fatalf("line is %d bytes, cap %d", len(out), max)
+		}
+		if bytes.Count(out, []byte("\n")) != 1 || out[len(out)-1] != '\n' {
+			t.Fatalf("not exactly one line: %q", out)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(out, &m); err != nil {
+			t.Fatalf("invalid JSON: %v: %q", err, out)
+		}
+		checkNoControl(t, m)
+	})
+}
+
+func checkNoControl(t *testing.T, v any) {
+	t.Helper()
+	switch v := v.(type) {
+	case string:
+		if strings.IndexFunc(v, isControl) >= 0 {
+			t.Fatalf("control character survived: %q", v)
+		}
+	case map[string]any:
+		for k, x := range v {
+			checkNoControl(t, k)
+			checkNoControl(t, x)
+		}
 	}
 }

@@ -177,11 +177,18 @@ func (h *Health) emit() {
 	defer h.emitMu.Unlock()
 
 	h.mu.Lock()
-	snap := h.snapshotLocked()
 	onChange := h.onChange
+	var snap HealthSnapshot
+	if onChange != nil {
+		snap = h.snapshotLocked()
+	} else {
+		// Without a listener only the line is needed.
+		snap.Line, _, _ = h.formatLineLocked()
+	}
 	h.mu.Unlock()
 
-	if !snap.Pending && snap.Line != "" && snap.Line != h.printed {
+	// formatLineLocked returns "" exactly while a check is pending.
+	if snap.Line != "" && snap.Line != h.printed {
 		h.printed = snap.Line
 		if h.print != nil {
 			h.print(snap.Line)

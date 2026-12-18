@@ -20,8 +20,10 @@ research behind this decision is in `docs/research/diagnostics-and-telemetry.md`
   milestone 3 onward, a shared zero-dependency leaf package (`internal/oplog`,
   added to `leaves` in `tests/layers/layers.go`) configures `log/slog` for
   `fenice-init`, `feniced`, and `fenice` with `req_id` (decision 7),
-  component, event, stable error codes, opaque `vm_idx`, `<= 4 KiB` line caps,
-  control/ANSI escaping, and a handler-level banned-key guard (`token`,
+  component, event, stable error codes, opaque `vm_idx`, one `err` key for
+  error values, `boot_id` and `up` (seconds since boot, which stays ordered
+  while the wall clock is still being set), UTC `time`, `<= 4 KiB` line caps,
+  control/ANSI escaping of keys and values, and a handler-level banned-key guard (`token`,
   `secret`, `password`, `key`, `repo`, `vm_name`, `dns_query`, `dst_ip`,
   `home` — panicking in tests, redacting in production). `fenice-init` fans
   out operational logs to `/dev/console` (keeping the **Health line** format
