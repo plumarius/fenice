@@ -93,10 +93,34 @@ reboot.
   the user enrolls a new Host after a theft, as today.
 - The provisioning tool of milestone 7 makes the data partition
   encrypted from the start, so no plain partition ever needs migration.
+- **`feniced` makes the XFS filesystem on the first `Unlock`, not the
+  provisioning tool (#388).** With no LUKS header, XFS can only be made
+  through the mapping, and the mapping needs the key. If the tool made
+  it, the key would have to reach the live USB system, most likely as a
+  file on a USB stick that is easy to lose and cannot be reliably wiped.
+  So the key leaves the Mac only over the pinned TLS connection, as on
+  every `Unlock`. The tool writes only the key check value, which is not
+  a secret, and a marker file `data-unformatted` on `FENICE-META`
+  (ADR 0023). On `Unlock`, after the key matches, `feniced` maps the
+  partition and then:
+
+  ```
+  marker present           -> mkfs.xfs, mount, then delete the marker
+  marker absent, XFS       -> mount
+  marker absent, no XFS    -> refuse ("data partition is damaged"), format nothing
+  ```
+
+  The marker tells a new partition from a damaged one, so `feniced`
+  never formats a partition that once held data. The marker is deleted
+  only after the mount works and before any VM starts, so a crash during
+  `mkfs.xfs` formats again on the next `Unlock`, and no data is lost. `mkfs.xfs` (xfsprogs, C) joins the Host image for
+  this and is listed in its `legal-info` (#267); it runs once per disk.
 - Tests, each showing the attack fails (ADR 0011):
   - A raw read of the data partition finds no XFS signature and no known
     file content of a VM.
   - A wrong key is refused, and nothing is mounted.
+  - With no marker and no XFS inside the mapping, `Unlock` formats
+    nothing and reports the partition as damaged.
   - After a boot the CLI did not ask for, `fenice host unlock --yes`
     still asks a person.
   - Before unlock, `feniced` refuses every call except health, logs and
