@@ -36,7 +36,7 @@ under "The ruleset of #134". ADR 0023 says how the rules are rendered.
  |   up0   10.123.3.1/31, default via 10.123.3.0  |
  |   tap0  10.122.3.1/30 (gateway), rp_filter=1   |
  |   dnsmasq on 10.122.3.1:53, CapEff 0           |
- |   table inet fenice_vm: input only, no ct      |
+ |   table inet fenice_vm: stateless, no ct       |
  |   jailer -> firecracker, guest 10.122.3.2      |
  +------------------------------------------------+
 ```
@@ -46,21 +46,31 @@ The VM's own table, loaded by `feniced` from the root namespace, as
 
 ```
 table inet fenice_vm {
+    counter frag_from_guest {}
+    counter options_from_guest {}
+    counter spoof_to_local {}
+    counter input_other {}
+    counter spoof_from_guest {}
+    chain prerouting {
+        type filter hook prerouting priority -450; policy accept;
+        meta nfproto != ipv4 drop
+        iifname "tap0" ip frag-off & 0x3fff != 0 counter name "frag_from_guest" drop
+        iifname "tap0" ip hdrlength != 5 counter name "options_from_guest" drop
+    }
     chain input {
         type filter hook input priority filter; policy drop;
         meta nfproto != ipv4 drop
         iifname "lo" accept
-        iifname "tap0" ip saddr != 10.122.3.2 drop
+        iifname "tap0" ip saddr != 10.122.3.2 counter name "spoof_to_local" drop
         iifname "tap0" ip daddr 10.122.3.1 meta l4proto { tcp, udp } th dport 53 accept
-        iifname "tap0" ip saddr 10.122.3.2 tcp dport 40000-40999 accept
+        iifname "tap0" ip saddr 10.122.3.2 ip daddr 10.122.3.1 tcp dport 40000-40999 accept
         iifname "up0" ip daddr 10.123.3.1 accept
+        counter name "input_other" drop
     }
     chain forward {
         type filter hook forward priority filter; policy accept;
         meta nfproto != ipv4 drop
-        iifname "tap0" ip saddr != 10.122.3.2 drop
-        ip frag-off & 0x3fff != 0 drop
-        ip hdrlength != 5 drop
+        iifname "tap0" ip saddr != 10.122.3.2 counter name "spoof_from_guest" drop
     }
 }
 ```
@@ -252,8 +262,15 @@ templates say the same next to each rule.
 - **A guest SYN that conntrack calls established is dropped.** After a
   server resets a flow, conntrack ignores a new SYN on the same 5-tuple
   and keeps the old entry (`nf_conntrack_proto_tcp.c`), so the flow would
-  skip the VM's chain: no log line, no rate limit, no count. The guest
-  retries, and the old entry expires within 10 s.
+  skip the VM's chain: no log line, no rate limit, no count. After a
+  reset the old entry is in CLOSE and expires within 10 s, so the guest's
+  retry gets through. The cost: when the old entry is still ESTABLISHED,
+  for example because the server went silent and the guest's socket timed
+  out without a RST, a SYN that reuses the same source port to the same
+  destination is dropped until that entry expires (300 s with
+  unacknowledged data, up to 5 days otherwise). This is rare, because the
+  application's next connect picks a new source port. The counter
+  `syn_on_established` shows it; #405 lets `feniced` delete such an entry.
 - **The limit and the log count connections.** `ct state new` lasts until
   the first reply, so a later packet of a flow the VM's chain already
   accepted is accepted in `forward` by `ct state new ct status

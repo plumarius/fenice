@@ -137,8 +137,11 @@ table inet fenice {
 		# A guest SYN that conntrack calls established. After the server
 		# resets a flow, conntrack ignores a new SYN on the same 5-tuple
 		# and keeps the old entry (nf_conntrack_proto_tcp.c), so the flow
-		# would skip the VM's chain: no log line, no limit, no count. The
-		# guest retries, and the old entry expires within 10 s.
+		# would skip the VM's chain: no log line, no limit, no count.
+		# After a reset the old entry is in CLOSE and expires within 10 s.
+		# If the old entry is still ESTABLISHED (the server went silent),
+		# a SYN that reuses its 5-tuple is dropped until it expires: up to
+		# its full timeout. Rare, because a new connect picks a new port.
 		iifname != "{{.Uplink}}" tcp flags & (syn | ack) == syn ct state established counter name "syn_on_established" drop
 		ct state established accept
 		# "new" lasts until the first reply. A later packet of a flow the

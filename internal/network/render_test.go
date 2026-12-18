@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -327,8 +328,12 @@ func TestRuleset(t *testing.T) {
 			if len(vmChain) < 2 {
 				return fmt.Errorf("chain vm_3 is too short: %q", vmChain)
 			}
-			if err := inOrder(block(add, "set conns_3"), false, `size [2-9]\d*`); err != nil {
-				return err
+			m := regexp.MustCompile(`size (\d+)`).FindStringSubmatch(strings.Join(block(add, "set conns_3"), "\n"))
+			if m == nil {
+				return fmt.Errorf("set conns_3 has no size")
+			}
+			if n, _ := strconv.Atoi(m[1]); n < 4 {
+				return fmt.Errorf("set conns_3 has size %d, want at least 4", n)
 			}
 			return inOrder(vmChain[len(vmChain)-2:], true,
 				`ct state new add @conns_3 \{ ip saddr ct count \d+ \} accept`,
