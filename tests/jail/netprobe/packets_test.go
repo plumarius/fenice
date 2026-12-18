@@ -238,14 +238,9 @@ func TestNflogBindBytes(t *testing.T) {
 		"20000000", "0104", "0500", "08000000", "00000000", "00000001",
 		"0a00", "0200", "0000ffff", "02", "00", "0000", // NFULA_CFG_MODE: range 0xffff, NFULNL_COPY_PACKET
 	}, "")
-	if got := hex.EncodeToString(modeBytes(8, 1)); got != want {
+	if got := hex.EncodeToString(nflogMode(8, 1)); got != want {
 		t.Errorf("mode:\n got %s\nwant %s", got, want)
 	}
-}
-
-// modeBytes is the mode request nflog sends.
-func modeBytes(seq uint32, group uint16) []byte {
-	return nflogMode(seq, group, 0xffff)
 }
 
 // record returns an NFULNL_MSG_PACKET message as __build_packet_message

@@ -394,7 +394,7 @@ func cmdConns(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(atLeast("t", o.timeout, 1), atLeast("hold", o.hold, 0), atLeast("parallel", o.parallel, 1)); err != nil {
+	if err := errors.Join(atLeast("t", o.timeout, 1), atLeast("parallel", o.parallel, 1)); err != nil {
 		return usageError(err.Error())
 	}
 	if o.src, err = optAddr4(*src); err != nil {

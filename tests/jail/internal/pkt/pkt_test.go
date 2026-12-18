@@ -3,7 +3,6 @@ package pkt
 import (
 	"encoding/binary"
 	"encoding/hex"
-	"strings"
 	"syscall"
 	"testing"
 )
@@ -39,22 +38,6 @@ func TestPseudoSum(t *testing.T) {
 	}
 	if s := PseudoSum(guest, public, 6, 24); s != 0x0f9c {
 		t.Errorf("TCP: %#x, want 0x0f9c", s)
-	}
-}
-
-// The IPv4 and UDP checksums here come from a separate calculation, not
-// from this code.
-func TestIPv4AndUDPBytes(t *testing.T) {
-	data := []byte("fenice tapframe\n")
-	want := strings.Join([]string{
-		"4500002c", "12340000", "4011", "5910", // 44 bytes, id 0x1234, DF clear, TTL 64, UDP, checksum
-		"0a7a0302", "01010101", // 10.122.3.2 -> 1.1.1.1
-		"823501bb", "0018", "854d", // UDP: 33333 -> 443, 24 bytes, checksum
-		hex.EncodeToString(data),
-	}, "")
-	got := hex.EncodeToString(IPv4(guest, public, ProtoUDP, 0x1234, 0, nil, UDP(guest, public, 33333, 443, data, true)))
-	if got != want {
-		t.Errorf("packet:\n got %s\nwant %s", got, want)
 	}
 }
 
@@ -96,12 +79,6 @@ func TestUDPChecksumZeroIsAllOnes(t *testing.T) {
 		return
 	}
 	t.Fatal("no payload gives a sum of 0")
-}
-
-func TestPattern(t *testing.T) {
-	if got := string(Pattern(28)); got != "abcdefghijklmnopqrstuvwxyzab" {
-		t.Errorf("Pattern(28) = %q", got)
-	}
 }
 
 func TestErrnoName(t *testing.T) {

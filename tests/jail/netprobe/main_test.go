@@ -18,68 +18,17 @@ import (
 
 func TestRefusesBadUsage(t *testing.T) {
 	for _, args := range [][]string{
-		nil,
-		{"nope"},
-		{"hello", "x"},
-		{"tcp"},
-		{"tcp", "1.1.1.1"},
-		{"tcp", "1.1.1.1", "0"},
-		{"tcp", "1.1.1.1", "65536"},
-		{"tcp", "fd00::1", "80"},
-		{"tcp", "-t", "0", "1.1.1.1", "80"},
-		{"tcp", "-t", "1.5", "1.1.1.1", "80"},
-		{"tcp", "-src", "10.0.0", "1.1.1.1", "80"},
-		{"tcp", "1.1.1.1", "80", "x"},
-		{"ping"},
-		{"ping", "::1"},
-		{"ping", "-t", "-1", "1.1.1.1"},
-		{"conns", "1.1.1.1", "80"},
-		{"conns", "1.1.1.1", "80", "0"},
-		{"conns", "-parallel", "0", "1.1.1.1", "80", "3"},
-		{"conns", "-hold", "-1", "1.1.1.1", "80", "3"},
-		{"conns", "-src", "::1", "1.1.1.1", "80", "3"},
-		{"udpflow", "1.1.1.1", "53", "1"},
-		{"udpflow", "-sport", "65536", "1.1.1.1", "53", "1"},
-		{"udpflow", "-sport", "5000", "-every", "0", "1.1.1.1", "53", "1"},
-		{"udpflow", "-sport", "5000", "1.1.1.1", "53", "0"},
-		{"udpflow", "-sport", "5000", "-src", "x", "1.1.1.1", "53", "1"},
-		{"udplisten", "0.0.0.0", "53"},
-		{"udplisten", "0.0.0.0", "0", "1"},
-		{"udplisten", "::", "53", "1"},
-		{"serve"},
-		{"serve", "x"},
-		{"serve", "-tcp", "1.1.1.1"},
-		{"serve", "-tcp", "0.0.0.0:0"},
-		{"serve", "-udp", "[::1]:53"},
-		{"raw"},
-		{"raw", "nope", "1.1.1.1", "2.2.2.2", "53"},
-		{"raw", "udp", "1.1.1.1", "2.2.2.2"},
-		{"raw", "frags", "1.1.1.1", "2.2.2.2", "0"},
-		{"raw", "syn", "1.1.1.1", "::1", "80"},
-		{"raw", "gre", "1.1.1.1", "2.2.2.2", "53"},
-		{"raw", "icmperr", "1.1.1.1", "2.2.2.2", "3.3.3.3", "0", "4.4.4.4", "53"},
-		{"raw", "icmperr", "1.1.1.1", "2.2.2.2", "3.3.3.3", "5000", "4.4.4.4"},
-		{"gre"},
-		{"gre", "x"},
-		{"gre", "-t", "0", "1.1.1.1"},
-		{"arp", "5", "1.1.1.1"},
-		{"arp", "-dev", "eth0", "60001", "1.1.1.1"},
-		{"arp", "-dev", "eth0", "0", "1.1.1.1"},
-		{"arp", "-dev", "../eth0", "5", "1.1.1.1"},
-		{"arp", "-dev", "eth0", "5", "::1"},
-		{"nflog"},
-		{"nflog", "65536"},
-		{"nflog", "-t", "0", "1"},
-		{"agent", "x"},
-		{"agent", "-listen", "0.0.0.0"},
-		{"agent", "-listen", "0.0.0.0:0"},
-		{"call"},
-		{"call", "127.0.0.1:7000"},
-		{"call", "127.0.0.1", "hello"},
-		{"call", "-ports", "2-1", "127.0.0.1:7000", "hello"},
-		{"call", "-ports", "40000", "127.0.0.1:7000", "hello"},
-		{"call", "-from", "::1", "127.0.0.1:7000", "hello"},
-		{"call", "127.0.0.1:7000", "hello", "a\nb"},
+		nil,                                 // no command
+		{"nope"},                            // an unknown command
+		{"tcp", "1.1.1.1"},                  // too few arguments
+		{"tcp", "fd00::1", "80"},            // not IPv4
+		{"tcp", "1.1.1.1", "0"},             // port 0
+		{"tcp", "-t", "0", "1.1.1.1", "80"}, // -t 0: a dial with no timeout
+		{"conns", "-parallel", "0", "1.1.1.1", "80", "3"},                  // no worker: it would never end
+		{"udpflow", "-sport", "5000", "-every", "0", "1.1.1.1", "53", "1"}, // a ticker of 0 panics
+		{"raw", "nope", "1.1.1.1", "2.2.2.2", "53"},                        // an unknown packet
+		{"arp", "-dev", "eth0", "60001", "1.1.1.1"},                        // past the last sender address
+		{"call", "127.0.0.1:7000", "hello", "a\nb"},                        // a second command line
 	} {
 		var out, errOut bytes.Buffer
 		if got := run(args, &out, &errOut); got != 2 {

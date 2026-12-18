@@ -308,13 +308,13 @@ func nflogBind(seq uint32, group uint16) []byte {
 	return nflogConfig(seq, group, nfulaCfgCmd, []byte{nfulnlCfgCmdBind})
 }
 
-// nflogMode returns the request that asks for each logged packet, up to
-// rng bytes of it: struct nfulnl_msg_config_mode, a big endian
+// nflogMode returns the request that asks for the whole of each logged
+// packet, range 0xffff: struct nfulnl_msg_config_mode, a big endian
 // copy_range and the copy_mode, packed (nfnetlink_log.h lines 85 to 89).
 // nfulnl_set_mode caps the range at 0xffff less an attribute header
 // (nfnetlink_log.c lines 55 and 278 to 284).
-func nflogMode(seq uint32, group uint16, rng uint32) []byte {
-	m := binary.BigEndian.AppendUint32(nil, rng)
+func nflogMode(seq uint32, group uint16) []byte {
+	m := binary.BigEndian.AppendUint32(nil, 0xffff)
 	m = append(m, nfulnlCopyPacket, 0)
 	return nflogConfig(seq, group, nfulaCfgMode, m)
 }

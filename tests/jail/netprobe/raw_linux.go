@@ -219,7 +219,7 @@ func nflog(groups []uint16, wait time.Duration, out io.Writer) error {
 	buf := make([]byte, 1<<18)
 	seq := uint32(0)
 	for _, g := range groups {
-		for _, req := range []func(uint32, uint16) []byte{nflogBind, modePacket} {
+		for _, req := range []func(uint32, uint16) []byte{nflogBind, nflogMode} {
 			seq++
 			if err := request(fd, req(seq, g), seq, buf); err != nil {
 				return fmt.Errorf("NFLOG group %d: %w", g, err)
@@ -245,11 +245,6 @@ func nflog(groups []uint16, wait time.Duration, out io.Writer) error {
 			}
 		}
 	}
-}
-
-// modePacket is nflogMode with the whole packet asked for.
-func modePacket(seq uint32, group uint16) []byte {
-	return nflogMode(seq, group, 0xffff)
 }
 
 // request sends one netlink request and waits up to 5 seconds for its
