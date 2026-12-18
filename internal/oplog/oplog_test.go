@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -312,5 +313,52 @@ func TestAtomicWriteFile(t *testing.T) {
 	}
 	if string(got) != `{"healthy":true}` {
 		t.Errorf("got %q", got)
+	}
+}
+
+type valueErr struct{}
+
+func (valueErr) Error() string { return "e" }
+
+type valueStringer struct{}
+
+func (valueStringer) String() string { return "s" }
+
+type panicErr struct{}
+
+func (panicErr) Error() string { panic("boom-err") }
+
+type panicStringer struct{}
+
+func (panicStringer) String() string { panic("boom-str") }
+
+func TestSafeHandlerRecoversTypedNilAndPanickingErrorOrStringer(t *testing.T) {
+	var buf bytes.Buffer
+	l := slog.New(NewHandler(&buf, &Options{Strict: true}))
+
+	var nilErr *valueErr
+	var nilStr *valueStringer
+	l.Error("recover",
+		slog.Any("nil_err", error(nilErr)),
+		slog.Any("nil_str", fmt.Stringer(nilStr)),
+		slog.Any("panic_err", error(panicErr{})),
+		slog.Any("panic_str", fmt.Stringer(panicStringer{})),
+	)
+
+	var m map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &m); err != nil {
+		t.Fatalf("invalid json: %v (%s)", err, buf.String())
+	}
+	if m["nil_err"] != "<nil>" {
+		t.Errorf("nil_err = %v, want <nil>", m["nil_err"])
+	}
+	if m["nil_str"] != "<nil>" {
+		t.Errorf("nil_str = %v, want <nil>", m["nil_str"])
+	}
+	if !strings.Contains(m["panic_err"].(string), "!PANIC=boom-err") {
+		t.Errorf("panic_err = %v", m["panic_err"])
+	}
+	if !strings.Contains(m["panic_str"].(string), "!PANIC=boom-str") {
+		t.Errorf("panic_str = %v", m["panic_str"])
 	}
 }

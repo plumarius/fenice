@@ -50,6 +50,10 @@ var gettyPort string
 // console-only because switch_root replaces the root filesystem.
 var stage2Logger atomic.Pointer[slog.Logger]
 
+// ringOnlyLogger writes IP-free structured events directly to
+// /run/fenice/init.ndjson without duplicating console output.
+var ringOnlyLogger atomic.Pointer[slog.Logger]
+
 // uplinkDeadline is how long the uplink has to get an address before the
 // health line fails it. fenice-init keeps trying after it.
 const uplinkDeadline = 30 * time.Second
@@ -139,18 +143,22 @@ func stage2(signals *boot.Signals, health *boot.Health) {
 		go health.Supervise("getty", func() { keepGetty(reaper, gettyPort) })
 	}
 	// A restarted KeepUplink calls back again, so the Once keeps it to
-	// one SNTP loop.
+	// one SNTP loop. Uplink and SNTP keep logging full LAN/router/DNS/server
+	// details to /dev/console only (ADR 0023 keeps LAN IPs out of init.ndjson),
+	// while IP-free structured readiness events go to the ring.
 	var clockOnce sync.Once
 	go health.Supervise("uplink", func() {
-		boot.KeepUplink(say, func(ifname string) {
+		boot.KeepUplink(writeConsole, func(ifname string) {
 			health.Set("uplink", ifname, nil)
+			logRingEvent("uplink ready", slog.String("ifname", ifname))
 			// The kernel adds IPv6 addresses only to an interface that is
 			// up, so this is the first moment the check means something.
 			checkIPv6(health)
 			clockOnce.Do(func() {
 				// "sntp" is not a check: clock=ok means the floor holds,
 				// and a restarted loop does not change that.
-				go health.Supervise("sntp", func() { boot.KeepClock(version.Floor(), say) })
+				logRingEvent("sntp started")
+				go health.Supervise("sntp", func() { boot.KeepClock(version.Floor(), writeConsole) })
 			})
 		})
 	})
@@ -208,17 +216,10 @@ func setupStage2Logging(health *boot.Health) {
 		// the kernel; tests verify banned keys with Strict: true.
 		jsonHandler := oplog.NewHandler(ring, &oplog.Options{Strict: false}).
 			WithAttrs([]slog.Attr{oplog.Component("init")})
+		ringOnlyLogger.Store(slog.New(jsonHandler))
 		stage2Logger.Store(slog.New(slog.NewMultiHandler(consoleHandler{}, jsonHandler)))
 		say("oplog: " + oplog.InitLogPath)
 	}
-
-	ringOnly := func() *slog.Logger {
-		if ring == nil {
-			return nil
-		}
-		return slog.New(oplog.NewHandler(ring, &oplog.Options{Strict: false}).
-			WithAttrs([]slog.Attr{oplog.Component("init")}))
-	}()
 
 	var lastLine string
 	health.OnChange(func(snap boot.HealthSnapshot) {
@@ -229,11 +230,17 @@ func setupStage2Logging(health *boot.Health) {
 				say("error: health.json: " + err.Error())
 			}
 		}
-		if ringOnly != nil && snap.Line != "" && snap.Line != lastLine {
+		if snap.Line != "" && snap.Line != lastLine {
 			lastLine = snap.Line
-			ringOnly.Info("health", slog.Bool("healthy", snap.Healthy), slog.String("line", snap.Line))
+			logRingEvent("health", slog.Bool("healthy", snap.Healthy), slog.String("line", snap.Line))
 		}
 	})
+}
+
+func logRingEvent(msg string, attrs ...slog.Attr) {
+	if l := ringOnlyLogger.Load(); l != nil {
+		l.LogAttrs(context.Background(), slog.LevelInfo, msg, attrs...)
+	}
 }
 
 // writeSysctls writes the table of hardening sysctls. Each failure gets its

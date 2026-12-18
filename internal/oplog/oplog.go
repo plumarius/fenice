@@ -3,9 +3,10 @@
 //
 // Operational logs stay strictly separate from per-VM traffic logs (nflog and
 // feniced dns-worker). Every JSON record is capped at MaxLineBytes, escapes
-// C0/DEL/C1 control and ANSI bytes, and enforces a handler-level banned-key
-// and structured-value guard so secrets, tokens, VM names, repo names, and
-// traffic payloads never enter the operational log stream.
+// C0/DEL/C1 control and ANSI bytes, and enforces handler-level banned-key and
+// unstructured-value guards so banned attributes and arbitrary maps/structs do
+// not enter the stream; callers must still keep secrets, tokens, VM/repo names,
+// and LAN addresses out of free-text log messages.
 package oplog
 
 import (
@@ -14,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
 	"strings"
 )
 
@@ -161,9 +163,9 @@ func sanitizeAttr(groups []string, a slog.Attr, maxStringBytes int, strict bool)
 		}
 		switch v := val.(type) {
 		case error:
-			return slog.String(a.Key, SanitizeString(v.Error(), maxStringBytes))
+			return slog.String(a.Key, SanitizeString(safeError(v), maxStringBytes))
 		case fmt.Stringer:
-			return slog.String(a.Key, SanitizeString(v.String(), maxStringBytes))
+			return slog.String(a.Key, SanitizeString(safeStringer(v), maxStringBytes))
 		default:
 			// Arbitrary maps/structs would bypass ReplaceAttr via json.Marshal.
 			if strict {
@@ -173,6 +175,32 @@ func sanitizeAttr(groups []string, a slog.Attr, maxStringBytes int, strict bool)
 		}
 	}
 	return a
+}
+
+func safeError(e error) (out string) {
+	defer func() {
+		if r := recover(); r != nil {
+			if rv := reflect.ValueOf(e); rv.Kind() == reflect.Pointer && rv.IsNil() {
+				out = "<nil>"
+				return
+			}
+			out = fmt.Sprintf("!PANIC=%v", r)
+		}
+	}()
+	return e.Error()
+}
+
+func safeStringer(s fmt.Stringer) (out string) {
+	defer func() {
+		if r := recover(); r != nil {
+			if rv := reflect.ValueOf(s); rv.Kind() == reflect.Pointer && rv.IsNil() {
+				out = "<nil>"
+				return
+			}
+			out = fmt.Sprintf("!PANIC=%v", r)
+		}
+	}()
+	return s.String()
 }
 
 // SanitizeString coerces invalid UTF-8, escapes C0 (< 0x20), DEL (0x7f), and
