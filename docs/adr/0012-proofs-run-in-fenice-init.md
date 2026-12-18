@@ -69,8 +69,9 @@ A try that needs files only root can make, such as the `fs.protected_*` tries, r
   any other crash. The child prints `armed` just before the try, so a crash
   of its own never counts as a pass.
 - uid and gid 65532 are the proof child's, and 65531 owns the test files of
-  the file proofs. Nothing else on the Host may use them. 65534 (`nobody`) is
-  left to programs such as dnsmasq.
+  the file proofs. Nothing else on the Host may use them. No resolver runs as
+  65534 (`nobody`): each VM's resolver (`feniced dns-worker`) has its own uid,
+  `200000 + n` (ADR 0013, ADR 0015).
 - The kernel prints a line for each refused try that it logs, such as the
   `traps:` line of a crash child, a `Lockdown:` line, or Yama's
   `ptrace attach of ... was attempted by ...` line. These lines are

@@ -14,8 +14,9 @@ import (
 const ChildArg = "proof-child"
 
 // childUID is the uid and gid of a non-root proof child. Nothing else on the
-// Host uses it; 65534 (nobody) is left to programs such as dnsmasq, because
-// two programs with one uid may signal and trace each other.
+// Host uses it, because two programs with one uid may signal and trace each
+// other. No resolver runs as 65534 (nobody): each VM's resolver (feniced
+// dns-worker) has its own uid, 200000 + n (ADR 0013, ADR 0015).
 const childUID = 65532
 
 // IsChild reports whether a process with this pid and these arguments is a

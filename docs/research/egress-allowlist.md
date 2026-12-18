@@ -254,6 +254,11 @@ removes an entry (section 4.6).
 
 ### 1.7 What dnsmasq needs for this
 
+> **Superseded by ADR 0013:** there is no `dnsmasq` — each VM runs a pure-Go
+> `feniced dns-worker` with no capability, and only `feniced` writes nftables.
+> On a Host without user namespaces, `CAP_NET_ADMIN` in a VM namespace does not
+> stay in that namespace.
+
 - **The build.** `src/config.h` line 207 has `/* #define HAVE_NFTSET */`.
   It is off by default, and the Makefile links libnftables only with it
   (lines 70 and 71) [code]. Buildroot 2026.11's `dnsmasq.mk` and
@@ -419,6 +424,12 @@ table of its own:
 - `feniced` can load, replace and delete one VM's table in one `nft -f`
   transaction without touching the others.
 - Each VM's dnsmasq (section 1.7) reaches only its own table.
+
+> **Superseded by ADR 0013:** there is no `dnsmasq`, and on a Host without user
+> namespaces `CAP_NET_ADMIN` in a VM namespace does not stay in that namespace.
+> Filters, NAT and conntrack live in one root table written only by `feniced`;
+> each VM's `feniced dns-worker` holds no capability and sends resolved
+> addresses to `feniced`.
 
 If question 3 puts all VMs' forward hooks into one namespace instead, then
 one base chain must jump to per-VM regular chains (`iifname vmap { ... }`),
