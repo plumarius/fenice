@@ -63,13 +63,17 @@ populated0() { grep -q '^populated 0$' "$cgroups/vm-$1/cgroup.events"; }
 exit_is() { [ "$(cat "$logs/vm-$1.$2.exit" 2>/dev/null)" = "$3" ]; }
 has_exit() { [ -f "$logs/vm-$1.$2.exit" ]; }
 
-# pids_agree N PID: vm.sh's pid is Firecracker's: its comm, the cgroup's
-# only process, and the jailer's pid file.
+# pids_agree N PID: vm.sh's pid is Firecracker's: its comm, the jailer's
+# pid file, and in the cgroup. The cgroup's only other process may be
+# Firecracker's kvm-pit thread, which vm.sh moves there (#164).
 pids_agree() {
 	[ -n "$2" ] &&
 		[ "$(cat "/proc/$2/comm" 2>/dev/null)" = firecracker ] &&
-		[ "$(cat "$cgroups/vm-$1/cgroup.procs" 2>/dev/null)" = "$2" ] &&
-		[ "$(cat "$base/vm-$1/root/firecracker.pid" 2>/dev/null)" = "$2" ]
+		[ "$(cat "$base/vm-$1/root/firecracker.pid" 2>/dev/null)" = "$2" ] &&
+		grep -qx "$2" "$cgroups/vm-$1/cgroup.procs" || return 1
+	while read -r p; do
+		[ "$p" = "$2" ] || [ "$(cat "/proc/$p/comm" 2>/dev/null)" = "kvm-pit/$2" ] || return 1
+	done <"$cgroups/vm-$1/cgroup.procs"
 }
 
 # gone N: no jail folder, no mount, no cgroup, no namespace and no veth of
@@ -557,6 +561,39 @@ check "h. vm-2: TCP 22 still answers from 10.122.2.1, source port 40001" retry 1
 vm stop 2 && gone 2
 verdict "h. vm-2: stop, nothing left"
 check "h. no conntrack entry with mark 1 or 2 is left" [ -z "$(conntrack -L -m 1 2>/dev/null)$(conntrack -L -m 2 2>/dev/null)" ]
+
+echo "== 10. The kvm-pit thread (#164)"
+# KVM makes kvm-pit/<Firecracker's pid> when the VM is built and leaves it
+# in the root cgroup; vm.sh start moves it into the VM's cgroup. VM 1 runs
+# on CPU 1 only, and its fenice-pit unit (tests/jail/stage) programs the
+# PIT in a loop: periodic, which kvm.min_timer_period_us limits, and
+# one-shot, which it does not. The thread must do that work in the VM's
+# cgroup, so its CPU time counts in the VM's cpu.stat, and only on CPU 1.
+# ticks TID: the thread's user and system time, in clock ticks.
+ticks() { awk '{ print $14 + $15 }' "/proc/$1/stat"; }
+for mode in periodic oneshot; do
+	pp=$(VMSH_CPUS=1 VMSH_BOOT_ARGS="fenice.pit=$mode" vm start 1)
+	check "$mode: vm-1 started on CPU 1, pids agree ($pp)" pids_agree 1 "$pp"
+	read -r tid before <"$logs/vm-1.$pp.pit"
+	info "$mode: kvm-pit/$pp is tid $tid; its cgroup before the move was $before"
+	# The canary: it fails once a kernel puts the thread into the VM's
+	# cgroup itself. Then remove the move from vm.sh (and from feniced),
+	# and keep the checks after this one.
+	check "$mode: canary: the kernel left kvm-pit/$pp in the root cgroup, so vm.sh's move is still needed (if this fails, the kernel now places it itself: remove the move, keep the checks below)" \
+		[ "$before" = "0::/" ]
+	check "$mode: kvm-pit/$pp is in the VM's cgroup" [ "$(cat "/proc/$tid/cgroup")" = "0::/fenice/vms/vm-1" ]
+	allowed=$(awk '/^Cpus_allowed_list:/ { print $2 }' "/proc/$tid/status")
+	check "$mode: kvm-pit/$pp may run only on CPU 1, not CPU 0 ($allowed)" [ "$allowed" = 1 ]
+	check "$mode: the guest's console shows fenice-pit: $mode within 60 s" \
+		within 60 console_has 1 "fenice-pit: $mode"
+	t0=$(ticks "$tid")
+	sleep 10
+	t1=$(ticks "$tid")
+	# Without this the checks above would pass for an idle thread too.
+	check "$mode: the loop makes kvm-pit/$pp work: $((t1 - t0)) ticks in 10 s, at least 2" [ $((t1 - t0)) -ge 2 ]
+	vm stop 1 && gone 1
+	verdict "$mode: vm-1: stop, nothing left"
+done
 
 echo "== End"
 [ -z "$(ls "$base")" ] && [ -z "$(ls -d "$cgroups"/*/ 2>/dev/null)" ]

@@ -16,6 +16,13 @@
 # "fenice-check: ptp0=yes chrony=active". Nobody can log in to the guest
 # (stdin is /dev/null, root is locked), so this is how the test sees inside.
 #
+# VM 1's copy also gets fenice-pit.service (#164). It does nothing unless
+# the guest's command line has fenice.pit=periodic or fenice.pit=oneshot
+# (host-test.sh section 10 sets it through vm.sh's VMSH_BOOT_ARGS). Then
+# it programs channel 0 of the PIT through /dev/port in a loop, with the
+# perl of the Base image (perl-base is Essential in Debian), so the Host's
+# kvm-pit thread of that VM has work to do.
+#
 # Both copies get an SSH host key, test only: the Base image has none, and
 # sshd does not start without one. host-test.sh checks that each guest
 # answers on TCP port 22. The pre-boot step of #170 (milestone 4) gives
@@ -110,8 +117,58 @@ ExecStart=/usr/local/sbin/fenice-check
 [Install]
 WantedBy=multi-user.target
 EOF
+# The PIT loop, as a script and a unit, enabled the same way.
+cat >"$out/fenice-pit" <<'EOF'
+#!/bin/sh
+# Test only (#164, tests/jail/stage): with fenice.pit=periodic or
+# fenice.pit=oneshot on the kernel command line, programs channel 0 of the
+# PIT in a loop, so the Host's kvm-pit thread of this VM works.
+mode=
+for w in $(cat /proc/cmdline); do
+	case $w in fenice.pit=*) mode=${w#fenice.pit=} ;; esac
+done
+case $mode in
+periodic | oneshot) ;;
+*) exit 0 ;;
+esac
+echo "fenice-pit: $mode" >/dev/ttyS0
+# Port 0x43 takes the mode, port 0x40 the count, low byte then high byte.
+# periodic: mode 2 with count 1; KVM raises the period to
+# kvm.min_timer_period_us (arch/x86/kvm/i8254.c, create_pit_timer).
+# oneshot: mode 0 with count 1 (838 ns), and each new count arms the
+# timer again; that limit does not apply to it.
+exec perl -e '
+	my $m = shift;
+	open(my $p, "+<", "/dev/port") or die "/dev/port: $!";
+	sub out {
+		sysseek($p, $_[0], 0) or die "seek: $!";
+		syswrite($p, chr($_[1]), 1) == 1 or die "write: $!";
+	}
+	if ($m eq "periodic") {
+		out(0x43, 0x34); out(0x40, 1); out(0x40, 0);
+		sleep;
+	}
+	out(0x43, 0x30);
+	while (1) { out(0x40, 1); out(0x40, 0); }
+' "$mode"
+EOF
+cat >"$out/fenice-pit.service" <<'EOF'
+[Unit]
+Description=fenice PIT loop when fenice.pit= is set (test only, #164)
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/fenice-pit
+
+[Install]
+WantedBy=multi-user.target
+EOF
 cat >"$out/debugfs.cmd" <<EOF
 cd /usr/local/sbin
+write $out/fenice-pit fenice-pit
+sif fenice-pit mode 0100755
+sif fenice-pit uid 0
+sif fenice-pit gid 0
 write $out/fenice-check fenice-check
 sif fenice-check mode 0100755
 sif fenice-check uid 0
@@ -122,30 +179,37 @@ sif fenice-check.service mode 0100644
 sif fenice-check.service uid 0
 sif fenice-check.service gid 0
 symlink /etc/systemd/system/multi-user.target.wants/fenice-check.service /etc/systemd/system/fenice-check.service
+write $out/fenice-pit.service fenice-pit.service
+sif fenice-pit.service mode 0100644
+sif fenice-pit.service uid 0
+sif fenice-pit.service gid 0
+symlink /etc/systemd/system/multi-user.target.wants/fenice-pit.service /etc/systemd/system/fenice-pit.service
 EOF
 /usr/sbin/debugfs -w -f "$out/debugfs.cmd" "$tree/disks/vm-1.ext4" >/dev/null
 # debugfs -f exits 0 even when a command fails (lab-verification.md
 # section 12), so read the files back.
-/usr/sbin/debugfs -R 'cat /usr/local/sbin/fenice-check' "$tree/disks/vm-1.ext4" 2>/dev/null |
-	cmp -s - "$out/fenice-check" || {
-	echo "stage: writing fenice-check into vm-1.ext4 failed" >&2
-	exit 1
-}
-/usr/sbin/debugfs -R 'cat /etc/systemd/system/fenice-check.service' "$tree/disks/vm-1.ext4" 2>/dev/null |
-	cmp -s - "$out/fenice-check.service" || {
-	echo "stage: writing fenice-check.service into vm-1.ext4 failed" >&2
-	exit 1
-}
-/usr/sbin/debugfs -R 'stat /usr/local/sbin/fenice-check' "$tree/disks/vm-1.ext4" 2>/dev/null |
-	grep -q 'Mode:  0755' || {
-	echo "stage: fenice-check in vm-1.ext4 is not mode 0755" >&2
-	exit 1
-}
-/usr/sbin/debugfs -R 'stat /etc/systemd/system/multi-user.target.wants/fenice-check.service' \
-	"$tree/disks/vm-1.ext4" 2>/dev/null | grep -q 'Fast link dest: "/etc/systemd/system/fenice-check.service"' || {
-	echo "stage: the link that enables fenice-check.service is missing" >&2
-	exit 1
-}
+for u in fenice-check fenice-pit; do
+	/usr/sbin/debugfs -R "cat /usr/local/sbin/$u" "$tree/disks/vm-1.ext4" 2>/dev/null |
+		cmp -s - "$out/$u" || {
+		echo "stage: writing $u into vm-1.ext4 failed" >&2
+		exit 1
+	}
+	/usr/sbin/debugfs -R "cat /etc/systemd/system/$u.service" "$tree/disks/vm-1.ext4" 2>/dev/null |
+		cmp -s - "$out/$u.service" || {
+		echo "stage: writing $u.service into vm-1.ext4 failed" >&2
+		exit 1
+	}
+	/usr/sbin/debugfs -R "stat /usr/local/sbin/$u" "$tree/disks/vm-1.ext4" 2>/dev/null |
+		grep -q 'Mode:  0755' || {
+		echo "stage: $u in vm-1.ext4 is not mode 0755" >&2
+		exit 1
+	}
+	/usr/sbin/debugfs -R "stat /etc/systemd/system/multi-user.target.wants/$u.service" \
+		"$tree/disks/vm-1.ext4" 2>/dev/null | grep -q "Fast link dest: \"/etc/systemd/system/$u.service\"" || {
+		echo "stage: the link that enables $u.service is missing" >&2
+		exit 1
+	}
+done
 
 # The SSH host key of both guests (test only, #170 replaces it), root's,
 # with the modes ssh-keygen gives. The guest image masks
