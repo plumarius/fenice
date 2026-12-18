@@ -17,13 +17,20 @@ research behind this decision is in `docs/research/diagnostics-and-telemetry.md`
   or update beacons. The Mac CLI sends no automatic telemetry in the MVP or
   version 1.
 - **Structured `log/slog` with a hard operational/traffic boundary.** From
-  milestone 3 onward, `fenice-init`, `feniced`, and `fenice` write structured
-  operational logs with `req_id` (decision 7), component, event, and stable
-  error codes. Operational logs never hold secrets, tokens, SSH keys, `$HOME`
-  paths, GitHub handles or repository names, raw LAN addresses, or VM traffic
-  payloads. Per-VM connection (`nflog`) and DNS (`feniced dns-worker`) logs
-  stay in a strictly separate stream on `/data` (and optional NAS shipping in
-  milestone 10) and are never read by `fenice bugreport`.
+  milestone 3 onward, a shared zero-dependency leaf package (`internal/oplog`,
+  added to `leaves` in `tests/layers/layers.go`) configures `log/slog` for
+  `fenice-init`, `feniced`, and `fenice` with `req_id` (decision 7),
+  component, event, stable error codes, opaque `vm_idx`, `<= 4 KiB` line caps,
+  control/ANSI escaping, and a handler-level banned-key guard (`token`,
+  `secret`, `password`, `key`, `repo`, `vm_name`, `dns_query`, `dst_ip`,
+  `home` — panicking in tests, redacting in production). `fenice-init` fans
+  out operational logs to `/dev/console` (keeping the **Health line** format
+  unchanged) and a bounded `/run/fenice/init.ndjson` tmpfs ring (512 KiB cap),
+  plus `/run/fenice/prev-boot.json` and `/run/fenice/health.json`, so `feniced`
+  can serve early-boot diagnostics even while `/data` is locked. Per-VM
+  connection (`nflog`) and DNS (`feniced dns-worker`) logs stay in a strictly
+  separate stream on `/data` (and optional NAS shipping in milestone 10) and
+  are never read by `fenice bugreport`.
 - **User-initiated local diagnostics (`fenice doctor` and `fenice bugreport`).**
   - `fenice doctor` runs active read-only checks on the Mac and (when
     reachable) the Host, prints remediation hints, supports `--json`, and exits
@@ -41,18 +48,26 @@ research behind this decision is in `docs/research/diagnostics-and-telemetry.md`
   - A built-in privacy verifier checks every generated bundle before writing
     and flags or rejects MAC-shaped strings, unexpected IPs, `$HOME` usernames,
     known token prefixes, and forbidden DMI strings.
-- **Unencrypted boot-state breadcrumb for rollback and watchdog failures.** The
-  Host stores one fixed-size (`<= 4 KiB`), atomically replaced JSON file in the
-  existing unencrypted metadata area outside `/data` (alongside the Host TLS
-  key and settings file, ADR 0019). It holds only non-sensitive boot
-  lifecycle state: active **Slot**, candidate **Slot** try flag and image
-  version, boot stage, clean-shutdown flag, and a bounded last-error string. On
-  reboot (including after a `BootNext` rollback, ADR 0022), `fenice-init` reads
-  it before `/data` is unlocked so the **Health line** surfaces
-  `reason=rollback`, `reason=watchdog`, or `reason=unclean` for `fenice host
-  unlock` and `fenice bugreport`. Hard kernel panic stack traces remain
-  captured via the serial console (`CONFIG_PANIC_TIMEOUT=10`,
-  `debug.SetTraceback("all")`).
+- **Dedicated unencrypted `FENICE-META` partition and boot-state breadcrumb.**
+  All unencrypted pre-unlock Host metadata — `settings.toml` (ADR 0017 / #319),
+  the Host TLS key (`0600`), client pins, unlock key check value (ADR 0019),
+  `update-pending.json` (ADR 0022), and `boot-state.json` — lives on one
+  dedicated 320 MiB XFS partition (`PARTNAME=FENICE-META`, mounted
+  `nosuid,nodev,noexec`), separate from `FENICE-DATA` and the two FAT32 ESPs
+  (`FENICE-A`, `FENICE-B`, which remain unmounted at rest). Using XFS reuses
+  `CONFIG_XFS_FS=y` (zero new kernel filesystems) while giving real `0600`
+  permissions and journaled crash-atomic `tmp -> fsync -> rename -> fsync(dir)`
+  writes across power loss. `boot-state.json` (`<= 4 KiB`) records only
+  non-sensitive boot lifecycle state (`version`, `seq`, active **Slot**, image
+  version/commit, `candidate_try`, coarse `stage`, `clean_shutdown`, and a
+  `<= 256`-byte sanitized `last_error`), written only on coarse transitions
+  (`init`, `ready`, `error`, `shutdown`). On reboot (including after a
+  `BootNext` rollback or on hardware like the Dell laptop where `iTCO_wdt`
+  hardcodes `WDIOC_GETBOOTSTATUS = 0`), `fenice-init` reads it before `/data`
+  is unlocked so the **Health line** surfaces `reason=rollback`,
+  `reason=failed`, or `reason=unclean` for `fenice host unlock` and `fenice
+  bugreport`. Hard kernel panic stack traces remain captured via the serial
+  console (`CONFIG_PANIC_TIMEOUT=10`, `debug.SetTraceback("all")`).
 - **Post-v1 bar if aggregate CLI telemetry is ever revisited.** Any future
   usage counters would be Mac CLI only (never Host), strictly opt-in with a
   `local`-only default (Go `go telemetry` model), restricted to a public schema
@@ -61,6 +76,12 @@ research behind this decision is in `docs/research/diagnostics-and-telemetry.md`
 
 ## Considered options
 
+- **Storing pre-unlock metadata on the FAT32 EFI partitions (`FENICE-A` /
+  `FENICE-B`) or adding `ext4`:** writing to an ESP on every boot risks
+  corrupting an unjournaled FAT32 boot partition on sudden AC loss and lacks
+  per-file `0600` permissions for the Host TLS key; adding `ext4` would add a
+  third filesystem to the Host kernel solely for a handful of tiny files.
+  Reusing XFS on `FENICE-META` avoids both.
 - **Opt-out CLI metrics or automatic Sentry crash reporting:** breaks the
   zero-surprise trust model of a security appliance, risks leaking secrets or
   paths in stack traces, requires operating ingestion infrastructure and GDPR
@@ -85,12 +106,15 @@ research behind this decision is in `docs/research/diagnostics-and-telemetry.md`
 
 ## Consequences
 
-- `fenice-init`, `feniced`, and `fenice` standardize on `log/slog` with the
-  operational/traffic separation starting in milestone 3.
-- The unencrypted Host metadata area (ADR 0019) holds one additional `<= 4 KiB`
-  boot-state breadcrumb. Because the Mac CLI tracks its own requested reboots
-  (ADR 0019), a tampered breadcrumb cannot trick `fenice host unlock` into
-  auto-unlocking; the CLI treats its error field as untrusted text.
+- `fenice-init`, `feniced`, and `fenice` standardize on `internal/oplog`
+  (`log/slog`) with the operational/traffic separation and `/run/fenice/`
+  early-boot tmpfs handoff starting in milestone 3 (updating `tests/layers/layers.go`
+  and `PLAN.md` section 6 to register `internal/oplog` as a leaf).
+- The Host GPT layout adds `FENICE-META` (320 MiB XFS, between `FENICE-B` and
+  `FENICE-DATA`) for all pre-unlock metadata, keeping `FENICE-A` and `FENICE-B`
+  unmounted at rest. Because the Mac CLI tracks its own requested reboots
+  (ADR 0019), a tampered `boot-state.json` cannot trick `fenice host unlock`
+  into auto-unlocking; the CLI treats its error field as untrusted text.
 - `fenice doctor` and `fenice bugreport` land in milestone 4 alongside `fenice
   host logs`, backed by unit tests that enforce the bundle privacy verifier.
 - Without automatic crash uploads, early maintainers rely on GitHub Issues

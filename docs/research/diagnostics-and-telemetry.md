@@ -463,7 +463,104 @@ automatically.** Works both when the Host is **unlocked** and when it is
    where a user needs to share sensitive `--vm` output privately without
    posting it on a public issue.
 
-### 5.4 Post-v1 (only if scale ever justifies aggregate telemetry)
+### 5.4 Nailed-down M3 mechanics: `FENICE-META`, `boot-state.json`, and `internal/oplog` `[code]` `[docs]` `[inferred]`
+
+#### A. Dedicated `FENICE-META` XFS partition (outside `FENICE-DATA` and the ESPs)
+`docs/research/uefi-updater-and-signatures.md:182-187, 248` `[docs]` already
+requires both `CONFIG_VFAT_FS=y` (for the two 512 MiB ESPs `FENICE-A` and
+`FENICE-B`) and `CONFIG_XFS_FS=y` (for `FENICE-DATA`) in the Host kernel — with
+no `EXT4_FS` — and keeps both ESPs **unmounted at rest** so sudden AC loss
+during normal operation can never corrupt an unjournaled FAT32 boot partition.
+Meanwhile, four ADRs need small unencrypted files readable **before** `/data`
+is unlocked (`settings.toml` from ADR 0017 / `#319`, Host TLS key + client pins
++ key check value from ADR 0019, `update-pending.json` from ADR 0022, and
+`boot-state.json` from ADR 0023).
+
+Putting them on a dedicated **320 MiB XFS partition (`PARTNAME=FENICE-META`)**
+gives:
+- **Zero new kernel filesystems** (reuses `CONFIG_XFS_FS=y`; never adds
+  `ext4`).
+- **Crash-atomic updates across AC loss**: real XFS journaled POSIX
+  `tmp -> f.Sync() -> rename() -> dir.Sync()`, avoiding FAT32's unjournaled
+  rename hazards without needing dual-file CRC toggles.
+- **Real POSIX permissions (`0600`)** for the Host TLS private key (FAT32 has
+  mount-wide `umask` only).
+- **ESPs untouched at rest**: `FENICE-A` and `FENICE-B` stay strictly
+  boot-images-only, written only during `fenice host update` / `confirm`.
+- **Disk layout (4 GPT partitions, discovered via `/sys/class/block/*/uevent`
+  `PARTNAME=`):**
+  1. `FENICE-A` — 512 MiB FAT32 ESP (**Slot** A, unmounted at rest)
+  2. `FENICE-B` — 512 MiB FAT32 ESP (**Slot** B, unmounted at rest)
+  3. `FENICE-META` — 320 MiB XFS (unencrypted Host metadata, mounted
+     `MS_NOSUID|MS_NODEV|MS_NOEXEC`; 300 MiB is `mkfs.xfs`'s minimum since
+     xfsprogs 5.19; sparse in QEMU test images)
+  4. `FENICE-DATA` — remainder of disk, plain `dm-crypt` (`aes-xts-plain64`) →
+     XFS mounted at `/data` after `fenice host unlock`
+
+#### B. `boot-state.json` schema and transitions
+On the Dell laptop, `iTCO_wdt` hardcodes `WDIOC_GETBOOTSTATUS = 0`
+(`docs/research/uefi-updater-and-signatures.md:217` `[docs]`), so hardware
+watchdog registers cannot tell the Host it rebooted uncleanly. `boot-state.json`
+(`<= 4 KiB` on `FENICE-META`) closes that gap:
+
+```json
+{
+  "version": 1,
+  "seq": 42,
+  "slot": "b",
+  "image_version": "0.4.0",
+  "commit": "1f8adcd",
+  "candidate_try": true,
+  "stage": "hardening",
+  "clean_shutdown": false,
+  "last_error": "hardening: finit_module proof failed"
+}
+```
+
+- **Boot-time classification in `fenice-init`:**
+  1. Mount `FENICE-META` early in stage 2 (before uplink, so `settings.toml` is
+     available for ADR 0017 / `#319`).
+  2. Read previous `boot-state.json` (missing → `reason=first_boot`; corrupt →
+     `reason=corrupt`; never blocks boot).
+  3. Classify previous boot:
+     - `prev.candidate_try && currentSlot != prev.slot` → `reason=rollback`
+       (preserving `prev.image_version`, `prev.stage`, `prev.last_error`).
+     - `!prev.clean_shutdown && prev.last_error != ""` → `reason=failed`.
+     - `!prev.clean_shutdown && prev.last_error == ""` → `reason=unclean`
+       (power cut, hard kernel panic, or watchdog reset).
+     - `prev.clean_shutdown` → `reason=clean`.
+  4. Atomically write the new boot's record (`seq = prev.seq + 1`,
+     `stage = "init"`, `clean_shutdown = false`, `last_error = ""`).
+  5. Update only on coarse transitions (at most 3–4 writes per boot: `init` →
+     `ready` once `HEALTHY`, `error` with sanitized `<= 256`-byte ASCII
+     `last_error` before deliberate failure reboot, `shutdown` with
+     `clean_shutdown = true` on requested reboot/update).
+
+#### C. `internal/oplog` leaf package & `/run/fenice/` tmpfs handoff
+- **Package layer (`tests/layers/layers.go:44-66` `[code]`):** add zero-dep
+  leaf `internal/oplog` to `leaves` alongside `internal/model`, `internal/keys`,
+  `internal/version`, and `internal/vmnet` so `fenice-init`, `feniced`, and
+  `fenice` share one `log/slog` handler without crossing program lines.
+- **Privacy guard in `oplog.SafeHandler`:** caps each JSON line at `<= 4 KiB`,
+  escapes control/ANSI bytes (`< 0x20`, `0x7f`, `0x1b`), uses opaque `vm_idx`
+  (never VM/repo names), and enforces a banned-key guard (`token`, `secret`,
+  `password`, `key`, `repo`, `vm_name`, `dns_query`, `dst_ip`, `home`) that
+  panics in tests and redacts to `[REDACTED]` in production.
+- **Early-boot handoff (`fenice-init` → `feniced` via `/run/fenice/` tmpfs):**
+  - `fenice-init` fans out `slog` events to `/dev/console` (preserving the
+    exact `fenice-init: ... up=X.XXs` and **Health line** format for
+    `make test`) **and** a bounded rotating file `/run/fenice/init.ndjson`
+    (2 × 256 KiB = **512 KiB cap** on tmpfs; never blocks PID 1).
+  - `fenice-init` writes `/run/fenice/prev-boot.json` (parsed prior breadcrumb
+    + `reason`) and updates `/run/fenice/health.json` (structured checks +
+    per-**Proof** results) atomically on tmpfs.
+  - `feniced` reads all three read-only — **even while `/data` is locked**
+    (`ADR 0019`) — and keeps its own operational `slog` output in a bounded
+    1 MiB RAM ring (mirrored to `/data/logs/spool/` once unlocked for M10 NAS
+    shipping). `fenice host logs` and `fenice bugreport` read these rings over
+    Connect without ever touching per-VM `nflog` or `feniced dns-worker` logs.
+
+### 5.5 Post-v1 (only if scale ever justifies aggregate telemetry)
 Do not build until there are enough external users that GitHub Issues cannot
 answer "which Boards or commands fail silently?" If built later:
 - **Mac CLI only** (Host stays strictly zero phone-home).
@@ -480,22 +577,21 @@ answer "which Boards or commands fail silently?" If built later:
 
 ---
 
-## 6. Open questions for an ADR / issue
+## 6. Settled decisions & remaining follow-ups
 
-1. **Unencrypted boot-state breadcrumb vs. `THREAT_MODEL.md`**: confirm that
-   storing a tiny non-sensitive boot-stage/rollback JSON next to the Host
-   settings file (`ADR 0019`) introduces no confidentiality or integrity risk
-   (a malicious disk writer could only forge a reboot reason string, which is
-   rendered as untrusted text and still triggers interactive unlock confirmation
-   per `ADR 0019`).
-2. **Should `fenice doctor` and `fenice bugreport` be added to `PLAN.md`
-   milestone 4 or milestone 5?** Adding the `log/slog` convention belongs in
-   M3 (when `feniced` starts), while `doctor` + `bugreport` naturally land in
-   M4 alongside `fenice host logs`.
-3. **GitHub Issue templates**: add a `.github/ISSUE_TEMPLATE/bug_report.yml`
-   aligned with `CONTRIBUTING.md` ("Reporting a bug") asking for `fenice
-   doctor` / `fenice bugreport` output with an explicit "do not paste tokens,
-   SSH keys, or DNS/connection logs" check.
+1. **Settled in ADR 0023 (`THREAT_MODEL.md` §6):** `boot-state.json` lives on
+   the dedicated 320 MiB XFS `FENICE-META` partition alongside other pre-unlock
+   Host metadata; tampering cannot bypass interactive unlock because the Mac
+   CLI tracks its own requested reboots (`ADR 0019`).
+2. **Settled in ADR 0023 (`PLAN.md`):** `internal/oplog`, `/run/fenice/`
+   early-boot handoff, and `boot-state.json` land in milestone 3; `fenice
+   doctor` and `fenice bugreport` land in milestone 4 alongside `fenice host
+   logs`; `FENICE-META` is created by the milestone 7 provisioning tool.
+3. **Remaining follow-up (milestone 4 / pre-external-users):** add
+   `.github/ISSUE_TEMPLATE/bug_report.yml` aligned with `CONTRIBUTING.md`
+   ("Reporting a bug") asking for `fenice doctor` / `fenice bugreport` output
+   with an explicit "do not paste tokens, SSH keys, or DNS/connection logs"
+   check and a pointer to `SECURITY.md` for isolation bugs.
 
 ---
 
@@ -527,6 +623,8 @@ answer "which Boards or commands fail silently?" If built later:
   `docs/research/hardware-probe-usb.md` (§5.8, D9),
   `docs/research/init-process-design.md` (§6),
   `docs/research/secure-boot-luks-and-nas-logs.md` (§3),
+  `docs/research/uefi-updater-and-signatures.md` (§1.3, §3.1, §5),
+  `tests/layers/layers.go`,
   `os/kernel/rules.txt` (`CONFIG_PANIC_TIMEOUT=10`, `CONFIG_PANIC_ON_OOPS=y`).
 - Pinned Linux `v6.18.67`: `_vendor/linux/fs/pstore/Kconfig`,
   `_vendor/linux/fs/pstore/blk.c`, `_vendor/linux/fs/pstore/zone.c`,
