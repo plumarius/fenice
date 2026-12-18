@@ -101,3 +101,9 @@ reboot.
     still asks a person.
   - Before unlock, `feniced` refuses every call except health, logs and
     `Unlock`.
+- **Multiple people unlocking one Host (note, 2026-12-18):** plain `dm-crypt`
+  with the raw volume key on the Mac assumes a single owner (one Mac plus a
+  recovery file). If the roadmap later adds multiple people unlocking the
+  same Host who need individual revocation or key rotation without wiping
+  the data partition, switch to wrapped keyslots (or LUKS2 with `feniced`
+  enforcing cipher and key size) before provisioning multi-user Hosts.

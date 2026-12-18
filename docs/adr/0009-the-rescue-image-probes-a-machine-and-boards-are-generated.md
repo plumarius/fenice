@@ -93,3 +93,10 @@ research behind this is in `docs/research/hardware-probe-usb.md`.
   whole chain without real hardware. CI runners cannot run KVM inside QEMU,
   so this is the one report where the KVM check may be skipped. Before each
   release, the full probe runs in the Proxmox test VM, which has nested KVM.
+- **Status (updated 2026-12-18):** Milestone 7b is deferred past the MVP and
+  kept on ice unless real external users on diverse bare-metal hardware need
+  it. Hand-written Board fragments cover the Dell laptop and the planned
+  cloud/dedicated server Boards (ADR 0016), a single hand-written
+  `generic-x86` Board (still `MODULES=n`) can cover common bare-metal
+  hardware if needed, and a stock Debian live USB covers emergency disk
+  repair (ADR 0019).

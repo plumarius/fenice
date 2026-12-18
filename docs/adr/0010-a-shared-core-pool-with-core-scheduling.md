@@ -69,3 +69,10 @@ $ fenice create fuzz --cores 2 --mem 12G # cores 4-5 (threads 4,5,10,11) are Ded
 - Core scheduling can be slower than SMT off when there are fewer busy tasks
   than cores, because the sibling thread is forced idle. That has to be
   measured with a real build and a real fuzzer on the laptop.
+- **MVP default on the Dell Board (updated 2026-12-18):** the Dell Precision
+  5540 Board defaults to `nosmt` for the MVP — core 0 for the Host and 5
+  physical cores in the Shared pool — avoiding sibling-thread side channels
+  and EOL-microcode risk on the i7-9850H without losing much build speed on
+  mostly-idle coding VMs. `CONFIG_SCHED_CORE=y` stays in the Host kernel so
+  Boards with newer CPUs (or the Dell, if M1b confirms GDS is mitigated and
+  builds need the extra threads) can turn SMT + core scheduling on cleanly.
