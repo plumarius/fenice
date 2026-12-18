@@ -46,7 +46,10 @@ table inet fenice {
 		# (#312), so any other protocol would get the generic tracker: no
 		# ports, so two VMs behind the masquerade collide, and a 600 s
 		# timeout. Modern VPNs run over UDP. After the log, so a refusal
-		# is logged; the reject tells the guest at once.
+		# is logged. The reject sends protocol unreachable for GRE, ESP,
+		# AH and SCTP; for a protocol it does not know, the kernel sends
+		# it only when the payload's checksum is valid
+		# (nf_reject_ipv4.c). Either way the packet is dropped.
 		ct state new meta l4proto != { tcp, udp, icmp } reject with icmp type prot-unreachable
 		# The refusals of UDP 443 and TCP 853 (#114) go here: after the
 		# log, so they are logged, and before the count.

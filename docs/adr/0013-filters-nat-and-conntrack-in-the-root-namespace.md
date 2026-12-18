@@ -219,12 +219,17 @@ templates say the same next to each rule.
   `vm_A`, and its `ct mark` rule would write A's mark on B's entry. The
   mark is set only on new connections, for the same reason.
 - **A VM's chain accepts only new connections**, and opens only TCP, UDP
-  and ICMP; anything else gets ICMP protocol unreachable, after the log.
+  and ICMP; anything else is rejected after the log. The guest gets ICMP
+  protocol unreachable for GRE, ESP, AH and SCTP; for a protocol the
+  kernel does not know, only when the payload's checksum is valid
+  (`nf_reject_ipv4.c`).
   The GRE and SCTP trackers are off (#312), so another protocol would get
   conntrack's generic tracker: no ports, so two VMs behind the masquerade
   collide on one entry, and a 600 s timeout.
 - **No ICMP redirect reaches a guest.** Conntrack counts a redirect as an
-  error, so it would pass as `related` from the uplink.
+  error, so it would pass as `related` from the uplink. NAT already drops
+  a redirect for a NAT'd flow (`nf_nat_proto.c`), and every VM flow is
+  masqueraded; the rule is a second layer that does not depend on that.
 - **The uplink cannot send from a VM or link address.** The anti-spoof
   chain drops these sources on the uplink. Masquerade means no VM address
   is ever seen outside the Host, and without the drop a LAN host could

@@ -112,6 +112,8 @@ table inet fenice {
 		ct state established accept
 		# A redirect is an ICMP error, so conntrack calls it related. No
 		# router on the internet may tell a guest to use another gateway.
+		# NAT already drops a redirect for a NAT'd flow (nf_nat_proto.c),
+		# and every VM flow is masqueraded; this rule does not depend on it.
 		icmp type redirect drop
 		# related only from the uplink: otherwise VM A could send an ICMP
 		# error to VM B that quotes one of B's flows.
