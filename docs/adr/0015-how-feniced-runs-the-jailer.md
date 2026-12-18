@@ -93,8 +93,9 @@ jailer --id vm-3 --exec-file /usr/bin/firecracker \
 - #237 checks every thread of the pid `feniced` holds; ADR 0010's cookie
   and #164's thread move use that same pid.
 - A restarted `feniced` finds each VM by its cgroup: the pid in
-  `cgroup.procs`, then `pidfd_open`, then a check that the uid and the
-  cgroup still match.
+  `cgroup.procs` that is not a kernel thread, then `pidfd_open`, then a
+  check that the uid and the cgroup still match. A booted VM's cgroup
+  also holds its `kvm-pit` kernel thread (#164).
 - Each jail costs up to 16 MiB of RAM, counted against the Host's memory
   (THREAT_MODEL.md section 7, #250).
 - Open: Firecracker's own tests make the tap with no owner, while the

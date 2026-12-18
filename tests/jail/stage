@@ -18,6 +18,13 @@
 # "fenice-check: ptp0=yes chrony=active". Nobody can log in to the guest
 # (stdin is /dev/null, root is locked), so this is how the test sees inside.
 #
+# VM 1's copy also gets fenice-pit.service (#164). It does nothing unless
+# the guest's command line has fenice.pit=periodic or fenice.pit=oneshot
+# (host-test.sh section 10 sets it through vm.sh's VMSH_BOOT_ARGS). Then
+# it programs channel 0 of the PIT through /dev/port in a loop, with the
+# perl of the Base image (perl-base is Essential in Debian), so the Host's
+# kvm-pit thread of that VM has work to do.
+#
 # Both copies get an SSH host key, test only: the Base image has none, and
 # sshd does not start without one. host-test.sh checks that each guest
 # answers on TCP port 22. The pre-boot step of #170 (milestone 4) gives
@@ -156,6 +163,55 @@ EOF
 put "$tree/disks/vm-1.ext4" "$out/fenice-check" /usr/local/sbin/fenice-check 0755
 put "$tree/disks/vm-1.ext4" "$out/fenice-check.service" /etc/systemd/system/fenice-check.service 0644
 enable_unit "$tree/disks/vm-1.ext4" fenice-check.service
+# The PIT loop (#164), as a script and a unit, enabled the same way.
+cat >"$out/fenice-pit" <<'EOF'
+#!/bin/sh
+# Test only (#164, tests/jail/stage): with fenice.pit=periodic or
+# fenice.pit=oneshot on the kernel command line, programs channel 0 of the
+# PIT in a loop, so the Host's kvm-pit thread of this VM works.
+mode=
+for w in $(cat /proc/cmdline); do
+	case $w in fenice.pit=*) mode=${w#fenice.pit=} ;; esac
+done
+case $mode in
+periodic | oneshot) ;;
+*) exit 0 ;;
+esac
+echo "fenice-pit: $mode" >/dev/ttyS0
+# Port 0x43 takes the mode, port 0x40 the count, low byte then high byte.
+# periodic: mode 2 with count 1; KVM raises the period to
+# kvm.min_timer_period_us (arch/x86/kvm/i8254.c, create_pit_timer).
+# oneshot: mode 0 with count 1 (838 ns), and each new count arms the
+# timer again; that limit does not apply to it.
+exec perl -e '
+	my $m = shift;
+	open(my $p, "+<", "/dev/port") or die "/dev/port: $!";
+	sub out {
+		sysseek($p, $_[0], 0) or die "seek: $!";
+		syswrite($p, chr($_[1]), 1) == 1 or die "write: $!";
+	}
+	if ($m eq "periodic") {
+		out(0x43, 0x34); out(0x40, 1); out(0x40, 0);
+		sleep;
+	}
+	out(0x43, 0x30);
+	while (1) { out(0x40, 1); out(0x40, 0); }
+' "$mode"
+EOF
+cat >"$out/fenice-pit.service" <<'EOF'
+[Unit]
+Description=fenice PIT loop when fenice.pit= is set (test only, #164)
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/fenice-pit
+
+[Install]
+WantedBy=multi-user.target
+EOF
+put "$tree/disks/vm-1.ext4" "$out/fenice-pit" /usr/local/sbin/fenice-pit 0755
+put "$tree/disks/vm-1.ext4" "$out/fenice-pit.service" /etc/systemd/system/fenice-pit.service 0644
+enable_unit "$tree/disks/vm-1.ext4" fenice-pit.service
 
 # The SSH host key of both guests (test only, #170 replaces it), root's,
 # with the modes ssh-keygen gives. The guest image masks

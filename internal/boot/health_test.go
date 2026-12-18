@@ -1,9 +1,11 @@
 package boot
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -80,5 +82,80 @@ func TestHealthSuperviseRestartsAfterAPanic(t *testing.T) {
 	}
 	if got := (*lines)[len(*lines)-1]; got != "fenice: HEALTHY root=tmpfs uplink=eth0 kvm=no" {
 		t.Errorf("last line = %q", got)
+	}
+}
+
+func TestHealthOnChangeOutsideLock(t *testing.T) {
+	h, _ := newTestHealth()
+	h.Set("root", "tmpfs", nil)
+
+	var snaps []HealthSnapshot
+	h.OnChange(func(s HealthSnapshot) {
+		// h.mu must be free during the callback, so slow I/O there never
+		// blocks a Set.
+		if !h.mu.TryLock() {
+			t.Error("h.mu is held during OnChange")
+		} else {
+			h.mu.Unlock()
+		}
+		snaps = append(snaps, s)
+	})
+	if len(snaps) != 1 || !snaps[0].Pending || snaps[0].Healthy {
+		t.Fatalf("initial snapshot = %+v", snaps)
+	}
+
+	h.SetProofs(71, nil)
+	h.Set("uplink", "eth0", nil)
+	h.Set("kvm", "no", nil)
+
+	last := snaps[len(snaps)-1]
+	if !last.Healthy || last.Pending || last.Line != "fenice: HEALTHY root=tmpfs uplink=eth0 kvm=no" {
+		t.Fatalf("final snapshot = %+v", last)
+	}
+	if last.Proofs == nil || last.Proofs.Total != 71 || len(last.Proofs.Failed) != 0 {
+		t.Fatalf("proofs = %+v", last.Proofs)
+	}
+	b, err := json.Marshal(last)
+	if err != nil {
+		t.Fatalf("marshal snapshot: %v", err)
+	}
+	var roundtrip HealthSnapshot
+	if err := json.Unmarshal(b, &roundtrip); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	if len(roundtrip.Checks) != 3 || roundtrip.Checks[1].Name != "uplink" || roundtrip.Checks[1].Value != "eth0" {
+		t.Fatalf("roundtrip = %+v", roundtrip)
+	}
+}
+
+func TestHealthConcurrentSetEndsOnLatestLine(t *testing.T) {
+	for range 50 {
+		var mu sync.Mutex
+		var lines []string
+		h := NewHealth(func(line string) {
+			mu.Lock()
+			lines = append(lines, line)
+			mu.Unlock()
+		}, "root", "hardening", "uplink")
+		h.Set("root", "tmpfs", nil)
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			h.Set("hardening", "", errors.New("pending"))
+			h.Set("hardening", "ok", nil)
+		}()
+		go func() {
+			defer wg.Done()
+			h.Set("uplink", "", errors.New("waiting"))
+			h.Set("uplink", "eth0", nil)
+		}()
+		wg.Wait()
+
+		want := "fenice: HEALTHY root=tmpfs hardening=ok uplink=eth0"
+		if len(lines) == 0 || lines[len(lines)-1] != want {
+			t.Fatalf("last line = %q, want %q (all=%q)", lines[len(lines)-1], want, lines)
+		}
 	}
 }

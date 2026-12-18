@@ -18,6 +18,8 @@ table inet fenice {
 	# each, such as vm3_rate.
 	counter vm{{.ID}}_rate {}
 	counter vm{{.ID}}_protocol {}
+	counter vm{{.ID}}_quic {}
+	counter vm{{.ID}}_dot {}
 	counter vm{{.ID}}_cap {}
 
 	# Open connections per source address. Anti-spoof lets only two
@@ -59,8 +61,13 @@ table inet fenice {
 		# it only when the payload's checksum is valid
 		# (nf_reject_ipv4.c). Either way the packet is dropped.
 		ct state new meta l4proto != { tcp, udp, icmp } counter name "vm{{.ID}}_protocol" reject with icmp type prot-unreachable
-		# The refusals of UDP 443 and TCP 853 (#114) go here: after the
-		# log, so they are logged, and before the count.
+		# Refuse QUIC (UDP 443) so clients fall back to TCP at once, and
+		# refuse DNS over TLS (TCP 853) so DNS does not skip the VM's
+		# resolver (#114). After the log, so both are logged in the VM's
+		# NFLOG group, and before the count, so refused connections take
+		# no slot.
+		ct state new udp dport 443 counter name "vm{{.ID}}_quic" reject
+		ct state new tcp dport 853 counter name "vm{{.ID}}_dot" reject with tcp reset
 		# The cap is the last step before accept, so a later allowlist
 		# (M03b) comes before it and a refused connection takes no slot.
 		# It is keyed by source address, so each VM has two budgets: the

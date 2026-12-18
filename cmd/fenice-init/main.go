@@ -2,7 +2,9 @@
 
 // Command fenice-init is the Host's /init, PID 1. It runs the boot without a
 // shell (PLAN.md, must have 1; ADR 0008) and never exits: when PID 1 exits,
-// the kernel panics. It writes its lines to the console, the serial port.
+// the kernel panics. It writes its lines to the console, the serial port, and
+// in stage 2 mirrors structured operational logs to /run/fenice/init.ndjson
+// and the Health snapshot to /run/fenice/health.json (ADR 0023).
 //
 // It runs in two stages. Stage 1, started by the kernel on rootfs, raises
 // the clock to the floor, moves the system to a tmpfs, and runs /init again
@@ -16,18 +18,24 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/plumarius/fenice/internal/boot"
 	"github.com/plumarius/fenice/internal/hardening"
+	"github.com/plumarius/fenice/internal/oplog"
 	"github.com/plumarius/fenice/internal/version"
 )
 
@@ -38,6 +46,11 @@ const stage2Arg = "stage2"
 // port. A normal build has no getty (PLAN.md, must have 1).
 var gettyPort string
 
+// ringLogger writes stage 2 operational logs to /run/fenice/init.ndjson
+// (ADR 0023). It is nil in stage 1, which stays console-only because
+// switch_root replaces the root filesystem.
+var ringLogger atomic.Pointer[slog.Logger]
+
 // uplinkDeadline is how long the uplink has to get an address before the
 // health line fails it. fenice-init keeps trying after it.
 const uplinkDeadline = 30 * time.Second
@@ -45,6 +58,10 @@ const uplinkDeadline = 30 * time.Second
 // hardeningDeadline makes sure the health line prints even when a proof
 // hangs. Each proof child has its own, shorter timeout.
 const hardeningDeadline = 60 * time.Second
+
+// clocksourceDeadline is how long PID 1 waits for Linux's temporary
+// "tsc-early" refined calibration to settle to "tsc" or a fallback.
+const clocksourceDeadline = 5 * time.Second
 
 func main() {
 	// A proof child is fenice-init started again by PID 1 (internal/hardening).
@@ -61,7 +78,7 @@ func main() {
 	signals := boot.CatchSignals()
 	// The checks of the health line, in its order.
 	health := boot.NewHealth(func(line string) { _, _ = fmt.Fprintln(os.Stdout, boot.WithUptime(line, boot.Uptime())) },
-		"root", "cgroup2", "sysctl", "hardening", "uplink", "ipv6", "clock", "kvm", "hypervisor", "ucode")
+		"root", "cgroup2", "sysctl", "hardening", "uplink", "ipv6", "clock", "kvm", "hypervisor", "ucode", "clocksource")
 	if len(os.Args) > 1 && os.Args[1] == stage2Arg {
 		stage2(signals, health)
 	}
@@ -109,12 +126,21 @@ func stage2(signals *boot.Signals, health *boot.Health) {
 	// not a failure yet; milestone 7 compares it with the revision the image
 	// carries. A failed read gives hypervisor=no and ucode=none.
 	cpuinfo, _ := os.ReadFile("/proc/cpuinfo")
+	underHypervisor := boot.UnderHypervisor(string(cpuinfo))
 	hypervisor := "no"
-	if boot.UnderHypervisor(string(cpuinfo)) {
+	if underHypervisor {
 		hypervisor = "yes"
 	}
 	health.Set("hypervisor", hypervisor, nil)
 	health.Set("ucode", boot.UcodeRevision(string(cpuinfo)), nil)
+	// KVM's PTP clock (KVM_HC_CLOCK_PAIRING) exposes /dev/ptp0 to guests only
+	// when the Host uses tsc (#362). Under a hypervisor the value is only
+	// reported. Run in a goroutine so a brief "tsc-early" calibration settles
+	// in parallel with hardening and DHCP.
+	go health.Guard("clocksource", func() {
+		cs, err := boot.WaitClocksource(boot.CurrentClocksourcePath, underHypervisor, clocksourceDeadline, 100*time.Millisecond)
+		health.Set("clocksource", cs, err)
+	})
 
 	// After the sysctls, which some proofs test. In a goroutine: a proof
 	// child gives its exit status only to ReapForever, at the end.
@@ -127,7 +153,8 @@ func stage2(signals *boot.Signals, health *boot.Health) {
 		go health.Supervise("getty", func() { keepGetty(reaper, gettyPort) })
 	}
 	// A restarted KeepUplink calls back again, so the Once keeps it to
-	// one SNTP loop.
+	// one SNTP loop. Their lines name addresses: the console shows them, and
+	// the oplog handler replaces them in init.ndjson (ADR 0023).
 	var clockOnce sync.Once
 	go health.Supervise("uplink", func() {
 		boot.KeepUplink(say, func(ifname string) {
@@ -151,8 +178,9 @@ func stage2(signals *boot.Signals, health *boot.Health) {
 	signals.ReapForever(reaper, say)
 }
 
-// checkMounts mounts the kernel file systems, writes the sysctls, and
-// checks that the root is the tmpfs and that cgroup2 is mounted.
+// checkMounts mounts the kernel file systems, opens the stage 2 operational
+// log ring and health.json handoff on tmpfs, writes the sysctls, and checks
+// that the root is the tmpfs and that cgroup2 is mounted.
 func checkMounts(health *boot.Health) {
 	if err := boot.MountAll(boot.BaseMounts); err != nil {
 		say("error: " + err.Error())
@@ -163,6 +191,7 @@ func checkMounts(health *boot.Health) {
 	if err := boot.ReopenConsole(); err != nil {
 		say("error: console: " + err.Error())
 	}
+	setupStage2Logging(health)
 	sayFirmwareTimes()
 	root, cgroup2, rootLine, err := boot.MountState()
 	if err != nil {
@@ -180,6 +209,44 @@ func checkMounts(health *boot.Health) {
 	}
 	health.Set("root", root, rootErr)
 	health.Set("cgroup2", "ok", cgroupErr)
+}
+
+// setupStage2Logging opens /run/fenice/init.ndjson (512 KiB rotating ring) and
+// wires /run/fenice/health.json atomic snapshots on tmpfs (ADR 0023). Any error
+// is logged to the console and never stops PID 1.
+func setupStage2Logging(health *boot.Health) {
+	ring, err := oplog.OpenRingFile(oplog.InitLogPath, oplog.DefaultRingSegmentBytes)
+	if err != nil {
+		say("error: oplog: " + err.Error())
+	} else {
+		// Strict stays off in PID 1, so a key that is not allowed is redacted
+		// and can never panic the kernel.
+		jsonHandler := oplog.NewHandler(ring, &oplog.Options{Uptime: boot.Uptime}).
+			WithAttrs([]slog.Attr{oplog.Component("init"), oplog.BootID(oplog.ReadBootID())})
+		ringLogger.Store(slog.New(jsonHandler))
+		say("oplog: " + oplog.InitLogPath)
+	}
+
+	var lastLine string
+	var lastJSON []byte
+	health.OnChange(func(snap boot.HealthSnapshot) {
+		// A restarted check can set the same result again: skip the rewrite
+		// when health.json would not change.
+		if b, err := json.Marshal(snap); err == nil && !bytes.Equal(b, lastJSON) {
+			if err := oplog.AtomicWriteFile(oplog.HealthPath, append(b, '\n'), 0o640); err != nil {
+				say("error: health.json: " + err.Error())
+			} else {
+				lastJSON = b
+			}
+		}
+		if snap.Line != "" && snap.Line != lastLine {
+			lastLine = snap.Line
+			if l := ringLogger.Load(); l != nil {
+				l.LogAttrs(context.Background(), slog.LevelInfo, "health",
+					slog.Bool("healthy", snap.Healthy), slog.String("line", snap.Line))
+			}
+		}
+	})
 }
 
 // writeSysctls writes the table of hardening sysctls. Each failure gets its
@@ -209,6 +276,7 @@ func proveHardening(health *boot.Health, reaper *boot.Reaper) {
 	failures := hardening.Run(reaper)
 	if len(failures) == 0 {
 		say("hardening: every proof holds")
+		health.SetProofs(len(hardening.Proofs), nil)
 		health.Set("hardening", "ok", nil)
 		return
 	}
@@ -217,6 +285,7 @@ func proveHardening(health *boot.Health, reaper *boot.Reaper) {
 		say("error: hardening: " + f.Error())
 		msgs[i] = f.Error()
 	}
+	health.SetProofs(len(hardening.Proofs), msgs)
 	health.Set("hardening", "", errors.New(strings.Join(msgs, ", ")))
 }
 
@@ -281,9 +350,16 @@ func keepGetty(reaper *boot.Reaper, port string) {
 	}
 }
 
-// say prints one line on the console, with the time since the kernel
-// started (#156). A failed write is dropped: PID 1 has no other place to
-// report it.
+// say logs one operational line: to /dev/console in stage 1, and to both
+// /dev/console and /run/fenice/init.ndjson in stage 2. A failed write is
+// dropped: PID 1 has no other place to report it.
 func say(line string) {
 	_, _ = fmt.Fprintln(os.Stdout, boot.WithUptime("fenice-init: "+line, boot.Uptime()))
+	if l := ringLogger.Load(); l != nil {
+		level := slog.LevelInfo
+		if strings.HasPrefix(line, "error:") {
+			level = slog.LevelError
+		}
+		l.LogAttrs(context.Background(), level, line)
+	}
 }

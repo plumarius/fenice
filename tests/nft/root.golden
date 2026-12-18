@@ -59,6 +59,14 @@ table inet fenice {
 		packets 0 bytes 0
 	}
 
+	counter vm4_quic {
+		packets 0 bytes 0
+	}
+
+	counter vm4_dot {
+		packets 0 bytes 0
+	}
+
 	counter vm4_cap {
 		packets 0 bytes 0
 	}
@@ -167,6 +175,8 @@ table inet fenice {
 		ct state new limit rate over 50/second burst 200 packets counter name "vm4_rate" drop
 		ct state new log group 104 snaplen 128
 		meta nfproto ipv4 ct state new meta l4proto != { icmp, tcp, udp } counter name "vm4_protocol" reject with icmp prot-unreachable
+		ct state new udp dport 443 counter name "vm4_quic" reject
+		ct state new tcp dport 853 counter name "vm4_dot" reject with tcp reset
 		ct state new add @conns_4 { ip saddr ct count 4096 } accept
 		ct state new counter name "vm4_cap" reject
 	}
