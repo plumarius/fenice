@@ -26,6 +26,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -153,8 +154,15 @@ type apiStep struct {
 // PUTs ending with InstanceStart.
 func parseBootConfig(data []byte) ([]apiStep, error) {
 	var cfg vmConfig
-	if err := json.Unmarshal(data, &cfg); err != nil {
+	// A key that fcapi does not turn into a PUT would be dropped without a
+	// word, and the VM would boot without that device: refuse it.
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return nil, errors.New("parse config: data after the JSON object")
 	}
 	if len(cfg.BootSource) == 0 {
 		return nil, errors.New("config has no boot-source")

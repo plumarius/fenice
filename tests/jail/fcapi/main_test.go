@@ -261,6 +261,8 @@ func TestParseBootConfigErrors(t *testing.T) {
 		`{"boot-source":{}}`,
 		`{"boot-source":{},"machine-config":{},"drives":[{}]}`,
 		`{"boot-source":{},"machine-config":{},"network-interfaces":[{}]}`,
+		`{"boot-source":{},"machine-config":{},"entropy":{}}`,
+		`{"boot-source":{},"machine-config":{}} {}`,
 	} {
 		if _, err := parseBootConfig([]byte(raw)); err == nil {
 			t.Errorf("parseBootConfig(%q) succeeded, want error", raw)
