@@ -213,6 +213,8 @@ provider can be ordered by US courts, also for data in EU regions.
 | Someone on the internet reaches `feniced` | One TCP port; an unknown key is refused in the TLS handshake; new connections are rate-limited per source; the cloud firewall opens only that port (ADR 0020) | M12 |
 | Someone with the cloud account copies the disk (snapshot, rescue boot) | The data partition is encrypted, and only the Mac holds the key (ADR 0019) | M7 |
 | Someone with the cloud account reboots the Host into a changed image, to catch the disk key | After a reboot the CLI did not ask for, a person must confirm the unlock (ADR 0019) | M7 |
+| Someone with the cloud account copies the Host TLS key from a snapshot and runs a fake Host at its address, to catch the disk key | Not stopped today: the pinned key matches. A person must confirm every unlock of a cloud Host (#441); later the TLS key lives in the TPM | M12 |
+| Someone with the cloud account changes or rolls back blocks of the data partition | Not detected: no integrity on the data partition (ADR 0019, "Known gap") | after M10 |
 | Someone with the cloud account puts a secret or a new pin into user-data | User-data holds only public data and is read once; the Host makes its own keys | M12 |
 | The Host deletes or overwrites its backups | A bucket with versioning and Object Lock in compliance mode; the Host's key deletes only lock files; prune only from the Mac (ADR 0021) | M12 |
 | A failed update when the cloud loses UEFI variables | The confirmed image is the fallback boot file; `BootNext` only tries (ADR 0022) | M7 |
