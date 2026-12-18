@@ -30,7 +30,7 @@ func (v Violation) String() string {
 // Rule messages, one per rule of PLAN.md section 6.
 const (
 	ruleLine    = "may import only packages to its right on its line"
-	ruleLeaf    = "internal/model, internal/keys, internal/version, internal/vmnet and internal/api/gen import no other package of the module"
+	ruleLeaf    = "internal/model, internal/keys, internal/version, internal/vmnet, internal/oplog and internal/api/gen import no other package of the module"
 	ruleGen     = "only internal/api/server, internal/api/client and internal/cli may import internal/api/gen"
 	ruleNoLayer = "is in no layer; add it to the rules in PLAN.md section 6 and in this package"
 	ruleHarness = "no package may import a test harness under tests/"
@@ -41,7 +41,7 @@ const (
 // The three lines of the layer rule. A package may import only packages that
 // stand to its right on a line they share.
 var (
-	leaves = []string{"internal/model", "internal/keys", "internal/version", "internal/vmnet"}
+	leaves = []string{"internal/model", "internal/keys", "internal/version", "internal/vmnet", "internal/oplog"}
 
 	hostLine = [][]string{
 		{"cmd/feniced"},
