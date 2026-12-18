@@ -33,6 +33,7 @@ command -v mmdebstrap >/dev/null || die "mmdebstrap is missing: run make build-m
 command -v newuidmap >/dev/null || die "newuidmap is missing (package uidmap): run make build-machine"
 # mke2fs reads a tarball with -d only since e2fsprogs 1.47.1.
 [ -x /usr/sbin/mke2fs ] || die "/usr/sbin/mke2fs is missing (package e2fsprogs): run make build-machine"
+[ -x /usr/sbin/debugfs ] || command -v debugfs >/dev/null || die "debugfs is missing (package e2fsprogs): run make build-machine"
 e2version=$(/usr/sbin/mke2fs -V 2>&1 | sed -n '1s/^mke2fs \([0-9.]*\).*/\1/p')
 echo "$e2version" | awk -F. '{ exit !($1 > 1 || ($1 == 1 && ($2 > 47 || ($2 == 47 && $3 >= 1)))) }' ||
 	die "e2fsprogs ${e2version:-of unknown version} is too old: mke2fs -d needs 1.47.1 or newer for a tarball"
@@ -85,6 +86,8 @@ LC_ALL=C.UTF-8 /usr/sbin/mke2fs -q -t ext4 -b 4096 -J size=64 -m 0 \
 	-U "$(uuid fenice-base-uuid)" \
 	-E "lazy_itable_init=0,lazy_journal_init=0,root_owner=0:0,hash_seed=$(uuid fenice-base-hash-seed)" \
 	-d "$out/base.tar" "$out/base.ext4"
+
+"$src/check-image" "$out/base.ext4"
 
 sum=$(sha256sum "$out/base.ext4" | cut -d' ' -f1)
 name=debian-13-$(echo "$snapshot" | cut -c1-8)-$(echo "$sum" | cut -c1-8)

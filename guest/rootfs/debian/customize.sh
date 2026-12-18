@@ -85,6 +85,10 @@ fi
 # The one Ed25519 key comes from the pre-boot step (#170), so mask it.
 ln -sf /dev/null "$root/etc/systemd/system/sshd-keygen.service"
 
+# ssh-keysign is only needed for HostbasedAuthentication (which is off), so
+# drop its setuid bit. dpkg-statoverride keeps it off across package updates.
+chroot "$root" dpkg-statoverride --update --add root root 0755 /usr/lib/openssh/ssh-keysign
+
 # Keep the kernel's name eth0 for the network card.
 mkdir -p "$root/etc/systemd/network"
 ln -sf /dev/null "$root/etc/systemd/network/99-default.link"

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Checks the tarball that mmdebstrap writes for the Base image, before
-# mke2fs makes the image from it. A few rules only; the full check of the
-# image is #314. Works with GNU tar and with bsdtar (the Mac), so its test
-# runs in make check.
+# mke2fs makes the image from it. A few rules only; the check of the
+# finished ext4 image is check-image. Works with GNU tar and with bsdtar
+# (the Mac), so its test runs in make check.
 # Usage: check-tarball TARBALL
 # Exit: 0 when every rule holds, 1 when one does not, 2 when TARBALL cannot
 # be read.
