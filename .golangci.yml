@@ -2,6 +2,29 @@ version: "2"
 
 linters:
   default: standard
+  enable:
+    - forbidigo
+  settings:
+    forbidigo:
+      # Operational logs go through internal/oplog (ADR 0023,
+      # docs/agents/logging.md). analyze-types matches the package, so a
+      # local variable named log or slog is not flagged.
+      analyze-types: true
+      forbid:
+        - pattern: ^log\.(Print|Fatal|Panic)
+          pkg: ^log$
+          msg: log through internal/oplog, see docs/agents/logging.md
+        - pattern: ^slog\.(Default|SetDefault|NewJSONHandler|NewTextHandler)$
+          pkg: ^log/slog$
+          msg: build loggers with oplog.NewHandler, see docs/agents/logging.md
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - forbidigo
+      - path: ^internal/oplog/
+        linters:
+          - forbidigo
 
 formatters:
   enable:
