@@ -14,3 +14,6 @@ destroy element inet fenice vm_src { "{{.Veth}}" . {{.Guest}}, "{{.Veth}}" . {{.
 destroy element inet fenice egress { "{{.Veth}}" }
 destroy chain inet fenice vm_{{.ID}}
 destroy set inet fenice conns_{{.ID}}
+destroy counter inet fenice vm{{.ID}}_rate
+destroy counter inet fenice vm{{.ID}}_protocol
+destroy counter inet fenice vm{{.ID}}_cap

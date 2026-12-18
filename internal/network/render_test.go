@@ -152,8 +152,28 @@ func sources(t *testing.T) map[string]string {
 }
 
 // statements returns the lines of an nft file without comments,
-// indentation or empty lines. The files hold no "#" inside a string.
+// indentation or empty lines, and without the named counters: the
+// counter declarations and each rule's 'counter name "..."' are checked
+// by TestEveryDropIsCounted, so the other tests read the rules alone.
+// The files hold no "#" inside a string.
 func statements(text string) []string {
+	var out []string
+	for _, l := range rawStatements(text) {
+		if counterDecl.MatchString(l) {
+			continue
+		}
+		out = append(out, strings.TrimSpace(counterRef.ReplaceAllString(l, " ")))
+	}
+	return out
+}
+
+var (
+	counterDecl = regexp.MustCompile(`^counter (\S+) \{\}$`)
+	counterRef  = regexp.MustCompile(`(?:^| )counter name "([^"]+)" ?`)
+)
+
+// rawStatements is statements with the named counters left in.
+func rawStatements(text string) []string {
 	var out []string
 	for l := range strings.Lines(text) {
 		if i := strings.IndexByte(l, '#'); i >= 0 {
@@ -169,7 +189,10 @@ func statements(text string) []string {
 // block returns the statements inside "head {" ... "}", such as the
 // body of "chain input", or nil when there is no such block.
 func block(text, head string) []string {
-	lines := statements(text)
+	return blockOf(statements(text), head)
+}
+
+func blockOf(lines []string, head string) []string {
 	start := slices.Index(lines, head+" {")
 	if start < 0 {
 		return nil
@@ -229,6 +252,7 @@ func TestRuleset(t *testing.T) {
 				`meta nfproto != ipv4 drop`,
 				`iifname "eth0" ip saddr \{ 10\.122\.0\.0/16, 10\.123\.0\.0/16 \} drop`,
 				`iifname \{ "eth0", "lo" \} accept`,
+				`ip frag-off & 0x3fff != 0 drop`,
 				`iifname \. ip saddr @vm_src accept`)
 		}},
 		{"3 no interface name pattern", func() error { return noPattern(sources(t)) }},
@@ -267,6 +291,18 @@ func TestRuleset(t *testing.T) {
 				`ct state related drop`,
 				`iifname vmap @egress`)
 		}},
+		{"5e forward drops a guest SYN that conntrack calls established, before it accepts established", func() error {
+			return inOrder(block(root, "chain forward"), false,
+				`ct state invalid drop`,
+				`iifname != "eth0" tcp flags & \(syn \| ack\) == syn ct state established drop`,
+				`ct state established accept`)
+		}},
+		{"5f a later packet of an accepted flow skips the VM chain, so limit and log count connections", func() error {
+			return inOrder(block(root, "chain forward"), false,
+				`ct state established accept`,
+				`ct state new ct status confirmed accept`,
+				`iifname vmap @egress`)
+		}},
 		{"5d forward drops ICMP redirects before it accepts related", func() error {
 			return inOrder(block(root, "chain forward"), false,
 				`icmp type redirect drop`,
@@ -285,15 +321,18 @@ func TestRuleset(t *testing.T) {
 			if err := inOrder(statements(add), false, `add element inet fenice egress \{ "vf-3" : jump vm_3 \}`); err != nil {
 				return err
 			}
-			return inOrder(vmChain, false, `counter`, `ct state new accept`)
+			return inOrder(vmChain, false, `counter`, `ct state new add @conns_3 .* accept`)
 		}},
-		{"8 the ct count cap per VM is the last step before accept, and only new connections are accepted", func() error {
+		{"8 the ct count cap per VM accepts last and fails closed: what it does not accept is rejected", func() error {
 			if len(vmChain) < 2 {
 				return fmt.Errorf("chain vm_3 is too short: %q", vmChain)
 			}
+			if err := inOrder(block(add, "set conns_3"), false, `size [2-9]\d*`); err != nil {
+				return err
+			}
 			return inOrder(vmChain[len(vmChain)-2:], true,
-				`ct state new add @conns_3 \{ ip saddr ct count over \d+ \} reject`,
-				`ct state new accept`)
+				`ct state new add @conns_3 \{ ip saddr ct count \d+ \} accept`,
+				`ct state new reject`)
 		}},
 		{"9 one NFLOG group per VM, with a limit and a small snaplen", func() error {
 			return inOrder(vmChain, false,
@@ -304,10 +343,11 @@ func TestRuleset(t *testing.T) {
 			return inOrder(vmChain, false,
 				`ct state new log group 103 snaplen \d+`,
 				`ct state new meta l4proto != \{ tcp, udp, icmp \} reject with icmp type prot-unreachable`,
-				`ct state new accept`)
+				`ct state new add @conns_3 .* accept`)
 		}},
-		{"10 masquerade fully-random to the uplink", func() error {
+		{"10 masquerade fully-random to the uplink, to ports 1024 and up", func() error {
 			return inOrder(block(root, "chain postrouting"), false,
+				`oifname "eth0" ip saddr \{ 10\.122\.0\.0/16, 10\.123\.0\.0/16 \} meta l4proto \{ tcp, udp \} masquerade to :1024-65535 fully-random`,
 				`oifname "eth0" ip saddr \{ 10\.122\.0\.0/16, 10\.123\.0\.0/16 \} masquerade fully-random`)
 		}},
 		{"11 ct mark set to the short id, on new connections only", func() error {
@@ -323,11 +363,13 @@ func TestRuleset(t *testing.T) {
 		}},
 		{"13 no flowtable", func() error { return noFlowtable(sources(t)) }},
 		{"VM table: every chain drops what is not IPv4 first", func() error {
-			return nfprotoFirst(vmns, 2)
+			return nfprotoFirst(vmns, 3)
 		}},
-		{"VM table: a stateless forward chain drops every fragment, first ones too", func() error {
-			if err := inOrder(block(vmns, "chain forward"), false, `ip frag-off & 0x3fff != 0 drop`); err != nil {
-				return err
+		{"VM table: no conntrack, and fragments from up0 are forwarded so a large reply reaches the guest", func() error {
+			for _, l := range block(vmns, "chain forward") {
+				if strings.Contains(l, "frag-off") || strings.Contains(l, "hdrlength") {
+					return fmt.Errorf("forward drops fragments or options from up0 too: %q", l)
+				}
 			}
 			for _, l := range statements(vmns) {
 				if regexp.MustCompile(`\bct\b`).MatchString(l) {
@@ -338,15 +380,19 @@ func TestRuleset(t *testing.T) {
 		}},
 		{"VM table: the guest reaches only the forward port range (ADR 0020)", func() error {
 			return inOrder(block(vmns, "chain input"), false,
-				`iifname "tap0" ip saddr 10\.122\.3\.2 tcp dport 40000-40999 accept`)
+				`iifname "tap0" ip saddr 10\.122\.3\.2 ip daddr 10\.122\.3\.1 tcp dport 40000-40999 accept`)
+		}},
+		{"VM table: before routing, fragments and IP options from tap0 are dropped", func() error {
+			return inOrder(block(vmns, "chain prerouting"), true,
+				`type filter hook prerouting priority -450; policy accept;`,
+				`meta nfproto != ipv4 drop`,
+				`iifname "tap0" ip frag-off & 0x3fff != 0 drop`,
+				`iifname "tap0" ip hdrlength != 5 drop`)
 		}},
 		{"VM table: forward drops a source other than the guest from tap0", func() error {
 			return inOrder(block(vmns, "chain forward"), false,
 				`meta nfproto != ipv4 drop`,
 				`iifname "tap0" ip saddr != 10\.122\.3\.2 drop`)
-		}},
-		{"VM table: forward drops packets with IP options", func() error {
-			return inOrder(block(vmns, "chain forward"), false, `ip hdrlength != 5 drop`)
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -416,6 +462,53 @@ func TestEveryLogHasAGroup(t *testing.T) {
 		for _, l := range statements(text) {
 			if word.MatchString(l) && !regexp.MustCompile(`\blog\b.*\bgroup \S+`).MatchString(l) {
 				t.Errorf("%s: a log statement with no group: %q", name, l)
+			}
+		}
+	}
+}
+
+// TestEveryDropIsCounted: every rule that drops or rejects a packet,
+// except the IPv4-only line, names a counter that its table declares,
+// and every chain with policy drop ends in a counted drop. Then "nft
+// list counters" shows why a packet was refused, also when legit
+// traffic is blocked by mistake.
+func TestEveryDropIsCounted(t *testing.T) {
+	r := rendered(t)
+	for name, text := range r {
+		lines := rawStatements(text)
+		declared, used := map[string]bool{}, map[string]int{}
+		for _, l := range lines {
+			if m := counterDecl.FindStringSubmatch(l); m != nil {
+				declared[m[1]] = true
+			}
+		}
+		for _, l := range lines {
+			verdict := regexp.MustCompile(`\b(drop|reject)\b[^;]*$`).MatchString(l)
+			if !verdict || strings.HasPrefix(l, "type ") || l == "meta nfproto != ipv4 drop" {
+				continue
+			}
+			m := counterRef.FindStringSubmatch(l)
+			if m == nil {
+				t.Errorf("%s: a drop with no named counter: %q", name, l)
+				continue
+			}
+			if !declared[m[1]] {
+				t.Errorf("%s: counter %q is not declared", name, m[1])
+			}
+			used[m[1]]++
+		}
+		for c := range declared {
+			if used[c] != 1 {
+				t.Errorf("%s: counter %q is used %d times; want 1", name, c, used[c])
+			}
+		}
+		for _, l := range lines {
+			if !strings.HasPrefix(l, "chain ") {
+				continue
+			}
+			body := blockOf(lines, strings.TrimSuffix(l, " {"))
+			if len(body) > 0 && strings.HasSuffix(body[0], "policy drop;") && !counterRef.MatchString(body[len(body)-1]) {
+				t.Errorf("%s: %s has policy drop but does not end in a counted drop: %q", name, l, body[len(body)-1])
 			}
 		}
 	}

@@ -238,11 +238,43 @@ templates say the same next to each rule.
 - **`private4` also holds the special-purpose ranges of RFC 6890** that
   are never routed on the internet: `192.0.0.0/24`, `198.18.0.0/15`,
   `192.0.2.0/24`, `198.51.100.0/24` and `203.0.113.0/24`.
-- **The VM namespace's `forward` chain repeats the source check** of the
-  root's anti-spoof, and drops packets with IP options (`ip hdrlength !=
-  5`), such as record route, which would make the Host write its own
-  addresses into the packet. It also drops every fragment from the guest,
-  first ones too, so a guest cannot fill the root's fragment queue.
+- **Fragments and IP options from the guest are dropped twice.** The VM
+  namespace's stateless `prerouting` chain drops them from `tap0`, before
+  the kernel reassembles fragments for that namespace's own addresses or
+  acts on options such as record route. The root's anti-spoof chain drops
+  every fragment that comes from a VM-facing interface: the VM namespace
+  makes new fragments when it forwards an oversized frame with DF clear
+  or a UFO frame from the TAP, and the root would reassemble them in the
+  fragment memory all VMs share. Fragments from the internet to a guest
+  pass: the root reassembles a large reply and splits it again for the
+  veth. The VM namespace's `forward` chain repeats the root's source
+  check as a second layer.
+- **A guest SYN that conntrack calls established is dropped.** After a
+  server resets a flow, conntrack ignores a new SYN on the same 5-tuple
+  and keeps the old entry (`nf_conntrack_proto_tcp.c`), so the flow would
+  skip the VM's chain: no log line, no rate limit, no count. The guest
+  retries, and the old entry expires within 10 s.
+- **The limit and the log count connections.** `ct state new` lasts until
+  the first reply, so a later packet of a flow the VM's chain already
+  accepted is accepted in `forward` by `ct state new ct status
+  confirmed`.
+- **The cap fails closed.** The add to the per-VM set both counts and
+  checks; when it fails, for example while the set's garbage collection
+  still holds a dead element, the connection is rejected. The set has
+  room for 8 elements, though anti-spoof lets only two sources through.
+  `ct count` leaves out TCP flows in CLOSE and TIME_WAIT
+  (`nf_conncount.c`), so a VM's real share of the conntrack table can be
+  larger than the cap; #392 and #393 size the table.
+- **The VM namespace's forward ports** answer only on the gateway
+  address, not on `up0`.
+- **Masquerade uses ports 1024 and up** for TCP and UDP. Without a range,
+  a source port below 1024 keeps a port below 1024, and one VM could use
+  up the few hundred of them toward one destination (`nf_nat_core.c`).
+- **Every drop has a named counter**, such as `private_destination` in
+  the root, `vm3_rate` for VM 3, or `frag_from_guest` in a VM namespace.
+  `nft list counters` then shows which rule refused traffic, also when a
+  rule blocks legit traffic by mistake. #404 shows them in `fenice
+  status` and logs refusals.
 - **`feniced`'s port** answers every source (ADR 0020), with at most 32
   open connections per source address. When the per-source set is full,
   new sources are still accepted: spoofed SYNs can fill the set, and a
@@ -263,7 +295,12 @@ What a user notices:
 - A guest cannot send ICMP errors for its own flows. Its TCP resets still
   pass.
 - A guest cannot send fragmented packets or IP options. Linux guests use
-  path MTU discovery for TCP, so only large UDP datagrams are affected.
+  path MTU discovery for TCP, so only large UDP datagrams that the guest
+  sends are affected, such as a 3000-byte ping. Large UDP replies from
+  the internet reach the guest.
+- A burst of more than 200 new connections waits for SYN retries: 300
+  connections at once took 2.1 s in the namespace test, and the
+  `vm3_rate` counter showed the 143 refused SYNs.
 
 ### Hardening items and their proofs
 
@@ -296,6 +333,9 @@ with a test that shows the dangerous thing fails:
 | Only TCP, UDP and ICMP from a VM | The guest opens a GRE tunnel: it gets protocol unreachable, and nothing leaves the uplink |
 | No ICMP redirect to a guest | A redirect from the uplink that quotes a guest's flow does not reach the guest |
 | No IP options in the VM namespace | The guest sends a packet with record route: dropped |
+| No fragment from a VM-facing interface in the root | The guest sends a 3000-byte frame with DF clear, or a UFO frame, through the TAP: nothing leaves the uplink, no conntrack entry |
+| A guest SYN on an established entry dropped | The server resets a flow, the guest reconnects on the same port: refused, and every new connection passes the VM's chain |
+| Normal use | A large UDP reply, TCP up and down with path MTU discovery, NTP, a UDP VPN flow and 300 parallel connections work, and no drop counter rises but the rate limit's |
 | `related` accepted only from the uplink | VM A sends an ICMP error to VM B that quotes one of B's flows: B gets nothing |
 | The root drops everything from a VM-facing interface in `input` | The guest reaches no address or port of the root namespace |
 | No name patterns | A link with an unexpected name, added in the root, passes no packet |

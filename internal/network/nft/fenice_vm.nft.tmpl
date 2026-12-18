@@ -16,31 +16,49 @@
 # defragmentation.
 
 table inet fenice_vm {
+	# One named counter for each reason this table drops a packet.
+	counter frag_from_guest {}
+	counter options_from_guest {}
+	counter spoof_to_local {}
+	counter input_other {}
+	counter spoof_from_guest {}
+
+	# Before routing, so before the kernel reassembles fragments for this
+	# namespace's own addresses (ip_local_deliver) and before it acts on
+	# IP options. Stateless, so still no conntrack. 0x3fff is the "more
+	# fragments" bit and the offset, so a first fragment is dropped too;
+	# 0x1fff (the offset only) would let it pass. A header length other
+	# than 5 words means IP options, such as record route, which would
+	# make the Host write its own addresses into the packet.
+	chain prerouting {
+		type filter hook prerouting priority -450; policy accept;
+		meta nfproto != ipv4 drop
+		iifname "tap0" ip frag-off & 0x3fff != 0 counter name "frag_from_guest" drop
+		iifname "tap0" ip hdrlength != 5 counter name "options_from_guest" drop
+	}
+
 	chain input {
 		type filter hook input priority filter; policy drop;
 		meta nfproto != ipv4 drop
 		iifname "lo" accept
-		iifname "tap0" ip saddr != {{.Guest}} drop
+		iifname "tap0" ip saddr != {{.Guest}} counter name "spoof_to_local" drop
 		iifname "tap0" ip daddr {{.Gateway}} meta l4proto { tcp, udp } th dport 53 accept
 		# The sockets of feniced's forwards (ADR 0020). dnsmasq never
 		# uses a port of this range, so the guest reaches no other
 		# socket.
-		iifname "tap0" ip saddr {{.Guest}} tcp dport {{.ForwardFirst}}-{{.ForwardLast}} accept
+		iifname "tap0" ip saddr {{.Guest}} ip daddr {{.Gateway}} tcp dport {{.ForwardFirst}}-{{.ForwardLast}} accept
 		iifname "up0" ip daddr {{.Resolver}} accept
+		counter name "input_other" drop
 	}
 
-	# Stateless. 0x3fff is the "more fragments" bit and the offset, so a
-	# first fragment is dropped too and never reaches the root's shared
-	# defragmentation queue. 0x1fff (the offset only) would let it pass.
-	# The source check repeats the root's anti-spoof, as a second layer.
-	# A header length other than 5 words means IP options, such as record
-	# route, which would make the Host write its own addresses into the
-	# packet; no guest needs them.
+	# Stateless. The source check repeats the root's anti-spoof, as a
+	# second layer. Fragments and IP options from the guest are dropped in
+	# prerouting. Fragments from up0 pass: the root reassembles a large
+	# reply from the internet and splits it again for the veth, and the
+	# guest must get it.
 	chain forward {
 		type filter hook forward priority filter; policy accept;
 		meta nfproto != ipv4 drop
-		iifname "tap0" ip saddr != {{.Guest}} drop
-		ip frag-off & 0x3fff != 0 drop
-		ip hdrlength != 5 drop
+		iifname "tap0" ip saddr != {{.Guest}} counter name "spoof_from_guest" drop
 	}
 }

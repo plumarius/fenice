@@ -18,6 +18,24 @@
 # so neither fenice kill nor the allowlist could cut it (ADR 0013).
 
 table inet fenice {
+	# One named counter for each reason the root drops a packet, so
+	# "nft list counters" shows which rule fired: a refused attack, or
+	# legit traffic that a rule blocks by mistake. Each VM's own reasons
+	# are counters in vm-add.nft.tmpl.
+	counter spoof_from_uplink {}
+	counter frag_from_vm {}
+	counter spoof_from_vm {}
+	counter input_from_vm {}
+	counter feniced_over_cap {}
+	counter input_other {}
+	counter invalid {}
+	counter syn_on_established {}
+	counter icmp_redirect {}
+	counter related_from_vm {}
+	counter private_destination {}
+	counter forward_other {}
+	counter host_to_vm {}
+
 	# Each VM's veth and the two addresses that may send from it: the
 	# guest's and the resolver's. vm-add.nft.tmpl adds them.
 	set vm_src {
@@ -72,9 +90,15 @@ table inet fenice {
 	chain antispoof {
 		type filter hook prerouting priority -450; policy drop;
 		meta nfproto != ipv4 drop
-		iifname "{{.Uplink}}" ip saddr { {{.VMPrefix}}, {{.LinkPrefix}} } drop
+		iifname "{{.Uplink}}" ip saddr { {{.VMPrefix}}, {{.LinkPrefix}} } counter name "spoof_from_uplink" drop
 		iifname { "{{.Uplink}}", "lo" } accept
+		# No fragment from a VM. The VM namespace drops the guest's own
+		# fragments, but it makes new ones when it forwards a frame larger
+		# than up0's MTU with DF clear, or a UFO frame from the TAP; the
+		# root would reassemble them in the fragment memory all VMs share.
+		ip frag-off & 0x3fff != 0 counter name "frag_from_vm" drop
 		iifname . ip saddr @vm_src accept
+		counter name "spoof_from_vm" drop
 	}
 
 	# The root namespace never talks to a VM: everything from a
@@ -82,7 +106,7 @@ table inet fenice {
 	chain input {
 		type filter hook input priority filter; policy drop;
 		meta nfproto != ipv4 drop
-		iifname != { "{{.Uplink}}", "lo" } drop
+		iifname != { "{{.Uplink}}", "lo" } counter name "input_from_vm" drop
 		iifname "lo" accept
 		ct state established,related accept
 		# DHCP renewals: fenice-init sends them to 255.255.255.255, so
@@ -97,8 +121,9 @@ table inet fenice {
 		# fill the set (a half-open entry lives 60 to 120 s), and a full
 		# set must not lock out the Mac. The TLS handshake still refuses
 		# every client but the Mac.
-		iifname "{{.Uplink}}" tcp dport {{.FenicedPort}} ct state new add @feniced_conns { ip saddr ct count over 32 } drop
+		iifname "{{.Uplink}}" tcp dport {{.FenicedPort}} ct state new add @feniced_conns { ip saddr ct count over 32 } counter name "feniced_over_cap" drop
 		iifname "{{.Uplink}}" tcp dport {{.FenicedPort}} ct state new accept
+		counter name "input_other" drop
 	}
 
 	chain forward {
@@ -108,13 +133,23 @@ table inet fenice {
 		# so NAT would skip it, and it would leave the uplink with the
 		# VM's address. One example is a mid-stream TCP packet, because
 		# nf_conntrack_tcp_loose is 0.
-		ct state invalid drop
+		ct state invalid counter name "invalid" drop
+		# A guest SYN that conntrack calls established. After the server
+		# resets a flow, conntrack ignores a new SYN on the same 5-tuple
+		# and keeps the old entry (nf_conntrack_proto_tcp.c), so the flow
+		# would skip the VM's chain: no log line, no limit, no count. The
+		# guest retries, and the old entry expires within 10 s.
+		iifname != "{{.Uplink}}" tcp flags & (syn | ack) == syn ct state established counter name "syn_on_established" drop
 		ct state established accept
+		# "new" lasts until the first reply. A later packet of a flow the
+		# VM's chain already accepted is confirmed, so it does not pass the
+		# limit and the log again: they count connections, not packets.
+		ct state new ct status confirmed accept
 		# A redirect is an ICMP error, so conntrack calls it related. No
 		# router on the internet may tell a guest to use another gateway.
 		# NAT already drops a redirect for a NAT'd flow (nf_nat_proto.c),
 		# and every VM flow is masqueraded; this rule does not depend on it.
-		icmp type redirect drop
+		icmp type redirect counter name "icmp_redirect" drop
 		# related only from the uplink: otherwise VM A could send an ICMP
 		# error to VM B that quotes one of B's flows.
 		iifname "{{.Uplink}}" ct state related accept
@@ -123,14 +158,15 @@ table inet fenice {
 		# reach vm_A, and its ct mark rule would write A's mark on B's
 		# conntrack entry. So a guest cannot send an ICMP error for its
 		# own flows either; this is accepted.
-		ct state related drop
+		ct state related counter name "related_from_vm" drop
 		# Before any per-VM rule, so no VM chain can open a private
 		# destination.
-		ip daddr @private4 drop
+		ip daddr @private4 counter name "private_destination" drop
 		# Each VM's own chain (vm-add.nft.tmpl). No rule here lets the
 		# uplink open a connection to a VM: the Mac reaches a VM only
 		# through feniced (ADR 0020).
 		iifname vmap @egress
+		counter name "forward_other" drop
 	}
 
 	# The Host opens no new connection to a VM or a link; M02 needs none.
@@ -138,14 +174,19 @@ table inet fenice {
 	chain output {
 		type filter hook output priority filter; policy accept;
 		meta nfproto != ipv4 drop
-		ip daddr { {{.VMPrefix}}, {{.LinkPrefix}} } ct state new drop
+		ip daddr { {{.VMPrefix}}, {{.LinkPrefix}} } ct state new counter name "host_to_vm" drop
 	}
 
 	# fully-random, so the source ports do not show the order of the
-	# VMs' connections.
+	# VMs' connections. The port range, because without one a source
+	# port below 1024 keeps a port below 1024, and one VM could use up
+	# the few hundred of them toward one destination (nf_nat_core.c).
+	# nft takes a port range only after a TCP or UDP match, so ICMP has
+	# the second rule.
 	chain postrouting {
 		type nat hook postrouting priority srcnat; policy accept;
 		meta nfproto != ipv4 drop
+		oifname "{{.Uplink}}" ip saddr { {{.VMPrefix}}, {{.LinkPrefix}} } meta l4proto { tcp, udp } masquerade to :1024-65535 fully-random
 		oifname "{{.Uplink}}" ip saddr { {{.VMPrefix}}, {{.LinkPrefix}} } masquerade fully-random
 	}
 }
