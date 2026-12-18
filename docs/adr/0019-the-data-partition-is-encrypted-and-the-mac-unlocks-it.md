@@ -20,25 +20,55 @@ reboot.
   database, the logs and the restic password. The kernel gets
   `CONFIG_DM_CRYPT=y` and the AES-NI driver.
 - **The key is 64 random bytes made on the Mac at install.** It is the
-  volume key itself; there is no passphrase and no key derivation.
-- **No LUKS header: plain dm-crypt, plus a key check value.** The Host
-  stores this value outside the partition:
+  volume key itself; there is no passphrase, and the volume key is not
+  derived from anything.
+- **No LUKS header: plain dm-crypt, plus a format version and a key
+  check value.** `FENICE-META` holds two lines, outside the partition:
 
   ```
-  HMAC-SHA256(key, "fenice data partition v1 aes-xts-plain64 key=512 sector=512 iv_offset=0 offset=0")
+  format=fenice-data-v1
+  check=<64 hex digits>
   ```
 
-  `feniced` maps the partition only when the key matches it, so a wrong
-  key never mounts garbage. With no header, there is nothing an attacker
-  can change to weaken the cipher (such as a `cipher_null` header).
-- **The check value also covers the dm-crypt settings.** With no header,
-  the settings live only as constants in `feniced` and in the Rescue
-  image's `cryptsetup` command below. If a later Host image changed one
-  (for example the sector size to 4096), the key would still match, the
-  mapping would open, and XFS would see garbage. With the settings in the
-  check value, a changed setting fails like a wrong key and mounts
-  nothing. Fly.io hit the same kind of drift with LUKS2 header sizes
-  (https://fly.io/blog/machine-migrations/).
+  `feniced` maps the partition only when the key matches the check
+  value, so a wrong key never mounts garbage. With no header, there is
+  nothing an attacker can change to weaken the cipher (such as a
+  `cipher_null` header).
+- **The format version selects the dm-crypt settings, from code.**
+  `feniced` has a table from version to settings, and `fenice-data-v1`
+  is:
+
+  ```
+  format=fenice-data-v1 cipher=aes-xts-plain64 key_bits=512 sector_bytes=512 iv_offset_sectors=0 offset_sectors=0 iv_large_sectors=0
+  ```
+
+  `feniced` refuses an unknown version. It never reads a cipher name or a
+  sector size from disk. A later Host image can add a `fenice-data-v2`
+  (for example with 4096-byte sectors) and still open `v1` partitions.
+  Android metadata encryption (`options_format_version`) and ZFS (its
+  stored, authenticated `version`) do the same.
+- **The check value covers the key and those settings.** It is an HKDF
+  output, so the volume key is used only as the dm-crypt key (one key,
+  one purpose):
+
+  ```
+  check = HKDF-SHA256(key, salt = none,
+                      info = "fenice data partition check" || 0x00 || settings,
+                      length = 32)
+  ```
+
+  `settings` is the exact line above. With no header, the settings exist
+  only as constants in `feniced` and in the Rescue command below. If a
+  later Host image changed one, such as the sector size, without a new
+  version, the key would still map and XFS would see garbage. With the
+  settings in the check value, the changed setting fails like a wrong key
+  and mounts nothing. The settings line has a fixed field order, names
+  that carry their units (`offset_sectors`, not `offset`), and every
+  field that changes the layout, also those at a neutral value. It leaves
+  out what does not change the layout: `allow_discards` and the partition
+  length. A Go test checks the exact bytes of the line and the exact
+  check value for a fixed test key. The research is in
+  `docs/research/plain-dm-crypt-settings-drift.md`.
 - **The Mac holds the key.** It is kept in the macOS Keychain, one item
   per Host. At install, `fenice` also writes a recovery file with the key
   and the restic password, and tells the user to store it away from the
@@ -79,12 +109,8 @@ reboot.
 - **LUKS2.** Standard tools could open the partition, and keys could be
   changed without re-encrypting. But `feniced` would have to parse and
   trust a header that anyone with the disk can change, and the Host has
-  only one key holder. The Rescue image can still open a plain mapping:
-
-  ```
-  cryptsetup open --type plain --cipher aes-xts-plain64 --key-size 512 \
-    --key-file key.bin /dev/disk/by-partlabel/fenice-data data
-  ```
+  only one key holder. The Rescue image can still open a plain mapping
+  (see "Opening the partition without `feniced`" below).
 
 - **dm-crypt with integrity (AEAD or dm-integrity).** It would detect
   changed blocks, but it costs write speed and space. The goal is that a
@@ -100,6 +126,25 @@ reboot.
   unlock". On the laptop this includes a power cut.
 - `discard` stays on through dm-crypt (`allow_discards`). A disk copy
   then shows which blocks are free, but not what is in them.
+- **Opening the partition without `feniced`.** Plain dm-crypt maps any
+  key with no error, so the Rescue path checks the key first. The Rescue
+  image's static Go `fenice-probe` reads the recovery file, checks it
+  against `FENICE-META`, and maps with the same Go code as `feniced`. On
+  another Linux live system the fallback is `cryptsetup`, with every
+  setting spelled out, because its plain mode defaults have changed
+  before (2.7.0 changed the default cipher) and a distribution can build
+  it with other defaults:
+
+  ```
+  cryptsetup open --type plain --cipher aes-xts-plain64 --key-size 512 \
+    --sector-size 512 --skip 0 --offset 0 --allow-discards \
+    --key-file key.bin /dev/disk/by-partlabel/fenice-data data
+  ```
+
+  This command lives in one script in the repo. The tests run that script,
+  and the recovery documentation points to it, so the ADR, the Rescue
+  image and the tests cannot drift apart. The script checks the key with
+  `openssl kdf ... HKDF` before it maps.
 - A stolen laptop or a disk snapshot no longer exposes VM disks, the
   database or the restic password. It still exposes the Host's TLS key;
   the user enrolls a new Host after a theft, as today.
@@ -131,6 +176,16 @@ reboot.
   - A raw read of the data partition finds no XFS signature and no known
     file content of a VM.
   - A wrong key is refused, and nothing is mounted.
+  - A changed setting is refused: a partition made with 512-byte sectors
+    does not map when `feniced` is built with 4096. `Unlock` fails with
+    the key check error.
+  - An unknown `format=` value is refused, and nothing is mapped.
+  - The dm table `feniced` loads (from `dmsetup table`, key left out) is
+    exactly the table the Rescue script makes:
+    `0 <sectors> crypt aes-xts-plain64 <key> 0 <maj:min> 0 1 allow_discards`.
+  - Data written through the `feniced` mapping reads back the same through
+    the Rescue script, and the other way round. Opened with 4096-byte
+    sectors, the bytes differ, which shows the test can fail.
   - With no marker and no XFS inside the mapping, `Unlock` formats
     nothing and reports the partition as damaged.
   - After a boot the CLI did not ask for, `fenice host unlock --yes`
