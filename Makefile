@@ -24,7 +24,7 @@ export CGO_ENABLED := 0
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh) \
                  $(filter-out %/snapshot,$(wildcard guest/rootfs/debian/*)) \
-                 tests/jail/vm.sh tests/jail/host-test.sh tests/jail/stage
+                 tests/jail/vm.sh tests/jail/lib.sh tests/jail/host-test.sh tests/jail/net-test.sh tests/jail/stage
 
 # Host OS image. BOARD names a defconfig in os/configs (qemu-test ->
 # qemu_test_defconfig). DEBUG=1 makes a debug build instead: the board's
@@ -127,12 +127,13 @@ jail-tools:
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/fcapi-linux-amd64 ./tests/jail/fcapi
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/nftgen-linux-amd64 ./tests/jail/nftgen
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/tapframe-linux-amd64 ./tests/jail/tapframe
+	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/netprobe-linux-amd64 ./tests/jail/netprobe
 
 generate:
 	$(BUF) generate
 
 check:
-	scripts/shellcheck $(SHELL_SCRIPTS)
+	scripts/shellcheck -x $(SHELL_SCRIPTS)
 	tests/commits/run.sh
 	tests/kernel-config/run.sh
 	tests/kernel-metrics/run.sh

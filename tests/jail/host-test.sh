@@ -9,33 +9,12 @@
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
-logs=$here/logs
-base=/run/fenice/jail/firecracker
-cgroups=/sys/fs/cgroup/fenice/vms
+# shellcheck source=tests/jail/lib.sh
+. "$here/lib.sh"
 # memory.max and pids.max as vm.sh sets them: 512 MiB guest + 128 MiB.
 want_mem=671088640
 want_pids=64
-failed=0
 
-pass() { echo "PASS: $*"; }
-fail() {
-	echo "FAIL: $*"
-	failed=1
-}
-info() { echo "INFO: $*"; }
-# verdict NAME: PASS or FAIL by the exit code of the command just before.
-verdict() {
-	if [ $? -eq 0 ]; then pass "$1"; else fail "$1"; fi
-}
-# check NAME COMMAND...: PASS or FAIL by the command's exit code.
-check() {
-	name=$1
-	shift
-	"$@"
-	verdict "$name"
-}
-vm() { sh "$here/vm.sh" "$@"; }
-cur() { cat "$logs/vm-$1.current" 2>/dev/null; }
 # size_of FILE and inode_of FILE: BusyBox has no stat.
 # shellcheck disable=SC2012 # one file, named by the caller
 size_of() { ls -ln "$1" | awk '{ print $5 }'; }
@@ -47,38 +26,9 @@ threads() {
 	echo "$# ($(for t; do cat "$t/comm"; done | tr '\n' ' '))"
 }
 
-# within SECONDS COMMAND...: runs the command every 0.1 s until it works.
-within() {
-	w=$(($1 * 10))
-	shift
-	while [ "$w" -gt 0 ]; do
-		"$@" && return 0
-		sleep 0.1
-		w=$((w - 1))
-	done
-	return 1
-}
-console_has() { grep -q "$2" "$logs/vm-$1.$(cur "$1").console" 2>/dev/null; }
 populated0() { grep -q '^populated 0$' "$cgroups/vm-$1/cgroup.events"; }
 exit_is() { [ "$(cat "$logs/vm-$1.$2.exit" 2>/dev/null)" = "$3" ]; }
 has_exit() { [ -f "$logs/vm-$1.$2.exit" ]; }
-
-# pids_agree N PID: vm.sh's pid is Firecracker's: its comm, the cgroup's
-# only process, and the jailer's pid file.
-pids_agree() {
-	[ -n "$2" ] &&
-		[ "$(cat "/proc/$2/comm" 2>/dev/null)" = firecracker ] &&
-		[ "$(cat "$cgroups/vm-$1/cgroup.procs" 2>/dev/null)" = "$2" ] &&
-		[ "$(cat "$base/vm-$1/root/firecracker.pid" 2>/dev/null)" = "$2" ]
-}
-
-# gone N: no jail folder, no mount, no cgroup, no namespace and no veth of
-# VM N is left.
-gone() {
-	[ ! -d "$base/vm-$1" ] && [ ! -d "$cgroups/vm-$1" ] &&
-		! grep -q " $base/vm-$1[ /]" /proc/self/mountinfo &&
-		[ ! -e "/var/run/netns/vm-$1" ] && [ ! -e "/sys/class/net/vf-$1" ]
-}
 
 # ids N PID: every uid and gid of the process is 100000 + N, and it has no
 # supplementary groups.
@@ -175,16 +125,8 @@ info "clocksource after echo tsc: $(cat $cs/current_clocksource)"
 vm setup-cgroup
 [ -d "$cgroups" ] && [ -d "$base" ]
 verdict "setup-cgroup made $cgroups and $base"
-# The staging disk is mounted noexec: run copies of the tools from a small
-# tmpfs of their own, nosuid and nodev. vm.sh runs nftgen from there too
-# ($JAIL_TOOLS, by default this folder).
-bin=/run/fenice-test
-fcapi=$bin/fcapi
-tapframe=$bin/tapframe
-mkdir -p "$bin" && mount -t tmpfs -o size=32m,mode=0700,nosuid,nodev fenice-test "$bin" &&
-	cp "$here/fcapi" "$here/nftgen" "$here/tapframe" "$bin/" &&
-	chmod 0700 "$bin/fcapi" "$bin/nftgen" "$bin/tapframe"
-verdict "fcapi, nftgen and tapframe copied to their own tmpfs, $bin"
+tools_up
+verdict "fcapi, nftgen, tapframe and netprobe copied to their own tmpfs, $bin"
 mkdir -p "$logs"
 out=$(vm net-init 2>&1)
 r=$?
@@ -376,40 +318,12 @@ echo "== 9. Network"
 uplink=$(ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
 lan=$(ip -4 route show default | awk '{ print $3; exit }')
 info "the uplink is $uplink, and its default gateway, a LAN address, is $lan"
-# nsread N KEY: /proc/sys/net/KEY in VM N's namespace.
-nsread() { ip netns exec "vm-$1" cat "/proc/sys/net/$2" 2>/dev/null; }
 has_vm_table() { ip netns exec "vm-$1" nft list table inet fenice_vm >/dev/null 2>&1; }
-# counter TABLE NAME: the packets of a named counter in the root.
-counter() { nft list counter inet "$1" "$2" 2>/dev/null | awk '/packets/ { print $2 }'; }
-# ns_counter_is N NAME WANT: VM N's table inet fenice_vm counted WANT
-# packets in NAME.
-ns_counter_is() {
-	[ "$(ip netns exec "vm-$1" nft list counter inet fenice_vm "$2" 2>/dev/null | awk '/packets/ { print $2 }')" = "$3" ]
-}
 # frame N ARGS: tapframe as VM N's uid, in its namespace, on tap0.
 frame() {
 	fn=$1
 	shift
 	ip netns exec "vm-$fn" "$tapframe" -uid $((100000 + fn)) -gid $((100000 + fn)) tap0 "$@"
-}
-# ssh_open N PORT: the path feniced will use (ADR 0020): from inside VM
-# N's namespace, from the gateway address, with a source port PORT from
-# the forward range, to the guest's TCP port 22.
-ssh_open() {
-	ip netns exec "vm-$1" nc -z -w 2 -s "10.122.$1.1" -p "$2" "10.122.$1.2" 22 >/dev/null 2>&1
-}
-# retry TRIES COMMAND...: runs the command up to TRIES times, 1 s apart,
-# until it works. nc may wait up to 2 s on each try, so this is not
-# within: that counts tries of 0.1 s.
-retry() {
-	t=$1
-	shift
-	while [ "$t" -gt 0 ]; do
-		"$@" && return 0
-		t=$((t - 1))
-		[ "$t" -eq 0 ] || sleep 1
-	done
-	return 1
 }
 # vm_state N: VM N's elements in the root table and its root route; fails
 # when one is missing.
@@ -562,10 +476,6 @@ echo "== End"
 [ -z "$(ls "$base")" ] && [ -z "$(ls -d "$cgroups"/*/ 2>/dev/null)" ]
 verdict "nothing left in $base or $cgroups"
 check "no VM namespace is left in /var/run/netns" [ -z "$(ls /var/run/netns 2>/dev/null)" ]
-umount "$bin" && rmdir "$bin"
+tools_down
 verdict "the tools tmpfs is gone"
-if [ "$failed" -ne 0 ]; then
-	echo "host-test: FAILED"
-	exit 1
-fi
-echo "host-test: all checks pass"
+finish host-test

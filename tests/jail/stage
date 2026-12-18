@@ -1,10 +1,12 @@
 #!/bin/sh
-# Builds the staging disk for the Host tests of the jail script (#225) and
-# of the VMs' network (#315): an ext4 file system image that holds vm.sh,
-# host-test.sh, three tools built for linux/amd64 (fcapi, a client for
-# Firecracker's API, tests/jail/fcapi; nftgen, the nftables text of
-# internal/network, tests/jail/nftgen; and tapframe, which writes a hostile
-# guest's frames into a tap, tests/jail/tapframe), a copy of the Base image
+# Builds the staging disk for the Host tests of the jail script (#225), of
+# the VMs' network (#315) and of the ruleset (#316): an ext4 file system
+# image that holds vm.sh, lib.sh, host-test.sh, net-test.sh, four tools
+# built for linux/amd64 (fcapi, a client for Firecracker's API,
+# tests/jail/fcapi; nftgen, the nftables text of internal/network,
+# tests/jail/nftgen; tapframe, which writes a hostile guest's frames into
+# a tap, tests/jail/tapframe; and netprobe, the guest agent, servers and
+# probes of net-test.sh, tests/jail/netprobe), a copy of the Base image
 # for VM 1 and for VM 2, 21 small placeholder disks (VM 3 and VMs 21 to 40) and an
 # empty logs folder. Run it in the build machine; it prints the
 # image's path. None of it is in a Host image: the debug build only gets it
@@ -20,6 +22,13 @@
 # sshd does not start without one. host-test.sh checks that each guest
 # answers on TCP port 22. The pre-boot step of #170 (milestone 4) gives
 # each VM its own key and replaces this.
+#
+# Both copies also get netprobe and a unit, netprobe.service, that runs
+# "netprobe agent" as root on TCP port 7000 (test only, #316). It runs only
+# the fixed commands of netprobe, never a shell. Only the VM's own
+# namespace reaches it: no VM and not the root (ADR 0013). net-test.sh
+# sends it what the guest must do, such as a TCP connect or a forged
+# packet.
 #
 # Usage, in the build machine, after make guest-image, and after make
 # jail-tools on the Mac (the build machine has no Go of its own):
@@ -44,6 +53,7 @@
 # disk has sdX1); on the test VM it was /dev/sda.
 #   mkdir -p /mnt/stage && mount -t ext4 -o nosuid,nodev,noexec /dev/sda /mnt/stage
 #   sh /mnt/stage/host-test.sh
+#   sh /mnt/stage/net-test.sh
 # Afterwards, on the Proxmox host:
 #   qm stop <vm>; qm set <vm> --delete scsi1; qm disk unlink <vm> --idlist unused0 --force
 set -eu
@@ -64,7 +74,7 @@ bin=$repo/bin
 	echo "stage: no Base image $image: run make guest-image" >&2
 	exit 1
 }
-for t in fcapi nftgen tapframe; do
+for t in fcapi nftgen tapframe netprobe; do
 	[ -x "$bin/$t-linux-amd64" ] || {
 		echo "stage: no $bin/$t-linux-amd64: run make jail-tools on the Mac first" >&2
 		exit 1
@@ -72,10 +82,10 @@ for t in fcapi nftgen tapframe; do
 done
 rm -rf "$out"
 mkdir -p "$tree/disks" "$tree/logs"
-cp "$src/vm.sh" "$src/host-test.sh" "$tree/"
+cp "$src/vm.sh" "$src/lib.sh" "$src/host-test.sh" "$src/net-test.sh" "$tree/"
 # Built on the Mac by make jail-tools, with the project's Go and no cgo
 # (ADR 0004), so they are static and run on the Host as they are.
-for t in fcapi nftgen tapframe; do
+for t in fcapi nftgen tapframe netprobe; do
 	cp "$bin/$t-linux-amd64" "$tree/$t"
 done
 # GNU cp keeps the holes of a sparse file by default.
@@ -184,6 +194,58 @@ for n in 1 2; do
 			exit 1
 		}
 	done
+done
+
+# The network test agent (test only, #316) in both guests. The unit is
+# enabled by the link that systemctl enable would make. LimitNOFILE: the
+# cap check of net-test.sh opens more than 4096 connections.
+cat >"$out/netprobe.service" <<'EOF2'
+[Unit]
+Description=fenice network test agent (test only, #316)
+
+[Service]
+ExecStart=/usr/local/sbin/netprobe agent -listen 0.0.0.0:7000
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+EOF2
+cat >"$out/agent.cmd" <<EOF2
+cd /usr/local/sbin
+write $bin/netprobe-linux-amd64 netprobe
+sif netprobe mode 0100755
+sif netprobe uid 0
+sif netprobe gid 0
+cd /etc/systemd/system
+write $out/netprobe.service netprobe.service
+sif netprobe.service mode 0100644
+sif netprobe.service uid 0
+sif netprobe.service gid 0
+symlink /etc/systemd/system/multi-user.target.wants/netprobe.service /etc/systemd/system/netprobe.service
+EOF2
+for n in 1 2; do
+	d=$tree/disks/vm-$n.ext4
+	/usr/sbin/debugfs -w -f "$out/agent.cmd" "$d" >/dev/null
+	# debugfs -f exits 0 even when a command fails: read everything back.
+	/usr/sbin/debugfs -R 'cat /usr/local/sbin/netprobe' "$d" 2>/dev/null |
+		cmp -s - "$bin/netprobe-linux-amd64" || {
+		echo "stage: writing netprobe into vm-$n.ext4 failed" >&2
+		exit 1
+	}
+	/usr/sbin/debugfs -R 'stat /usr/local/sbin/netprobe' "$d" 2>/dev/null | grep -q 'Mode:  0755' || {
+		echo "stage: netprobe in vm-$n.ext4 is not mode 0755" >&2
+		exit 1
+	}
+	/usr/sbin/debugfs -R 'cat /etc/systemd/system/netprobe.service' "$d" 2>/dev/null |
+		cmp -s - "$out/netprobe.service" || {
+		echo "stage: writing netprobe.service into vm-$n.ext4 failed" >&2
+		exit 1
+	}
+	/usr/sbin/debugfs -R 'stat /etc/systemd/system/multi-user.target.wants/netprobe.service' "$d" 2>/dev/null |
+		grep -q 'Fast link dest: "/etc/systemd/system/netprobe.service"' || {
+		echo "stage: the link that enables netprobe.service in vm-$n.ext4 is missing" >&2
+		exit 1
+	}
 done
 
 # 3 GiB: the two guest disks use about 330 MiB each, and the rest leaves
