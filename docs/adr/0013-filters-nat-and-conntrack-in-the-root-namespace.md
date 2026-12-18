@@ -4,13 +4,18 @@ PLAN.md question 3 asks where each VM's `/30` gateway, the NAT, conntrack,
 dnsmasq and the nftables tables live, now that each VM's TAP is in its own
 network namespace (decision 9). The answer: every filter rule, the NAT and
 all conntrack live in the root namespace. Each VM's **VM namespace** holds
-only `tap0` with the gateway address, one end of a veth pair, a dnsmasq
-that holds no capability, and a small input table with no state. Names of
+only `tap0` with the gateway address, one end of a veth pair, a pure-Go
+DNS forwarder (`feniced dns-worker`) that holds no capability and never
+starts as root, and a small input table with no state. Names of
 the egress allowlist reach nftables only through `feniced`: the resolver
 sends each address to `feniced` over a `SOCK_SEQPACKET` Unix socket, and
 `feniced` checks the request and writes the element into that VM's own
 set. The research behind this, with its review, is in
 `docs/research/netns-layout.md` (Option 5 there).
+
+Updated 2026-12-18: fenice drops `dnsmasq` completely and uses the pure-Go
+`feniced dns-worker` from the start (pre-bound UDP/TCP `:53` FDs, zero root
+startup, socket under `/run/fenice/dns/vm-<id>/dns.sock`).
 
 Later decisions change details of this one. ADR 0017 makes the prefixes
 a setting with the default `10.122.0.0/15`: `10.122.0.0/16` for VMs and
@@ -18,7 +23,7 @@ a setting with the default `10.122.0.0/15`: `10.122.0.0/16` for VMs and
 one stateless rule to the VM namespace's input table, described under
 "The VM namespace". #134 wrote the ruleset and added rules from its
 review and from `docs/research/vm-network-isolation-cases.md`; they are
-under "The ruleset of #134". ADR 0023 says how the rules are rendered.
+under "The ruleset of #134". ADR 0024 says how the rules are rendered.
 
 ```
  uplink (DHCP address)
@@ -35,7 +40,7 @@ under "The ruleset of #134". ADR 0023 says how the rules are rendered.
  | VM namespace of VM 3 (fowl)                    |
  |   up0   10.123.3.1/31, default via 10.123.3.0  |
  |   tap0  10.122.3.1/30 (gateway), rp_filter=1   |
- |   dnsmasq on 10.122.3.1:53, CapEff 0           |
+ |   feniced dns-worker on 10.122.3.1:53, CapEff 0|
  |   table inet fenice_vm: stateless, no ct       |
  |   jailer -> firecracker, guest 10.122.3.2      |
  +------------------------------------------------+
@@ -75,7 +80,7 @@ table inet fenice_vm {
 }
 ```
 
-A request from dnsmasq to `feniced` (milestone 3b), and the answers:
+A request from `feniced dns-worker` to `feniced` (milestone 3b), and the answers:
 
 ```
 "17 add names_3_tcp_443 4 93.184.216.34"   ->   "17 ok"
@@ -136,7 +141,7 @@ The numbers are those of the research note. Options 1 to 3 are the ones
   registers no conntrack hooks and no defragmentation.
 - **One table in the root, written only by `feniced`.** Per VM it holds a
   `vm_src` element (the veth and the addresses it may send from: the
-  guest's and dnsmasq's), an entry in the `egress` verdict map, and in
+  guest's and the resolver's), an entry in the `egress` verdict map, and in
   allowlist mode one regular chain with its own sets, such as `allow_3`
   and `names_3_tcp_443`. Adding or removing a VM is one transaction. A
   mistake in a shared chain reaches every VM; a mistake in one VM's chain
@@ -162,16 +167,16 @@ The numbers are those of the research note. Options 1 to 3 are the ones
 
 ### The VM namespace
 
-- **Its input table is part of the allowlist boundary.** dnsmasq matches
+- **Its input table is part of the allowlist boundary.** The resolver matches
   an upstream reply only by id, name and server address. Without the
-  table, the guest could send forged replies for a listed name to
-  dnsmasq's upstream ports, and dnsmasq would ask `feniced` to open the
+  table, the guest could send forged replies for a listed name to the
+  resolver's upstream ports, and the resolver would ask `feniced` to open the
   forged address. The table allows only DNS on the gateway from `tap0`,
   and drops any source from `tap0` that is not the guest.
 - **Forwards from the Mac (ADR 0020)** need one more rule, and it keeps
   the table stateless. `feniced` binds each forward's socket to a port
   from a range kept out of the kernel's ephemeral ports
-  (`net.ipv4.ip_local_reserved_ports`), so dnsmasq never uses one. The
+  (`net.ipv4.ip_local_reserved_ports`), so the resolver never uses one. The
   rule accepts TCP from the guest address to that range only:
 
   ```
@@ -183,14 +188,18 @@ The numbers are those of the research note. Options 1 to 3 are the ones
 - **`feniced` enters each VM namespace** to load this table and to set
   `rp_filter=1` on `tap0` (for example with `google/nftables`'
   `WithNetNSFd`). Nothing else in the namespace can change the table.
-- **dnsmasq holds no capability.** `feniced` starts it as root and without
-  `-d`, so that it binds port 53 and then drops every capability. It keeps
-  a route netlink socket, which without a capability can only read.
+- **The resolver holds no capability and never starts as root.** `feniced`
+  pre-binds the UDP and TCP `:53` sockets inside the VM namespace and passes
+  the file descriptors (`ExtraFiles`) to `/proc/self/exe dns-worker` running
+  directly as the VM's resolver uid (`200000+id`) with `CapEff 0` and
+  `PR_SET_NO_NEW_PRIVS` from byte 0.
 
 ### The resolver and `feniced`
 
-- **The socket is `SOCK_SEQPACKET`**, one per VM, such as
-  `/run/fenice/dns/3.sock`, mode 0600, owned by that VM's resolver uid.
+- **The socket is `SOCK_SEQPACKET`**, one per VM in its own directory,
+  `/run/fenice/dns/vm-<id>/dns.sock` (directory `root:200000+id` mode `0750`,
+  socket `root:200000+id` mode `0660`), preventing socket squatting while
+  staying reconnectable across `feniced` restarts.
   A datagram reply cannot cross network namespaces: an autobound client
   address is abstract, and abstract addresses are looked up per
   namespace. On a connection the reply comes back, and `SO_PEERCRED`
@@ -204,13 +213,15 @@ The numbers are those of the research note. Options 1 to 3 are the ones
   fail at once, and all name entries expire within the set's timeout. This
   fails closed. VMs with `egress: internet` are not affected. PLAN.md's
   "stopping `feniced` loses nothing" gets this exception.
-- **Patched dnsmasq or a Go forwarder** is left open, and #119 decides it.
-  Both run in the VM namespace with no capability and speak the same
-  socket protocol, so the choice does not change this layout. A dnsmasq
-  patch touches three places: `src/nftset.c`, the line in `src/dnsmasq.c`
-  that asks for `CAP_NET_ADMIN` whenever `nftset=` is configured, and the
-  build flags, so that dnsmasq no longer links libnftables. Milestone 2
-  needs neither, because it has no allowlist.
+- **Pure-Go forwarder (`feniced dns-worker`), no `dnsmasq` (settled
+  2026-12-18).** DNS on `:53` is the only Host port a hostile VM can reach.
+  Building a small forwarder on `golang.org/x/net/dns/dnsmessage` as a
+  multi-call subcommand of `feniced` removes a C parser from the guest
+  boundary, avoids packaging and maintaining a 3-file C patch on `dnsmasq`
+  in Buildroot, starts with zero root instructions, enforces exact-match
+  allowlists (no forced subdomain wildcarding) and RFC 4074 `NODATA` for
+  `AAAA`, checks every answer against all RFC 6890 non-global ranges before
+  calling `feniced`, and escapes control bytes in logs.
 
 ### The ruleset of #134
 
@@ -356,9 +367,9 @@ with a test that shows the dangerous thing fails:
 | `related` accepted only from the uplink | VM A sends an ICMP error to VM B that quotes one of B's flows: B gets nothing |
 | The root drops everything from a VM-facing interface in `input` | The guest reaches no address or port of the root namespace |
 | No name patterns | A link with an unexpected name, added in the root, passes no packet |
-| `ct count` per VM (keyed by source address, so each VM has two budgets: the guest's and dnsmasq's) | A VM that opens connections in a loop hits its cap, and another VM still connects |
+| `ct count` per VM (keyed by source address, so each VM has two budgets: the guest's and the resolver's) | A VM that opens connections in a loop hits its cap, and another VM still connects |
 | `rp_filter=1` on `tap0` | The guest sends ARP with many sender addresses: the neighbour count on `tap0` stays 0 |
-| The VM's input table | A forged DNS reply from the guest to dnsmasq's upstream port is dropped |
+| The VM's input table | A forged DNS reply from the guest to the resolver's upstream port is dropped |
 | No conntrack in the VM namespace | `nf_conntrack_count` there stays 0 while the VM opens 100 connections; in the root it rises by 100 |
 | No capability in the VM namespace | `CapEff` of every process there is `0000000000000000` |
 | (M3b) `feniced`'s checks on the socket | A private address, another VM's set, an unknown set and a flood are each refused and logged; one VM that fills its set does not stop another VM's adds |
@@ -379,9 +390,10 @@ with a test that shows the dangerous thing fails:
 ### Other documents
 
 - PLAN.md: question 3 is settled by this ADR; decision 9 gets ADR 0013 and
-  the layout above; decision 11 says one dnsmasq per VM, in its VM
-  namespace, with no capability; decision 12 and milestone 3b say that
-  names reach nftables through `feniced`.
+  the layout above; decision 11 says one pure-Go per-VM DNS forwarder
+  (`feniced dns-worker`, no `dnsmasq`) in each VM namespace, with no
+  capability; decision 12 and milestone 3b say that names reach nftables
+  through `feniced`.
 - THREAT_MODEL.md section 1: "dnsmasq (not root)" becomes "a resolver
   with no capability"; new rows for "a VM fills the conntrack table" and
   "a bug in the resolver changes the network"; "what is left" gains the
@@ -389,6 +401,6 @@ with a test that shows the dangerous thing fails:
 - `docs/research/egress-allowlist.md` section 1.7 says that
   `CAP_NET_ADMIN` in a VM's namespace reaches "that VM's rules only". That
   is wrong on a Host without user namespaces, and this ADR replaces it.
-- #134 writes the ruleset and the tests above; #165 runs one dnsmasq per
-  VM with no capability; #119 chooses the resolver; #121 and #177 follow
-  the name path above.
+- #134 writes the ruleset and the tests above; #165 runs one `feniced
+  dns-worker` per VM with no capability; #119 designs the allowlist rules;
+  #121 and #177 follow the name path above.

@@ -43,7 +43,7 @@ table inet fenice_vm {
 		iifname "lo" accept
 		iifname "tap0" ip saddr != {{.Guest}} counter name "spoof_to_local" drop
 		iifname "tap0" ip daddr {{.Gateway}} meta l4proto { tcp, udp } th dport 53 accept
-		# The sockets of feniced's forwards (ADR 0020). dnsmasq never
+		# The sockets of feniced's forwards (ADR 0020). The resolver never
 		# uses a port of this range, so the guest reaches no other
 		# socket.
 		iifname "tap0" ip saddr {{.Guest}} ip daddr {{.Gateway}} tcp dport {{.ForwardFirst}}-{{.ForwardLast}} accept
