@@ -290,6 +290,12 @@ func try(uid, gid int, file string, c call, stdout, stderr io.Writer) int {
 		say(stderr, "posture: setresuid %d: %v\n", uid, err)
 		return 1
 	}
+	// The drop must have happened, whatever the calls above returned.
+	if syscall.Getuid() != uid || syscall.Geteuid() != uid || syscall.Getgid() != gid || syscall.Getegid() != gid {
+		say(stderr, "posture: still uid %d, gid %d after the drop to %d, %d\n",
+			syscall.Geteuid(), syscall.Getegid(), uid, gid)
+		return 1
+	}
 
 	var a [6]uintptr
 	for i, x := range c.args {

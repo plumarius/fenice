@@ -54,6 +54,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"regexp"
 	"strconv"
@@ -145,8 +146,10 @@ func parseIDs(cmd string, args []string) ([]int, []string, error) {
 	if err := fs.Parse(args); err != nil {
 		return nil, nil, err
 	}
-	if *uid <= 0 || *gid <= 0 {
-		return nil, nil, errors.New("give -uid and -gid, neither of them 0")
+	// 0 is root, and the kernel reads 4294967295, (uid_t)-1, as "leave
+	// this id as it is", so either would keep the child root.
+	if *uid <= 0 || *gid <= 0 || *uid >= math.MaxUint32 || *gid >= math.MaxUint32 {
+		return nil, nil, errors.New("give -uid and -gid, each from 1 to 4294967294")
 	}
 	return []int{*uid, *gid}, fs.Args(), nil
 }
