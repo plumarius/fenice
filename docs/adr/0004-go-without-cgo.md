@@ -2,9 +2,10 @@
 
 `feniced` (on the Host) and `fenice` (on the Mac) are written in Go, in one
 module, and always built with `CGO_ENABLED=0`. Go has pure-Go libraries for
-what the Host needs (netlink, nftables, and SQLite through
-`modernc.org/sqlite`), so both programs are static binaries with no C
-libraries. They cross-build from the Mac for linux/amd64 and darwin/arm64, and
+what the Host needs (netlink and SQLite through `modernc.org/sqlite`), so
+both programs are static binaries with no C libraries. The one exception
+is the nftables ruleset: `feniced` loads it by running the `nft` binary
+from the Host image, not through a Go library (ADR 0024, #374). They cross-build from the Mac for linux/amd64 and darwin/arm64, and
 a static `feniced` drops into the Buildroot image as one file.
 
 ## Considered options

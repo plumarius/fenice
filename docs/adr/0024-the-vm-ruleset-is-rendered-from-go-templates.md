@@ -43,6 +43,12 @@ The renderer refuses, before any text exists:
 Values the rules derive, such as the NFLOG group `100 + id`, are computed
 in Go, not in the template. Templates run with `missingkey=error`.
 
+`feniced` loads the rendered text with the `nft` binary, `nft -f -` with
+the text on stdin, so the text that tests and reviewers read is the text
+the kernel gets (#374). The Host image carries `nft` and libnftables for
+this. Everything else that talks netlink, such as conntrack deletion
+(ADR 0014) and reading the connection log, stays pure Go (ADR 0004).
+
 ## Considered options
 
 - **`nft -D NAME=value` with `define` in the file.** nft's own variables.
@@ -56,8 +62,10 @@ in Go, not in the template. Templates run with `missingkey=error`.
 - **Building rules with `google/nftables`** (netlink, no `nft` binary).
   No text, so no injection, but the rules are Go structs of expressions
   that nobody can read next to the ADR, and a test cannot load them with
-  `nft -c`. Whether `feniced` loads the text with the `nft` binary or with
-  a netlink library is #374; this ADR decides only how the text is made.
+  `nft -c`. The rules would also exist twice, as structs and as the text
+  reviewers read, and the two can drift without an error. For example, a
+  4-byte compare against `meta nfproto`, which is one byte, never
+  matches, so `meta nfproto != ipv4 drop` would drop nothing.
 - **Go templates from checked values** (chosen). What Incus and moby do
   (`text/template`, piped to `nft -f -`); kube-proxy's `knftables` also
   pipes text. One mechanism, the rules read like the ADR, and every value
@@ -82,6 +90,13 @@ in Go, not in the template. Templates run with `missingkey=error`.
 - **Removing a VM can be retried.** `vm-del.nft.tmpl` uses `destroy`,
   which needs Linux 6.3 or later, and is one transaction like
   `vm-add.nft.tmpl`.
+- **The Host image runs C code to load the rules.** `nft` and
+  libnftables (GPL-2.0) are added to the Host image and listed in its
+  license list (`legal-info`, #267). `feniced` gives them only text it
+  rendered from checked values.
+- **Each load starts a process**, a few milliseconds. Paths that change
+  rules often, such as adding allowlist addresses after DNS lookups
+  (milestone 3b), collect their changes and run one `nft -f -` per batch.
 - **The text depends on the nft version** for its golden files. They come
   from nft 1.0.9 (Ubuntu 24.04, the CI runner). A newer nft may print a
   rule differently, for example `{ 10.122.0.0/16, 10.123.0.0/16 }` as
