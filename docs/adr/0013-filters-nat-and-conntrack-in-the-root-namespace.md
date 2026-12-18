@@ -409,7 +409,10 @@ with a test that shows the dangerous thing fails:
 - CI loads the rules into a real kernel (`tests/nft/run.sh`), but sends
   no packet through them. The tests in the tables above run with two VMs
   in `tests/jail/net-test.sh` (#316), and the rows of the kernel review
-  and of normal use in #420.
+  and of normal use in #420. `TestEveryDropHasANetTest`
+  (`internal/network`) fails when a drop counter of the templates has no
+  check in `net-test.sh` and no written reason, so a new rule needs its
+  test.
 
 ### Other documents
 

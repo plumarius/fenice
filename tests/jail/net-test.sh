@@ -574,6 +574,26 @@ sleep 1
 a=$(neigh_others 2)
 check "vm-2: tap0 has no neighbour entry but the guest's ($(one "$a"))" [ -z "$a" ]
 
+echo "== 17. The LAN opens nothing through the Host"
+# A LAN host with a route through the Host: to a guest (ADR 0020: the Mac
+# reaches a VM only through feniced), and to the internet (the Host is no
+# router for the LAN). 9.9.9.9 is an internet address that nothing in this
+# test answers for.
+in_inet ip route add 10.122.0.0/16 via "$host_lan" && in_inet ip route add 9.9.9.9/32 via "$host_lan"
+verdict "inet routes 10.122.0.0/16 and 9.9.9.9 through the Host"
+p0=$(counter fenice private_destination)
+out=$(in_inet "$netprobe" tcp -src "$lan_host" 10.122.1.2 22)
+check "the LAN host to VM A's TCP 22: $out" is "$out" timeout
+check "private_destination counted it ($p0 -> $(counter fenice private_destination))" \
+	[ "$(counter fenice private_destination)" -gt "$p0" ]
+f0=$(counter fenice forward_other)
+out=$(in_inet "$netprobe" tcp -src "$lan_host" 9.9.9.9 80)
+check "the LAN host to 9.9.9.9:80 through the Host: $out" is "$out" timeout
+check "forward_other counted it ($f0 -> $(counter fenice forward_other))" \
+	[ "$(counter fenice forward_other)" -gt "$f0" ]
+in_inet ip route del 10.122.0.0/16 && in_inet ip route del 9.9.9.9/32
+verdict "the two routes are deleted"
+
 echo "== End"
 check "nothing with a VM or link address left the uplink over the whole run ($(watch out_vm_address))" [ "$(watch out_vm_address)" = 0 ]
 check "nothing with a source other than the Host's left the uplink ($(watch out_not_host))" [ "$(watch out_not_host)" = 0 ]

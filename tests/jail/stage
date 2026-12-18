@@ -236,6 +236,13 @@ for n in 1 2; do
 		echo "stage: netprobe in vm-$n.ext4 is not mode 0755" >&2
 		exit 1
 	}
+	# systemd runs both as root: another owner could replace them.
+	for f in /usr/local/sbin/netprobe /etc/systemd/system/netprobe.service; do
+		/usr/sbin/debugfs -R "stat $f" "$d" 2>/dev/null | grep -q 'User:     0   Group:     0' || {
+			echo "stage: $f in vm-$n.ext4 is not root's" >&2
+			exit 1
+		}
+	done
 	/usr/sbin/debugfs -R 'cat /etc/systemd/system/netprobe.service' "$d" 2>/dev/null |
 		cmp -s - "$out/netprobe.service" || {
 		echo "stage: writing netprobe.service into vm-$n.ext4 failed" >&2
