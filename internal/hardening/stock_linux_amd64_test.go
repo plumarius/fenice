@@ -185,6 +185,10 @@ var stock = map[string]string{
 	// Ubuntu builds SCTP tracking into the nf_conntrack module, and CI loads
 	// it, so the sctp sysctls are there.
 	"/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established -> ENOENT": "fails",
+	// The CI runner has more than 4 GiB of RAM, so the kernel sets
+	// nf_conntrack_max to 262144 by default. A QEMU boot (1 GiB) without
+	// the sysctl fails it (#392).
+	"/proc/sys/net/netfilter/nf_conntrack_max is 262144": "same: the CI runner has more than 4 GiB of RAM, so the kernel defaults to 262144 too",
 	// Ubuntu builds these link drivers as modules, and the kernel loads
 	// them on request. The bridge is created; the others refuse the missing
 	// lower device or attributes with EINVAL.

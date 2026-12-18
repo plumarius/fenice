@@ -127,6 +127,7 @@ var Proofs = []Proof{
 	{Name: "nft add flowtable as root -> ENOENT", Covers: []string{"CONFIG_NF_FLOW_TABLE"}},
 	{Name: "nft log rule without group as root -> ENOENT", Covers: []string{"CONFIG_NF_LOG_SYSLOG", "CONFIG_NF_LOG_ARP", "CONFIG_NF_LOG_IPV4", "CONFIG_NF_LOG_IPV6"}},
 	{Name: "/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established -> ENOENT", Covers: []string{"CONFIG_NF_CT_PROTO_SCTP"}},
+	{Name: "/proc/sys/net/netfilter/nf_conntrack_max is 262144", Covers: []string{"net.netfilter.nf_conntrack_max"}},
 	{Name: "ctnetlink get UDP-Lite tuple without ports as root -> ENOENT", Covers: []string{"CONFIG_NF_CT_PROTO_UDPLITE"}},
 	{Name: "RTM_NEWLINK kind macvlan as root -> EOPNOTSUPP", Covers: []string{"CONFIG_MACVLAN"}},
 	{Name: "RTM_NEWLINK kind macvtap as root -> EOPNOTSUPP", Covers: []string{"CONFIG_MACVTAP"}},
