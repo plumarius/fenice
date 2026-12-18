@@ -491,7 +491,10 @@ func TestScrubAddrs(t *testing.T) {
 		{"sntp: 162.159.200.1:123: timeout", "sntp: [ip]:123: timeout"},
 		{"peer [fe80::1%eth0]:53 id:10.0.0.7", "peer [[ip]%eth0]:53 id:[ip]"},
 		{"link eth0 aa:bb:cc:dd:ee:ff up", "link eth0 [mac] up"},
-		{"no addresses here: 12:30:45, v1.2, deadbeef, 4.21s", "no addresses here: 12:30:45, v1.2, deadbeef, 4.21s"},
+		{"peer aa-bb-cc-dd-ee-ff up, bridge 0000.5e00.5301", "peer [mac] up, bridge [mac]"},
+		{"nat 10.0.0.1:10.0.0.2", "nat [ip]:[ip]"},
+		{"no addresses here: 12:30:45, v1.2, deadbeef, 4.21s, 2026-12-18, error::",
+			"no addresses here: 12:30:45, v1.2, deadbeef, 4.21s, 2026-12-18, error::"},
 	}
 	for _, c := range cases {
 		if got := ScrubAddrs(c.in); got != c.want {
@@ -533,6 +536,9 @@ func FuzzScrubAddrs(f *testing.F) {
 		if before != "" && isAddrByte(before[len(before)-1]) || after != "" && isAddrByte(after[0]) {
 			t.Skip()
 		}
+		if addr == "::" {
+			t.Skip() // the unspecified address is left alone on purpose
+		}
 		if strings.Contains(before, addr) || strings.Contains(after, addr) {
 			t.Skip() // the check below could not tell the copies apart
 		}
@@ -540,4 +546,35 @@ func FuzzScrubAddrs(f *testing.F) {
 			t.Fatalf("address %s survived: %q", addr, got)
 		}
 	})
+}
+
+// A caller's attribute that reuses a built-in key name (time, level, msg,
+// source, or a source child with AddSource) must still meet the allowlist.
+func TestCallerBuiltinKeyNamesAreChecked(t *testing.T) {
+	for _, key := range []string{"time", "level", "msg", "source", "file", "function"} {
+		t.Run(key, func(t *testing.T) {
+			var buf bytes.Buffer
+			l := slog.New(NewHandler(&buf, &Options{Strict: true, AddSource: true}))
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("attribute %q was not checked: %s", key, buf.String())
+				}
+			}()
+			l.Info("x", slog.String(key, "ghp_secret"))
+		})
+	}
+
+	// The built-ins themselves still pass, with their usual types.
+	var buf bytes.Buffer
+	slog.New(NewHandler(&buf, &Options{Strict: true, AddSource: true})).Warn("hello 10.0.0.1")
+	var m map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["level"] != "WARN" || m["msg"] != "hello [ip]" || m["time"] == nil {
+		t.Errorf("built-ins changed: %v", m)
+	}
+	if src, _ := m["source"].(map[string]any); src["file"] == nil {
+		t.Errorf("source = %v, want a file", m["source"])
+	}
 }

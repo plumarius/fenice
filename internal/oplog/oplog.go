@@ -152,30 +152,25 @@ func NewHandler(w io.Writer, opts *Options) slog.Handler {
 		Level:     o.Level,
 		AddSource: o.AddSource,
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
-			if len(groups) == 0 {
+			if groups == nil {
+				// slog passes nil groups only for its own built-in attributes
+				// (time, level, msg, and source with its keys); a caller's
+				// attribute, even at the top level, gets a non-nil slice.
+				// TestCallerBuiltinKeyNamesAreChecked guards this.
 				switch a.Key {
 				case slog.LevelKey:
-					// slog's own level value: always a short fixed word.
-					return a
+					return a // a slog.Level: always a short fixed word
 				case slog.TimeKey:
 					// UTC, so records from different machines compare directly.
 					if a.Value.Kind() == slog.KindTime {
 						return slog.Time(a.Key, a.Value.Time().UTC())
 					}
-					return a
-				case slog.MessageKey, slog.SourceKey:
-					// Built-in keys are always allowed; still clean msg.
-					return sanitizeAttr(groups, a, maxStringBytes, o.Strict)
 				}
+				return sanitizeAttr(groups, a, maxStringBytes, o.Strict)
 			}
 			if a.Equal(slog.Attr{}) {
 				// slog drops an empty Attr after ReplaceAttr; keep it empty.
 				return a
-			}
-			if o.AddSource && sourceKeys[a.Key] && (len(groups) == 0 || len(groups) == 1 && groups[0] == slog.SourceKey) {
-				// AddSource: slog writes the source as a group of these keys,
-				// and passes them to ReplaceAttr without the group name.
-				return sanitizeAttr(groups, a, maxStringBytes, o.Strict)
 			}
 			// Keys usually come from code, but escape them like values so no
 			// decoded string carries a control character. ReplaceAttr never
@@ -216,9 +211,6 @@ func (h uptimeHandler) WithGroup(name string) slog.Handler {
 	return uptimeHandler{Handler: h.Handler.WithGroup(name), uptime: h.uptime}
 }
 
-// sourceKeys are the keys of the group slog writes for Options.AddSource.
-var sourceKeys = map[string]bool{"function": true, "file": true, "line": true}
-
 // isAllowed reports whether key and every enclosing group name are allowed.
 func isAllowed(allowed map[string]bool, groups []string, key string) bool {
 	if !allowed[key] {
@@ -242,7 +234,7 @@ func sanitizeAttr(groups []string, a slog.Attr, maxStringBytes int, strict bool)
 			return a
 		}
 		// Allow slog's own *slog.Source when AddSource is enabled.
-		if _, ok := val.(*slog.Source); ok && len(groups) == 0 && a.Key == slog.SourceKey {
+		if _, ok := val.(*slog.Source); ok && groups == nil && a.Key == slog.SourceKey {
 			return a
 		}
 		switch v := val.(type) {
@@ -276,11 +268,11 @@ func cleanString(s string, maxBytes int) string {
 //
 //	"uplink: eth0 192.168.1.23/24 router=192.168.1.1" -> "uplink: eth0 [ip]/24 router=[ip]"
 func ScrubAddrs(s string) string {
-	if !strings.ContainsAny(s, ".:") {
+	if !strings.ContainsAny(s, ".:-") {
 		return s
 	}
 	var b strings.Builder
-	last := 0
+	last, changed := 0, false
 	for i := 0; i < len(s); {
 		if !isAddrByte(s[i]) {
 			i++
@@ -290,57 +282,81 @@ func ScrubAddrs(s string) string {
 		for j < len(s) && isAddrByte(s[j]) {
 			j++
 		}
-		if start, end, repl, ok := findAddr(s[i:j]); ok {
-			b.WriteString(s[last : i+start])
-			b.WriteString(repl)
-			last = i + end
+		b.WriteString(s[last:i])
+		if scrubToken(&b, s[i:j]) {
+			changed = true
 		}
-		i = j
+		last, i = j, j
 	}
-	if last == 0 {
+	if !changed {
 		return s
 	}
 	b.WriteString(s[last:])
 	return b.String()
 }
 
+// maxAddrLen is longer than any address form ScrubAddrs replaces: an IPv6
+// address with a zone and a port, or a 20-byte MAC address (59 bytes).
+const maxAddrLen = 64
+
 // isAddrByte reports the bytes an IP or MAC address token is made of.
 func isAddrByte(c byte) bool {
-	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' || c == ':' || c == '.'
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' || isAddrSep(c)
 }
 
-// findAddr finds an address in tok, a run of address bytes, and returns where
-// it starts and ends in tok and what replaces it. It tries the whole token,
-// then the token without leading or trailing '.' and ':' (sentence
-// punctuation), then each tail after a ':' (as in "id:10.0.0.1").
-func findAddr(tok string) (start, end int, repl string, ok bool) {
-	trimmed := strings.TrimLeft(tok, ".:")
-	start = len(tok) - len(trimmed)
-	trimmed = strings.TrimRight(trimmed, ".:")
-	candidates := []struct {
-		off int
-		s   string
-	}{{0, tok}, {start, trimmed}}
-	for k := 0; k < len(trimmed); k++ {
-		if trimmed[k] == ':' {
-			candidates = append(candidates, struct {
-				off int
-				s   string
-			}{start + k + 1, trimmed[k+1:]})
-		}
-	}
-	for _, c := range candidates {
-		if c.s == "" {
+func isAddrSep(c byte) bool { return c == ':' || c == '.' || c == '-' }
+
+// scrubToken writes tok, a run of address bytes, to b with each address
+// replaced, and reports whether it replaced one. An address starts at the
+// beginning of tok or after a separator, and at each start the longest
+// address wins. So "fe80::1:53" is one IPv6 address, and every address in a
+// token is found: "10.0.0.1:10.0.0.2" becomes "[ip]:[ip]".
+func scrubToken(b *strings.Builder, tok string) bool {
+	last, changed := 0, false
+	for i := 0; i < len(tok); i++ {
+		if i > 0 && !isAddrSep(tok[i-1]) {
 			continue
 		}
-		if r, ok := addrReplacement(c.s); ok {
-			return c.off, c.off + len(c.s), r, true
+		n, repl, ok := longestAddr(tok[i:])
+		if !ok {
+			continue
 		}
+		b.WriteString(tok[last:i])
+		b.WriteString(repl)
+		changed = true
+		last = i + n
+		i = last - 1
 	}
-	return 0, 0, "", false
+	b.WriteString(tok[last:])
+	return changed
 }
 
+// longestAddr returns the length of the longest address at the start of s
+// that ends at the end of s or before a separator, and its replacement.
+func longestAddr(s string) (n int, repl string, ok bool) {
+	for end := min(len(s), maxAddrLen); end > 0; end-- {
+		if end < len(s) && !isAddrSep(s[end]) {
+			continue
+		}
+		if end+1 < len(s) && s[end] == '.' && !isAddrSep(s[end+1]) {
+			// The token goes on with more of an address: "10.0.0.1:10" in
+			// "10.0.0.1:10.0.0.2" is not an address and a port.
+			continue
+		}
+		if r, ok := addrReplacement(s[:end]); ok {
+			return end, r, true
+		}
+	}
+	return 0, "", false
+}
+
+// addrReplacement returns what replaces t when t is an IP address, an
+// IP:port pair or a MAC address. "::" alone, the unspecified address, is
+// left alone: it shows up in text such as "error::" and says nothing.
 func addrReplacement(t string) (string, bool) {
+	if strings.Trim(t, ":") == "" {
+		return "", false
+	}
 	if _, err := netip.ParseAddr(t); err == nil {
 		return "[ip]", true
 	}
