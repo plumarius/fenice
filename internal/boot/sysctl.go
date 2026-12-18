@@ -86,6 +86,33 @@ var Sysctls = []Sysctl{
 	// set by hand, the uplink included (devinet_copy_dflt_conf).
 	{"net.ipv4.conf.all.send_redirects", "0"},
 	{"net.ipv4.conf.default.send_redirects", "0"},
+	// The neighbour table (ARP) is one table for the whole Host, shared by
+	// every network namespace, so a LAN host or a guest that fills it cuts
+	// the Host and every VM off. The Host answers, and learns, only ARP
+	// senders in the subnet of the interface that received the request
+	// (arp_ignore case 2 in net/ipv4/arp.c:408). A refused request makes no
+	// neighbour entry: arp_process calls neigh_event_ns only when dont_send
+	// is 0 (arp.c:849-853). A new network namespace copies all from the
+	// root (devinet_init_net, net/ipv4/devinet.c:2790-2796, while
+	// net.core.devconf_inherit_init_net is 0), so the VM namespaces get it
+	// too.
+	{"net.ipv4.conf.all.arp_ignore", "2"},
+	// No neighbour entry from an unsolicited ARP reply or a gratuitous ARP
+	// (arp.c:900-913). The kernel uses the larger of all and the device
+	// (IN_DEV_ARP_ACCEPT is IN_DEV_MAXCONF), and a device made after boot
+	// takes default, so both must be 0. 0 is the kernel default.
+	{"net.ipv4.conf.all.arp_accept", "0"},
+	{"net.ipv4.conf.default.arp_accept", "0"},
+	// Room in the shared neighbour table, so that a burst does not reach the
+	// limit before the garbage collection runs. The kernel defaults are 512
+	// and 1024 (arp.c:182-183). Only the root namespace has these files:
+	// arp_init registers them once, at boot (arp.c:1522,
+	// net/core/neighbour.c:3848-3854), and netlink refuses the limits from
+	// any other namespace (neighbour.c:2509-2513). The kernel checks neither
+	// value against the other (proc_dointvec_minmax from 0 to INT_MAX), so
+	// the order does not matter.
+	{"net.ipv4.neigh.default.gc_thresh2", "4096"},
+	{"net.ipv4.neigh.default.gc_thresh3", "8192"},
 	// The rest of the IPv4 lines are the kernel defaults, written so that a
 	// changed default fails the health line. No source routed packets: the
 	// kernel takes one only when all and the device both say 1, and

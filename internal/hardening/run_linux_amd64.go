@@ -119,6 +119,10 @@ var run = map[string]try{
 	"seccomp filter in a child -> SIGSYS":         {asRoot, trySeccomp},
 	"new tap device as root has disable_ipv6 1":   {asRoot, tryTapIPv6},
 	"new tap device as root has send_redirects 0": {asRoot, tryTapSendRedirects},
+	// A veth pair in a new network namespace, and forged ARP frames from
+	// its peer (arp_linux_amd64.go).
+	"300 ARP requests from senders outside the subnet, in a new network namespace as root -> no neighbour entry": {asRoot, tryARPIgnore},
+	"300 unsolicited ARP replies, in a new network namespace as root -> no neighbour entry":                      {asRoot, tryARPAccept},
 	// SIP runs over UDP and TCP; its helpers are registered for both.
 	"nft ct helper \"ftp\" as root -> ENOENT": {asRoot, tryCTHelper("ftp", syscall.IPPROTO_TCP)},
 	"nft ct helper \"irc\" as root -> ENOENT": {asRoot, tryCTHelper("irc", syscall.IPPROTO_TCP)},
