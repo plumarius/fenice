@@ -61,6 +61,7 @@ A VM must not reach the Host, another VM, the Mac or the home network.
 | Faked source addresses | One source-address rule per TAP device (decision 9) | M2 |
 | IPv6 paths around the rules | IPv6 off on the Host as a whole: `ipv6.disable_ipv6=1` on the built-in command line gives no interface in any network namespace an IPv6 address, and fenice-init sets the `all` and `default` `disable_ipv6` sysctls as a second layer; the health line reports `ipv6=off` (#54). Every VM-facing interface is in that set (decision 9) | M1, M2 |
 | Unseen misuse of the network | nftables logs every new connection per VM; a pure-Go per-VM DNS forwarder (`feniced dns-worker`, zero-root pre-bound `:53` FDs, `CapEff=0`, no `dnsmasq`) logs every DNS lookup (decision 11, ADR 0013) | M2, M3 |
+| A bug in the resolver changes the network | Each VM's resolver (`feniced dns-worker`) runs in the VM namespace as its own uid (`200000 + n`, ADR 0015) with no capability (`CapEff=0`). Only `feniced` in the root namespace writes nftables; resolved addresses for allowlist VMs reach nftables only through `feniced` (ADR 0013) | M2, M3b |
 | The Host parses a file system a guest wrote, and a parser bug runs on the Host | The Host's pre-boot writes (`debugfs`) and `resize2fs` run only on fresh clones of Base images made by the build recipe, never on a disk a guest has used, and they run as the VM's uid with no capabilities. A captured VM disk is never a trusted Base image (#257, #125) | M4 |
 | Known kernel or Firecracker bugs | Pinned versions with hashes; kernel point releases on a schedule, with automated rebuilds | M2, M10 |
 
@@ -70,6 +71,8 @@ What is left:
 - A compromised Firecracker can open any file in its own jail, and connect to an abstract Unix socket in its network namespace. Nothing may listen on one there (#134).
 - Outgoing traffic is open in v1 (decision 12), so a VM can send its own data anywhere. The connection log shows where; it does not stop it.
 - A guest can avoid the DNS log (by using another resolver); it cannot avoid the connection log.
+- All VMs share one nftables table in the root namespace (`table inet fenice`): a mistake in a shared chain (such as `antispoof` or `forward`) reaches every VM (ADR 0013).
+- Allowlist VMs depend on `feniced` to learn new addresses from DNS: while `feniced` is down, already-allowed addresses keep working until they expire, but no new resolved address enters the VM's nftables set (ADR 0013).
 - Core scheduling does not stop a guest from attacking the Host through kernel code that runs on its sibling thread, and it does not help against side channels that work on one thread. GDS (Downfall) shows as "Vulnerable" under Proxmox and must be checked under the fenice kernel. Intel's Baseline Servicing for this CPU ended on 2026-06-30, so a new side channel may get no microcode fix; then the answer is SMT off.
 
 ## 2. The Mac's clients
