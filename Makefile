@@ -128,7 +128,7 @@ generate:
 	$(BUF) generate
 
 check:
-	shellcheck $(SHELL_SCRIPTS)
+	scripts/shellcheck $(SHELL_SCRIPTS)
 	tests/commits/run.sh
 	tests/kernel-config/run.sh
 	tests/kernel-metrics/run.sh

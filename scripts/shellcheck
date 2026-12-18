@@ -1,0 +1,49 @@
+#!/bin/sh
+# Runs the pinned ShellCheck, so that make check finds the same warnings on
+# the Mac, in fenice-build and in CI. A ShellCheck from Homebrew or from the
+# CI runner's image changes with the machine: 0.12.0 on the Mac passed
+# `A && B || exit` while the runner's older version failed it (SC2015).
+# The release archive is downloaded once into a cache folder and checked
+# against its SHA-256 (the same digests GitHub shows for the release).
+# Usage: scripts/shellcheck [ShellCheck arguments...]
+set -eu
+
+version=0.12.0
+
+case "$(uname -s).$(uname -m)" in
+Darwin.arm64) platform=darwin.aarch64 sha256=c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307 ;;
+Darwin.x86_64) platform=darwin.x86_64 sha256=5d7d970bb3b1f4bbc085bb832931732628969873df9e13678cd0204ab540fc65 ;;
+Linux.aarch64) platform=linux.aarch64 sha256=67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed ;;
+Linux.x86_64) platform=linux.x86_64 sha256=11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e ;;
+*)
+	echo "shellcheck: no pinned build for $(uname -s) $(uname -m)" >&2
+	exit 1
+	;;
+esac
+
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/fenice/shellcheck/$version-$platform
+bin=$cache/shellcheck
+
+if [ ! -x "$bin" ]; then
+	mkdir -p "$cache"
+	archive=$cache/shellcheck.tar.gz
+	curl -fsSL -o "$archive.part" \
+		"https://github.com/koalaman/shellcheck/releases/download/v$version/shellcheck-v$version.$platform.tar.gz"
+	if command -v sha256sum >/dev/null; then
+		got=$(sha256sum "$archive.part" | cut -d' ' -f1)
+	else
+		got=$(shasum -a 256 "$archive.part" | cut -d' ' -f1)
+	fi
+	if [ "$got" != "$sha256" ]; then
+		echo "shellcheck: the download does not match the pinned SHA-256; deleting it" >&2
+		rm -f "$archive.part"
+		exit 1
+	fi
+	rm -rf "$cache/tmp"
+	mkdir "$cache/tmp"
+	tar -xzf "$archive.part" -C "$cache/tmp" --strip-components=1 "shellcheck-v$version/shellcheck"
+	mv "$cache/tmp/shellcheck" "$bin"
+	rm -rf "$cache/tmp" "$archive.part"
+fi
+
+exec "$bin" "$@"
