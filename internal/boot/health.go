@@ -30,6 +30,8 @@ type ProofSummary struct {
 
 // HealthSnapshot is the structured form of the Health line written to
 // /run/fenice/health.json for feniced and fenice bugreport (ADR 0023).
+// It keeps raw values, such as the uplink address: fenice bugreport must
+// export only allowlisted fields from it, never the file as it is.
 type HealthSnapshot struct {
 	Healthy bool          `json:"healthy"`
 	Pending bool          `json:"pending"`
