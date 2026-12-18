@@ -2,6 +2,26 @@
 
 Date: 2026-12-18. ADR 0019, PR #432, issue #347.
 
+## Corrections after review (2026-12-18)
+
+A design review of ADR 0019 (Gemini 4 Neon) found three errors in this
+note. ADR 0019 no longer uses the check value below; it wraps the volume
+key with AES-256-GCM under a separate unlock key instead.
+
+- **Key separation (recommendation 6, section 11).** Deriving the check
+  value with HKDF does not give "one key, one purpose". The volume key is
+  still used directly by AES-XTS and directly as the HKDF input key.
+  Real separation needs a second key, as fscrypt and ZFS have.
+- **HMAC key size (section 9).** Under `HKDF-SHA256(key, salt = none)`,
+  the HMAC key in the extract step is 32 zero bytes and the volume key is
+  the message. The note about a 64-byte key filling one SHA-256 block
+  applies only to the older `HMAC-SHA256(key, settings)` formula.
+- **The `openssl kdf` example (recommendation 6).** `-kdfopt info:` takes
+  a C string and cannot carry the `0x00` byte, so the separator and all
+  that follows it are lost. Use `-kdfopt hexinfo:` and `-binary`. Passing
+  `hexkey:` on the command line also shows the key in
+  `/proc/<pid>/cmdline`.
+
 ## Question
 
 ADR 0019 (as changed by PR #432) makes the Host's data partition plain
