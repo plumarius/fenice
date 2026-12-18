@@ -1,10 +1,12 @@
 #!/bin/sh
-# Builds the staging disk for the Host tests of the jail script (#225) and
-# of the VMs' network (#315): an ext4 file system image that holds vm.sh,
-# host-test.sh, three tools built for linux/amd64 (fcapi, a client for
-# Firecracker's API, tests/jail/fcapi; nftgen, the nftables text of
-# internal/network, tests/jail/nftgen; and tapframe, which writes a hostile
-# guest's frames into a tap, tests/jail/tapframe), a copy of the Base image
+# Builds the staging disk for the Host tests of the jail script (#225), of
+# the VMs' network (#315) and of the ruleset (#316): an ext4 file system
+# image that holds vm.sh, lib.sh, host-test.sh, net-test.sh, four tools
+# built for linux/amd64 (fcapi, a client for Firecracker's API,
+# tests/jail/fcapi; nftgen, the nftables text of internal/network,
+# tests/jail/nftgen; tapframe, which writes a hostile guest's frames into
+# a tap, tests/jail/tapframe; and netprobe, the guest agent, servers and
+# probes of net-test.sh, tests/jail/netprobe), a copy of the Base image
 # for VM 1 and for VM 2, 21 small placeholder disks (VM 3 and VMs 21 to 40) and an
 # empty logs folder. Run it in the build machine; it prints the
 # image's path. None of it is in a Host image: the debug build only gets it
@@ -27,6 +29,13 @@
 # sshd does not start without one. host-test.sh checks that each guest
 # answers on TCP port 22. The pre-boot step of #170 (milestone 4) gives
 # each VM its own key and replaces this.
+#
+# Both copies also get netprobe and a unit, netprobe.service, that runs
+# "netprobe agent" as root on TCP port 7000 (test only, #316). It runs only
+# the fixed commands of netprobe, never a shell. Only the VM's own
+# namespace reaches it: no VM and not the root (ADR 0013). net-test.sh
+# sends it what the guest must do, such as a TCP connect or a forged
+# packet.
 #
 # Usage, in the build machine, after make guest-image, and after make
 # jail-tools on the Mac (the build machine has no Go of its own):
@@ -51,6 +60,7 @@
 # disk has sdX1); on the test VM it was /dev/sda.
 #   mkdir -p /mnt/stage && mount -t ext4 -o nosuid,nodev,noexec /dev/sda /mnt/stage
 #   sh /mnt/stage/host-test.sh
+#   sh /mnt/stage/net-test.sh
 # Afterwards, on the Proxmox host:
 #   qm stop <vm>; qm set <vm> --delete scsi1; qm disk unlink <vm> --idlist unused0 --force
 set -eu
@@ -71,7 +81,7 @@ bin=$repo/bin
 	echo "stage: no Base image $image: run make guest-image" >&2
 	exit 1
 }
-for t in fcapi nftgen tapframe; do
+for t in fcapi nftgen tapframe netprobe; do
 	[ -x "$bin/$t-linux-amd64" ] || {
 		echo "stage: no $bin/$t-linux-amd64: run make jail-tools on the Mac first" >&2
 		exit 1
@@ -79,10 +89,10 @@ for t in fcapi nftgen tapframe; do
 done
 rm -rf "$out"
 mkdir -p "$tree/disks" "$tree/logs"
-cp "$src/vm.sh" "$src/host-test.sh" "$tree/"
+cp "$src/vm.sh" "$src/lib.sh" "$src/host-test.sh" "$src/net-test.sh" "$tree/"
 # Built on the Mac by make jail-tools, with the project's Go and no cgo
 # (ADR 0004), so they are static and run on the Host as they are.
-for t in fcapi nftgen tapframe; do
+for t in fcapi nftgen tapframe netprobe; do
 	cp "$bin/$t-linux-amd64" "$tree/$t"
 done
 # GNU cp keeps the holes of a sparse file by default.
@@ -94,6 +104,39 @@ cp "$image" "$tree/disks/vm-2.ext4"
 for n in 3 $(seq 21 40); do
 	truncate -s 4M "$tree/disks/vm-$n.ext4"
 done
+
+# put DISK SRC DEST MODE: writes the file SRC to DEST in the ext4 image
+# DISK, root's, with MODE (such as 0755). debugfs -f exits 0 even when a
+# command fails (lab-verification.md section 12), so it reads the
+# content, the mode and the owner back.
+put() {
+	pd=$1
+	ps=$2
+	pt=$3
+	pm=$4
+	pn=${pt##*/}
+	printf 'cd %s\nwrite %s %s\nsif %s mode 0100%s\nsif %s uid 0\nsif %s gid 0\n' \
+		"${pt%/*}" "$ps" "$pn" "$pn" "${pm#0}" "$pn" "$pn" >"$out/put.cmd"
+	/usr/sbin/debugfs -w -f "$out/put.cmd" "$pd" >/dev/null 2>&1
+	st=$(/usr/sbin/debugfs -R "stat $pt" "$pd" 2>/dev/null)
+	if ! { /usr/sbin/debugfs -R "cat $pt" "$pd" 2>/dev/null | cmp -s - "$ps" &&
+		echo "$st" | grep -q "Mode:  $pm" && echo "$st" | grep -q 'User:     0   Group:     0'; }; then
+		echo "stage: writing $pt into $(basename "$pd") failed: its content, mode $pm or owner root is wrong" >&2
+		exit 1
+	fi
+}
+
+# enable_unit DISK UNIT: the link that systemctl enable makes for a unit
+# of multi-user.target, read back.
+enable_unit() {
+	pl=/etc/systemd/system/multi-user.target.wants/$2
+	echo "symlink $pl /etc/systemd/system/$2" >"$out/put.cmd"
+	/usr/sbin/debugfs -w -f "$out/put.cmd" "$1" >/dev/null 2>&1
+	/usr/sbin/debugfs -R "stat $pl" "$1" 2>/dev/null | grep -q "Fast link dest: \"/etc/systemd/system/$2\"" || {
+		echo "stage: the link that enables $2 in $(basename "$1") is missing" >&2
+		exit 1
+	}
+}
 
 # The check, as a script and a unit, enabled by the link that
 # systemctl enable would make.
@@ -117,7 +160,10 @@ ExecStart=/usr/local/sbin/fenice-check
 [Install]
 WantedBy=multi-user.target
 EOF
-# The PIT loop, as a script and a unit, enabled the same way.
+put "$tree/disks/vm-1.ext4" "$out/fenice-check" /usr/local/sbin/fenice-check 0755
+put "$tree/disks/vm-1.ext4" "$out/fenice-check.service" /etc/systemd/system/fenice-check.service 0644
+enable_unit "$tree/disks/vm-1.ext4" fenice-check.service
+# The PIT loop (#164), as a script and a unit, enabled the same way.
 cat >"$out/fenice-pit" <<'EOF'
 #!/bin/sh
 # Test only (#164, tests/jail/stage): with fenice.pit=periodic or
@@ -163,91 +209,38 @@ ExecStart=/usr/local/sbin/fenice-pit
 [Install]
 WantedBy=multi-user.target
 EOF
-cat >"$out/debugfs.cmd" <<EOF
-cd /usr/local/sbin
-write $out/fenice-pit fenice-pit
-sif fenice-pit mode 0100755
-sif fenice-pit uid 0
-sif fenice-pit gid 0
-write $out/fenice-check fenice-check
-sif fenice-check mode 0100755
-sif fenice-check uid 0
-sif fenice-check gid 0
-cd /etc/systemd/system
-write $out/fenice-check.service fenice-check.service
-sif fenice-check.service mode 0100644
-sif fenice-check.service uid 0
-sif fenice-check.service gid 0
-symlink /etc/systemd/system/multi-user.target.wants/fenice-check.service /etc/systemd/system/fenice-check.service
-write $out/fenice-pit.service fenice-pit.service
-sif fenice-pit.service mode 0100644
-sif fenice-pit.service uid 0
-sif fenice-pit.service gid 0
-symlink /etc/systemd/system/multi-user.target.wants/fenice-pit.service /etc/systemd/system/fenice-pit.service
-EOF
-/usr/sbin/debugfs -w -f "$out/debugfs.cmd" "$tree/disks/vm-1.ext4" >/dev/null
-# debugfs -f exits 0 even when a command fails (lab-verification.md
-# section 12), so read the files back.
-for u in fenice-check fenice-pit; do
-	/usr/sbin/debugfs -R "cat /usr/local/sbin/$u" "$tree/disks/vm-1.ext4" 2>/dev/null |
-		cmp -s - "$out/$u" || {
-		echo "stage: writing $u into vm-1.ext4 failed" >&2
-		exit 1
-	}
-	/usr/sbin/debugfs -R "cat /etc/systemd/system/$u.service" "$tree/disks/vm-1.ext4" 2>/dev/null |
-		cmp -s - "$out/$u.service" || {
-		echo "stage: writing $u.service into vm-1.ext4 failed" >&2
-		exit 1
-	}
-	/usr/sbin/debugfs -R "stat /usr/local/sbin/$u" "$tree/disks/vm-1.ext4" 2>/dev/null |
-		grep -q 'Mode:  0755' || {
-		echo "stage: $u in vm-1.ext4 is not mode 0755" >&2
-		exit 1
-	}
-	/usr/sbin/debugfs -R "stat /etc/systemd/system/multi-user.target.wants/$u.service" \
-		"$tree/disks/vm-1.ext4" 2>/dev/null | grep -q "Fast link dest: \"/etc/systemd/system/$u.service\"" || {
-		echo "stage: the link that enables $u.service is missing" >&2
-		exit 1
-	}
-done
+put "$tree/disks/vm-1.ext4" "$out/fenice-pit" /usr/local/sbin/fenice-pit 0755
+put "$tree/disks/vm-1.ext4" "$out/fenice-pit.service" /etc/systemd/system/fenice-pit.service 0644
+enable_unit "$tree/disks/vm-1.ext4" fenice-pit.service
 
 # The SSH host key of both guests (test only, #170 replaces it), root's,
 # with the modes ssh-keygen gives. The guest image masks
 # sshd-keygen.service, so nothing makes another one.
 ssh-keygen -q -t ed25519 -N '' -C fenice-jail-test -f "$out/ssh_host_ed25519_key"
-cat >"$out/hostkey.cmd" <<EOF
-cd /etc/ssh
-write $out/ssh_host_ed25519_key ssh_host_ed25519_key
-sif ssh_host_ed25519_key mode 0100600
-sif ssh_host_ed25519_key uid 0
-sif ssh_host_ed25519_key gid 0
-write $out/ssh_host_ed25519_key.pub ssh_host_ed25519_key.pub
-sif ssh_host_ed25519_key.pub mode 0100644
-sif ssh_host_ed25519_key.pub uid 0
-sif ssh_host_ed25519_key.pub gid 0
-EOF
 for n in 1 2; do
-	d=$tree/disks/vm-$n.ext4
-	/usr/sbin/debugfs -w -f "$out/hostkey.cmd" "$d" >/dev/null
-	# debugfs -f exits 0 even when a command fails: read both files back.
-	for f in ssh_host_ed25519_key:0600 ssh_host_ed25519_key.pub:0644; do
-		name=${f%:*}
-		mode=${f#*:}
-		/usr/sbin/debugfs -R "cat /etc/ssh/$name" "$d" 2>/dev/null | cmp -s - "$out/$name" || {
-			echo "stage: writing /etc/ssh/$name into vm-$n.ext4 failed" >&2
-			exit 1
-		}
-		/usr/sbin/debugfs -R "stat /etc/ssh/$name" "$d" 2>/dev/null |
-			grep -q "Mode:  $mode" || {
-			echo "stage: /etc/ssh/$name in vm-$n.ext4 is not mode $mode" >&2
-			exit 1
-		}
-		/usr/sbin/debugfs -R "stat /etc/ssh/$name" "$d" 2>/dev/null |
-			grep -q 'User:     0   Group:     0' || {
-			echo "stage: /etc/ssh/$name in vm-$n.ext4 is not root's" >&2
-			exit 1
-		}
-	done
+	put "$tree/disks/vm-$n.ext4" "$out/ssh_host_ed25519_key" /etc/ssh/ssh_host_ed25519_key 0600
+	put "$tree/disks/vm-$n.ext4" "$out/ssh_host_ed25519_key.pub" /etc/ssh/ssh_host_ed25519_key.pub 0644
+done
+
+# The network test agent (test only, #316) in both guests, on its
+# default port 7000. LimitNOFILE: the
+# cap check of net-test.sh opens more than 4096 connections.
+cat >"$out/netprobe.service" <<'EOF'
+[Unit]
+Description=fenice network test agent (test only, #316)
+
+[Service]
+ExecStart=/usr/local/sbin/netprobe agent
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+EOF
+# systemd runs both as root, so both must be root's.
+for n in 1 2; do
+	put "$tree/disks/vm-$n.ext4" "$bin/netprobe-linux-amd64" /usr/local/sbin/netprobe 0755
+	put "$tree/disks/vm-$n.ext4" "$out/netprobe.service" /etc/systemd/system/netprobe.service 0644
+	enable_unit "$tree/disks/vm-$n.ext4" netprobe.service
 done
 
 # 3 GiB: the two guest disks use about 330 MiB each, and the rest leaves

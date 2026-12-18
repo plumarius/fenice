@@ -390,7 +390,7 @@ with a test that shows the dangerous thing fails:
 | The root drops everything from a VM-facing interface in `input` | The guest reaches no address or port of the root namespace |
 | No name patterns | A link with an unexpected name, added in the root, passes no packet |
 | `ct count` per VM (keyed by source address, so each VM has two budgets: the guest's and the resolver's) | A VM that opens connections in a loop hits its cap, and another VM still connects |
-| `rp_filter=1` on `tap0` | The guest sends ARP with many sender addresses: the neighbour count on `tap0` stays 0 |
+| `rp_filter=1` on `tap0` | The guest sends ARP with many sender addresses: `tap0` gets no neighbour entry but the guest's own |
 | The VM's input table | A forged DNS reply from the guest to the resolver's upstream port is dropped |
 | Private destinations dropped in the VM namespace too | With the root table deleted, a guest packet to a LAN address does not leave the Host, and `private_from_guest` counts it (#315) |
 | No conntrack in the VM namespace | `nf_conntrack_count` there stays 0 while the VM opens 100 connections; in the root it rises by 100 |
@@ -408,7 +408,11 @@ with a test that shows the dangerous thing fails:
   table limits it to DNS on the gateway.
 - CI loads the rules into a real kernel (`tests/nft/run.sh`), but sends
   no packet through them. The tests in the tables above run with two VMs
-  in #316.
+  in `tests/jail/net-test.sh` (#316), and the rows of the kernel review
+  and of normal use in #420. `TestEveryDropHasANetTest`
+  (`internal/network`) fails when a drop counter of the templates has no
+  check in `net-test.sh` and no written reason, so a new rule needs its
+  test.
 
 ### Other documents
 

@@ -49,6 +49,8 @@ import (
 	"regexp"
 	"strconv"
 	"syscall"
+
+	"github.com/plumarius/fenice/tests/jail/internal/pkt"
 )
 
 const usage = "usage: tapframe [-uid U -gid G] DEV attach | udp SRC DST DPORT | csum SRC DST DPORT | big SRC DST | ufo SRC DST | frag SRC DST | ipopt SRC DST\n"
@@ -178,20 +180,7 @@ func describe(err error) string {
 	if !errors.As(err, &e) {
 		return err.Error()
 	}
-	names := map[syscall.Errno]string{
-		syscall.EPERM:  "EPERM",
-		syscall.ENOENT: "ENOENT",
-		syscall.EACCES: "EACCES",
-		syscall.EBUSY:  "EBUSY",
-		syscall.ENODEV: "ENODEV",
-		syscall.EINVAL: "EINVAL",
-		syscall.EIO:    "EIO",
-	}
-	name, ok := names[e]
-	if !ok {
-		name = "errno " + strconv.Itoa(int(e))
-	}
-	return fmt.Sprintf("%v (%s)", err, name)
+	return fmt.Sprintf("%v (%s)", err, pkt.ErrnoName(e))
 }
 
 // say prints to the terminal; there is nothing to do when that fails.

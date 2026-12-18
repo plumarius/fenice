@@ -8,8 +8,8 @@
 # tests/jail/host-test.sh tests it there.
 #
 # Usage: vm.sh COMMAND [N] [OPTIONS], N being the VM's short id, 1 to 99
-#   setup-cgroup        make the cgroup fenice/vms and the jail base (once
-#                       per boot; start runs it too)
+#   setup-cgroup        make the cgroup fenice/vms, the jail base and the
+#                       link /var/run (once per boot; start runs it too)
 #   net-init            load the root table inet fenice and turn on
 #                       ip_forward (once per boot, before any start; again
 #                       after the table was deleted)
@@ -89,7 +89,8 @@ pids_max=64
 # start adds ip= for the VM's network.
 boot_args='console=ttyS0 reboot=k panic=1 i8042.noaux i8042.nomux i8042.dumbkbd'
 # iproute2 keeps a namespace made by "ip netns add" in this folder (its
-# Makefile's NETNS_RUN_DIR); net-init makes /var/run a link to /run.
+# Makefile's NETNS_RUN_DIR); setup-cgroup and net-init make /var/run a
+# link to /run (var_run).
 netns_dir=/var/run/netns
 # The forward port range of ADR 0020, as in nftgen ns.
 forward_ports=40000-40999
@@ -198,7 +199,14 @@ supervise() {
 	result "$pid" "$code"
 }
 
+# var_run: "ip netns add" makes $netns_dir with one mkdir, and the Host
+# has no /var: give it the usual link to /run.
+var_run() {
+	[ -e /var/run ] || { mkdir -p /var && ln -s ../run /var/run; }
+}
+
 setup_cgroup() {
+	var_run || return 1
 	# The jailer turns on the controllers in every ancestor itself
 	# (cgroup.rs lines 384 to 402), so only the parent folder is needed.
 	mkdir -p "$cgroups" || return 1
@@ -255,11 +263,7 @@ net_init() {
 	# The uplink is the device of the default route: "default via A dev D".
 	uplink=$(ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
 	[ -n "$uplink" ] || die "no default route, so no uplink"
-	# "ip netns add" makes $netns_dir with one mkdir, and the Host has no
-	# /var: give it the usual link to /run.
-	if [ ! -e /var/run ]; then
-		{ mkdir -p /var && ln -s ../run /var/run; } || die "cannot make the link /var/run"
-	fi
+	var_run || die "cannot make the link /var/run"
 	mkdir -p "$logs" || exit 1
 	# One transaction: the old table, if any, goes and the new one comes
 	# at once, so a reload never leaves a moment with no table. destroy,
@@ -529,7 +533,7 @@ start() {
 	mkdir -p "$logs" || exit 1
 	clean || die "$id: the cleanup failed, so the VM is not started"
 	undo=1
-	setup_cgroup || die "cannot make $cgroups or $base/firecracker"
+	setup_cgroup || die "cannot make /var/run, $cgroups or $base/firecracker"
 	[ -f "$disk" ] || die "$id: no disk $disk"
 	[ -f "$kernel" ] || die "no guest kernel $kernel"
 	net_up
@@ -630,7 +634,7 @@ status() {
 cmd=$1
 shift
 if [ "$cmd" = setup-cgroup ]; then
-	setup_cgroup || die "cannot make $cgroups or $base/firecracker"
+	setup_cgroup || die "cannot make /var/run, $cgroups or $base/firecracker"
 	exit 0
 fi
 if [ "$cmd" = net-init ]; then

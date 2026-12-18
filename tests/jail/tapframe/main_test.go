@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/plumarius/fenice/tests/jail/internal/pkt"
 )
 
 var (
@@ -109,7 +111,7 @@ func ipOf(t *testing.T, f []byte) []byte {
 	t.Helper()
 	ip := f[vnetHdrLen+ethLen:]
 	hl := int(ip[0]&0x0f) * 4
-	if fold(sum(ip[:hl], 0)) != 0xffff {
+	if pkt.Fold(pkt.Sum(ip[:hl], 0)) != 0xffff {
 		t.Errorf("the IPv4 header checksum is wrong: %x", ip[:hl])
 	}
 	if n := int(binary.BigEndian.Uint16(ip[2:])); n != len(ip) {
@@ -125,7 +127,7 @@ func udpSumOK(ip []byte) bool {
 	copy(s[:], ip[12:16])
 	copy(d[:], ip[16:20])
 	u := ip[hl:]
-	return fold(sum(u, uint32(pseudoSum(s, d, len(u))))) == 0xffff
+	return pkt.Fold(pkt.Sum(u, uint32(pkt.PseudoSum(s, d, pkt.ProtoUDP, len(u))))) == 0xffff
 }
 
 func TestEveryFrameHasRightIPv4AndUDPChecksums(t *testing.T) {
@@ -148,7 +150,7 @@ func kernelWrites(f []byte) []byte {
 	start := int(binary.LittleEndian.Uint16(h[6:]))
 	off := int(binary.LittleEndian.Uint16(h[8:]))
 	p := bytes.Clone(f[vnetHdrLen:])
-	w := ^fold(sum(p[start:], 0))
+	w := ^pkt.Fold(pkt.Sum(p[start:], 0))
 	if w == 0 {
 		w = 0xffff
 	}
@@ -212,10 +214,10 @@ func TestFragFrame(t *testing.T) {
 	if v := binary.BigEndian.Uint16(ip[6:]); v != flagMF {
 		t.Errorf("flags and offset %#x; want more fragments and offset 0", v)
 	}
-	if (len(ip)-ipLen)%8 != 0 {
-		t.Errorf("a payload of %d bytes; a first fragment holds a multiple of 8", len(ip)-ipLen)
+	if (len(ip)-pkt.IPLen)%8 != 0 {
+		t.Errorf("a payload of %d bytes; a first fragment holds a multiple of 8", len(ip)-pkt.IPLen)
 	}
-	if n := int(binary.BigEndian.Uint16(ip[ipLen+4:])); n <= len(ip)-ipLen {
+	if n := int(binary.BigEndian.Uint16(ip[pkt.IPLen+4:])); n <= len(ip)-pkt.IPLen {
 		t.Errorf("the UDP length %d fits in this fragment; it should say more is coming", n)
 	}
 }
@@ -223,8 +225,8 @@ func TestFragFrame(t *testing.T) {
 func TestIPOptFrame(t *testing.T) {
 	ip := ipOf(t, frameOf(t, "ipopt", 0))
 	hl := int(ip[0] & 0x0f)
-	if hl < 6 || ip[ipLen] != 7 {
-		t.Errorf("header length %d words, first option %d; want 6 or more and record route (7)", hl, ip[ipLen])
+	if hl < 6 || ip[pkt.IPLen] != 7 {
+		t.Errorf("header length %d words, first option %d; want 6 or more and record route (7)", hl, ip[pkt.IPLen])
 	}
 	if !udpSumOK(ip) {
 		t.Error("the UDP checksum is wrong")
