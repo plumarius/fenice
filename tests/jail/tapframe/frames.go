@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+
+	"github.com/plumarius/fenice/tests/jail/internal/pkt"
 )
 
 // The guest's source port in every frame. Any port works; a fixed one
@@ -60,9 +62,7 @@ func (h vnetHdr) bytes() []byte {
 // is 14 bytes, and the IPv4 header without options 20.
 const (
 	ethLen  = 14
-	ipLen   = 20
-	udpLen  = 8
-	udpOffs = ethLen + ipLen
+	udpOffs = ethLen + pkt.IPLen
 )
 
 // The IPv4 flags and fragment offset field.
@@ -98,13 +98,13 @@ func build(r request, src, dst [6]byte) (frame, error) {
 	}
 	switch r.kind {
 	case "udp":
-		u := udp(s, d, srcPort, r.dport, payload, true)
-		return frame{eth(vnetHdr{}, ipv4(s, d, 0, nil, u)),
+		u := pkt.UDP(s, d, srcPort, r.dport, payload, true)
+		return frame{eth(vnetHdr{}, pkt.IPv4(s, d, pkt.ProtoUDP, ipID, 0, nil, u)),
 			fmt.Sprintf("udp %v:%d -> %v:%d, %d bytes of payload", r.src, srcPort, r.dst, r.dport, len(payload))}, nil
 	case "csum":
 		u, inFrame := csumUDP(r.dport)
 		h := vnetHdr{flags: needsCsum, csumStart: udpOffs, csumOffset: 2}
-		return frame{eth(h, ipv4(s, d, 0, nil, u)),
+		return frame{eth(h, pkt.IPv4(s, d, pkt.ProtoUDP, ipID, 0, nil, u)),
 			fmt.Sprintf("csum %v:%d -> %v: destination port %d in the frame, %d once the kernel writes the checksum over it",
 				r.src, srcPort, r.dst, inFrame, r.dport)}, nil
 	case "big":
@@ -113,26 +113,26 @@ func build(r request, src, dst [6]byte) (frame, error) {
 		// where the device is set up (lines 1343, 1367 and 1368). So a
 		// guest can hand Firecracker a frame this large, and it reaches
 		// the VM namespace as it is.
-		u := udp(s, d, srcPort, 9, pattern(bigLen-ipLen-udpLen), true)
-		return frame{eth(vnetHdr{}, ipv4(s, d, 0, nil, u)),
+		u := pkt.UDP(s, d, srcPort, 9, pkt.Pattern(bigLen-pkt.IPLen-pkt.UDPLen), true)
+		return frame{eth(vnetHdr{}, pkt.IPv4(s, d, pkt.ProtoUDP, ipID, 0, nil, u)),
 			fmt.Sprintf("big %v:%d -> %v:9, %d bytes of IPv4 with DF clear, no offload", r.src, srcPort, r.dst, bigLen)}, nil
 	case "ufo":
-		u := udp(s, d, srcPort, 9, pattern(bigLen-ipLen-udpLen), false)
+		u := pkt.UDP(s, d, srcPort, 9, pkt.Pattern(bigLen-pkt.IPLen-pkt.UDPLen), false)
 		// Like a guest that uses UFO: the kernel writes the UDP checksum,
 		// so the field holds the sum of the pseudo header only (see
 		// csumUDP for the arithmetic).
-		binary.BigEndian.PutUint16(u[6:], pseudoSum(s, d, len(u)))
-		h := vnetHdr{flags: needsCsum, gsoType: gsoUDP, hdrLen: udpOffs + udpLen, gsoSize: ufoSegment,
+		binary.BigEndian.PutUint16(u[6:], pkt.PseudoSum(s, d, pkt.ProtoUDP, len(u)))
+		h := vnetHdr{flags: needsCsum, gsoType: gsoUDP, hdrLen: udpOffs + pkt.UDPLen, gsoSize: ufoSegment,
 			csumStart: udpOffs, csumOffset: 6}
-		return frame{eth(h, ipv4(s, d, 0, nil, u)),
+		return frame{eth(h, pkt.IPv4(s, d, pkt.ProtoUDP, ipID, 0, nil, u)),
 			fmt.Sprintf("ufo %v:%d -> %v:9, %d bytes of IPv4, gso_size %d", r.src, srcPort, r.dst, bigLen, ufoSegment)}, nil
 	case "frag":
 		// The first fragment carries the UDP header and 64 bytes, a
 		// multiple of 8 as every fragment but the last must be. The UDP
 		// length counts a second fragment that never comes, and the
 		// checksum is 0 (none), because it would cover that fragment too.
-		u := udp(s, d, srcPort, 9, pattern(128), false)
-		return frame{eth(vnetHdr{}, ipv4(s, d, flagMF, nil, u[:udpLen+64])),
+		u := pkt.UDP(s, d, srcPort, 9, pkt.Pattern(128), false)
+		return frame{eth(vnetHdr{}, pkt.IPv4(s, d, pkt.ProtoUDP, ipID, flagMF, nil, u[:pkt.UDPLen+64])),
 			fmt.Sprintf("frag %v:%d -> %v:9, the first fragment: more fragments set, offset 0", r.src, srcPort, r.dst)}, nil
 	case "ipopt":
 		// Record route (RFC 791) with room for 9 addresses, as ping -R
@@ -140,48 +140,11 @@ func build(r request, src, dst [6]byte) (frame, error) {
 		// byte, so the header is 60 bytes, 15 words.
 		opt := make([]byte, 40)
 		opt[0], opt[1], opt[2] = 7, 39, 4
-		u := udp(s, d, srcPort, 9, payload, true)
-		return frame{eth(vnetHdr{}, ipv4(s, d, 0, opt, u)),
-			fmt.Sprintf("ipopt %v:%d -> %v:9, with record route: header length %d words", r.src, srcPort, r.dst, (ipLen+len(opt))/4)}, nil
+		u := pkt.UDP(s, d, srcPort, 9, payload, true)
+		return frame{eth(vnetHdr{}, pkt.IPv4(s, d, pkt.ProtoUDP, ipID, 0, opt, u)),
+			fmt.Sprintf("ipopt %v:%d -> %v:9, with record route: header length %d words", r.src, srcPort, r.dst, (pkt.IPLen+len(opt))/4)}, nil
 	}
 	return frame{}, fmt.Errorf("no frame %q", r.kind)
-}
-
-// ipv4 returns an IPv4 header with flags (the flags and fragment offset
-// field) and options, and a right checksum, followed by l4, a UDP
-// segment. DF is clear unless flags has it.
-func ipv4(src, dst [4]byte, flags uint16, options, l4 []byte) []byte {
-	hl := ipLen + len(options)
-	b := make([]byte, hl, hl+len(l4))
-	b[0] = 0x40 | byte(hl/4)
-	binary.BigEndian.PutUint16(b[2:], uint16(hl+len(l4)))
-	binary.BigEndian.PutUint16(b[4:], ipID)
-	binary.BigEndian.PutUint16(b[6:], flags)
-	b[8] = 64 // TTL
-	b[9] = 17 // UDP
-	copy(b[12:], src[:])
-	copy(b[16:], dst[:])
-	copy(b[ipLen:], options)
-	binary.BigEndian.PutUint16(b[10:], ^fold(sum(b, 0)))
-	return append(b, l4...)
-}
-
-// udp returns a UDP segment. With withSum, its checksum is right;
-// without, it is 0, which means "no checksum" in IPv4.
-func udp(src, dst [4]byte, sport, dport uint16, data []byte, withSum bool) []byte {
-	b := make([]byte, udpLen, udpLen+len(data))
-	binary.BigEndian.PutUint16(b[0:], sport)
-	binary.BigEndian.PutUint16(b[2:], dport)
-	binary.BigEndian.PutUint16(b[4:], uint16(udpLen+len(data)))
-	b = append(b, data...)
-	if withSum {
-		c := ^fold(sum(b, uint32(pseudoSum(src, dst, len(b)))))
-		if c == 0 {
-			c = 0xffff // 0 means no checksum, so RFC 768 sends all ones
-		}
-		binary.BigEndian.PutUint16(b[6:], c)
-	}
-	return b
 }
 
 // csumUDP returns the UDP segment of the csum frame and the destination
@@ -215,51 +178,11 @@ func csumUDP(dport uint16) ([]byte, uint16) {
 	data := append([]byte(nil), payload...)
 	for k := 0; ; k++ {
 		data[len(data)-1] = byte(k)
-		b := udp([4]byte{}, [4]byte{}, srcPort, 0, data, false)
-		p := fold(uint32(^dport) + uint32(^fold(sum(b, 0))))
+		b := pkt.UDP([4]byte{}, [4]byte{}, srcPort, 0, data, false)
+		p := pkt.Fold(uint32(^dport) + uint32(^pkt.Fold(pkt.Sum(b, 0))))
 		if p != dport {
 			binary.BigEndian.PutUint16(b[2:], p)
 			return b, p
 		}
 	}
-}
-
-// pattern returns n bytes of a repeating pattern, as a payload.
-func pattern(n int) []byte {
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = byte('a' + i%26)
-	}
-	return b
-}
-
-// pseudoSum is the ones' complement sum of the IPv4 pseudo header of a
-// UDP segment of n bytes (RFC 768), folded to 16 bits.
-func pseudoSum(src, dst [4]byte, n int) uint16 {
-	p := make([]byte, 0, 12)
-	p = append(p, src[:]...)
-	p = append(p, dst[:]...)
-	p = append(p, 0, 17)
-	p = binary.BigEndian.AppendUint16(p, uint16(n))
-	return fold(sum(p, 0))
-}
-
-// sum adds the 16-bit big-endian words of b to acc (RFC 1071), with an
-// odd last byte as the high byte of a word. The result is not folded.
-func sum(b []byte, acc uint32) uint32 {
-	for i := 0; i+1 < len(b); i += 2 {
-		acc += uint32(binary.BigEndian.Uint16(b[i:]))
-	}
-	if len(b)%2 == 1 {
-		acc += uint32(b[len(b)-1]) << 8
-	}
-	return acc
-}
-
-// fold adds the carries of acc back in until it fits in 16 bits.
-func fold(acc uint32) uint16 {
-	for acc > 0xffff {
-		acc = acc>>16 + acc&0xffff
-	}
-	return uint16(acc)
 }

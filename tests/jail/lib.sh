@@ -86,6 +86,8 @@ gone() {
 		[ ! -e "/var/run/netns/vm-$1" ] && [ ! -e "/sys/class/net/vf-$1" ]
 }
 
+# route_dev ROUTE: the device of a route, such as "default via A dev D".
+route_dev() { echo "$1" | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }'; }
 # nsread N KEY: /proc/sys/net/KEY in VM N's namespace.
 nsread() { ip netns exec "vm-$1" cat "/proc/sys/net/$2" 2>/dev/null; }
 # counter TABLE NAME: the packets of a named counter in the root.

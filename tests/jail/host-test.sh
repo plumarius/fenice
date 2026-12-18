@@ -315,7 +315,7 @@ echo "== 9. Network"
 # One check per Done-when item of #315, with VM 3 (and 4) started
 # without a config, so Firecracker never opens tap0 and tapframe can, and
 # VMs 1 and 2 booted.
-uplink=$(ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
+uplink=$(route_dev "$(ip -4 route show default)")
 lan=$(ip -4 route show default | awk '{ print $3; exit }')
 info "the uplink is $uplink, and its default gateway, a LAN address, is $lan"
 has_vm_table() { ip netns exec "vm-$1" nft list table inet fenice_vm >/dev/null 2>&1; }

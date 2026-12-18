@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestRefusesBadUsage(t *testing.T) {
@@ -186,9 +187,31 @@ func listen(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	go accept(ln)
+	go acceptLoop(ln, func(c net.Conn) {
+		_, _ = io.Copy(io.Discard, c)
+		_ = c.Close()
+	})
 	_, p, _ := net.SplitHostPort(ln.Addr().String())
 	return p
+}
+
+// listenAndCount is listen that also sends on the channel it returns each
+// time a connection it holds ends, so a test sees the server side close.
+func listenAndCount(t *testing.T) (string, <-chan struct{}) {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	closed := make(chan struct{}, 64)
+	go acceptLoop(ln, func(c net.Conn) {
+		_, _ = io.Copy(io.Discard, c)
+		_ = c.Close()
+		closed <- struct{}{}
+	})
+	_, p, _ := net.SplitHostPort(ln.Addr().String())
+	return p, closed
 }
 
 func TestAgentHello(t *testing.T) {
@@ -249,6 +272,37 @@ func TestAgentConns(t *testing.T) {
 	out, _, status = callAgent(t, addr, "conns", "-hold", "1", "127.0.0.1", listen(t), "2")
 	if out != "opened 2 of 2\nholding 1\n" || status != 0 {
 		t.Errorf("conns -hold 1: %q, exit %d; want opened 2 of 2, holding 1", out, status)
+	}
+}
+
+// A call that is killed during conns -hold closes its connection to the
+// agent; the agent then stops the command and closes the connections it
+// held, long before the hold ends.
+func TestAgentStopsCommandWhenCallerCloses(t *testing.T) {
+	addr := startAgent(t)
+	p, closed := listenAndCount(t)
+	c, err := net.Dial("tcp4", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if _, err := io.WriteString(c, "conns -hold 30 127.0.0.1 "+p+" 3\n"); err != nil {
+		t.Fatal(err)
+	}
+	r := bufio.NewReader(c)
+	for _, want := range []string{"opened 3 of 3\n", "holding 30\n"} {
+		if line, err := r.ReadString('\n'); line != want {
+			t.Fatalf("conns: %q, %v; want %q", line, err, want)
+		}
+	}
+	_ = c.Close()
+	deadline := time.After(2 * time.Second)
+	for i := range 3 {
+		select {
+		case <-closed:
+		case <-deadline:
+			t.Fatalf("%d of 3 connections closed within 2 s of the caller's close", i)
+		}
 	}
 }
 

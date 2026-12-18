@@ -14,21 +14,8 @@
 //     the internet, and listeners in the root and in a VM namespace.
 //  4. An NFLOG reader in the root namespace.
 //
-// Usage:
-//
-//	netprobe hello
-//	netprobe tcp [-src ADDR] [-t SEC] DST PORT
-//	netprobe ping [-t SEC] DST
-//	netprobe conns [-src ADDR] [-t SEC] [-hold SEC] [-all] [-parallel P] DST PORT N
-//	netprobe udpflow [-src ADDR] -sport P [-every MS] DST DPORT SEC
-//	netprobe udplisten ADDR PORT SEC
-//	netprobe serve [-tcp ADDR:PORT]... [-udp ADDR:PORT]...
-//	netprobe raw KIND ARGS...
-//	netprobe gre [-t SEC] DST
-//	netprobe arp -dev DEV COUNT TARGET
-//	netprobe nflog [-t SEC] GROUP...
-//	netprobe agent [-listen ADDR:PORT]
-//	netprobe call [-t SEC] [-from ADDR] [-ports FIRST-LAST] DST:PORT CMD [ARGS...]
+// The usage constant below holds the synopsis of each command; netprobe
+// prints it on bad usage.
 //
 // Addresses are IPv4, ports 1 to 65535, and SEC whole seconds. What each
 // command does and prints:
@@ -71,7 +58,8 @@
 //     "group 1 tcp 10.122.1.2:40000 -> 8.8.8.8:443", and overrun when the
 //     kernel dropped records.
 //   - agent runs commands for call on ADDR:PORT (default 0.0.0.0:7000).
-//     It does not run agent, call, serve or nflog.
+//     It does not run agent, call, serve or nflog. When the caller closes
+//     its connection, the agent stops the command, such as conns -hold.
 //   - call sends CMD ARGS to the agent at DST:PORT, prints its output and
 //     exits with the command's exit status. It connects from ADDR and a
 //     port in FIRST-LAST (default 40000-40999), and waits -t seconds in
@@ -98,6 +86,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -106,6 +95,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/plumarius/fenice/tests/jail/internal/pkt"
 )
 
 const usage = `usage:
@@ -286,6 +277,19 @@ func port(s string) (uint16, error) {
 	return uint16(p), nil
 }
 
+// hostPort parses an IPv4 address and a port, 1 to 65535, given apart.
+func hostPort(addr, p string) (netip.AddrPort, error) {
+	a, err := addr4(addr)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	n, err := port(p)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	return netip.AddrPortFrom(netip.AddrFrom4(a), n), nil
+}
+
 // addrPort parses ADDR:PORT, an IPv4 address and a port 1 to 65535.
 func addrPort(s string) (netip.AddrPort, error) {
 	ap, err := netip.ParseAddrPort(s)
@@ -340,15 +344,11 @@ func cmdTCP(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	dst, err := addr4(rest[0])
+	dst, err := hostPort(rest[0], rest[1])
 	if err != nil {
 		return err
 	}
-	p, err := port(rest[1])
-	if err != nil {
-		return err
-	}
-	res, err := tcpOnce(ctx, from, netip.AddrPortFrom(netip.AddrFrom4(dst), p), seconds(*t))
+	res, err := tcpOnce(ctx, from, dst, seconds(*t))
 	if err != nil {
 		return err
 	}
@@ -400,15 +400,9 @@ func cmdConns(ctx context.Context, args []string, out io.Writer) error {
 	if o.src, err = optAddr4(*src); err != nil {
 		return err
 	}
-	dst, err := addr4(rest[0])
-	if err != nil {
+	if o.dst, err = hostPort(rest[0], rest[1]); err != nil {
 		return err
 	}
-	p, err := port(rest[1])
-	if err != nil {
-		return err
-	}
-	o.dst = netip.AddrPortFrom(netip.AddrFrom4(dst), p)
 	if o.n, err = count(rest[2], 1, 1<<20); err != nil {
 		return err
 	}
@@ -418,27 +412,20 @@ func cmdConns(ctx context.Context, args []string, out io.Writer) error {
 func cmdUDPFlow(args []string, out io.Writer) error {
 	fs := flags("udpflow")
 	src := fs.String("src", "0.0.0.0", "the source address")
-	sport := fs.Int("sport", 0, "the source port")
+	sport := fs.String("sport", "", "the source port")
 	every := fs.Int("every", 200, "milliseconds between datagrams")
 	rest, err := parse(fs, args, 3, 3)
 	if err != nil {
 		return err
 	}
-	if *sport < 1 || *sport > 65535 {
-		return badUsage("-sport %d is not a port", *sport)
-	}
 	if err := atLeast("every", *every, 1); err != nil {
 		return err
 	}
-	from, err := addr4(*src)
+	from, err := hostPort(*src, *sport)
 	if err != nil {
 		return err
 	}
-	dst, err := addr4(rest[0])
-	if err != nil {
-		return err
-	}
-	p, err := port(rest[1])
+	dst, err := hostPort(rest[0], rest[1])
 	if err != nil {
 		return err
 	}
@@ -446,10 +433,7 @@ func cmdUDPFlow(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	replies, errs, err := udpFlow(
-		netip.AddrPortFrom(netip.AddrFrom4(from), uint16(*sport)),
-		netip.AddrPortFrom(netip.AddrFrom4(dst), p),
-		time.Duration(*every)*time.Millisecond, seconds(n))
+	replies, errs, err := udpFlow(from, dst, time.Duration(*every)*time.Millisecond, seconds(n))
 	if err != nil {
 		return err
 	}
@@ -462,11 +446,7 @@ func cmdUDPListen(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	a, err := addr4(rest[0])
-	if err != nil {
-		return err
-	}
-	p, err := port(rest[1])
+	a, err := hostPort(rest[0], rest[1])
 	if err != nil {
 		return err
 	}
@@ -474,7 +454,7 @@ func cmdUDPListen(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return udpListen(netip.AddrPortFrom(netip.AddrFrom4(a), p), seconds(n), out)
+	return udpListen(a, seconds(n), out)
 }
 
 // addrs is a flag that may be given more than once, each an IPv4
@@ -545,7 +525,7 @@ func cmdRaw(args []string, out io.Writer) error {
 			return err
 		}
 	}
-	r.seq, r.ack = randUint32(), randUint32()
+	r.seq, r.ack = rand.Uint32(), rand.Uint32()
 	pkts, err := r.build()
 	if err != nil {
 		return err
@@ -684,51 +664,6 @@ func cmdCall(args []string, out io.Writer) error {
 	return call(callOpts{src: src, lo: lo, hi: hi, dst: dst, line: strings.Join(rest[1:], " "), wait: seconds(*t)}, out)
 }
 
-// errnoNames names the errnos a probe may meet, so the output says
-// "error EPERM" rather than a message whose wording changes.
-var errnoNames = map[syscall.Errno]string{
-	syscall.EPERM:           "EPERM",
-	syscall.ENOENT:          "ENOENT",
-	syscall.EINTR:           "EINTR",
-	syscall.EACCES:          "EACCES",
-	syscall.EAGAIN:          "EAGAIN",
-	syscall.ENOMEM:          "ENOMEM",
-	syscall.EBUSY:           "EBUSY",
-	syscall.EEXIST:          "EEXIST",
-	syscall.ENODEV:          "ENODEV",
-	syscall.EINVAL:          "EINVAL",
-	syscall.ENFILE:          "ENFILE",
-	syscall.EMFILE:          "EMFILE",
-	syscall.EPIPE:           "EPIPE",
-	syscall.EMSGSIZE:        "EMSGSIZE",
-	syscall.ENOPROTOOPT:     "ENOPROTOOPT",
-	syscall.EPROTONOSUPPORT: "EPROTONOSUPPORT",
-	syscall.EOPNOTSUPP:      "EOPNOTSUPP",
-	syscall.EAFNOSUPPORT:    "EAFNOSUPPORT",
-	syscall.EADDRINUSE:      "EADDRINUSE",
-	syscall.EADDRNOTAVAIL:   "EADDRNOTAVAIL",
-	syscall.ENETDOWN:        "ENETDOWN",
-	syscall.ENETUNREACH:     "ENETUNREACH",
-	syscall.ENETRESET:       "ENETRESET",
-	syscall.ECONNABORTED:    "ECONNABORTED",
-	syscall.ECONNRESET:      "ECONNRESET",
-	syscall.ENOBUFS:         "ENOBUFS",
-	syscall.EISCONN:         "EISCONN",
-	syscall.ENOTCONN:        "ENOTCONN",
-	syscall.ETIMEDOUT:       "ETIMEDOUT",
-	syscall.ECONNREFUSED:    "ECONNREFUSED",
-	syscall.EHOSTDOWN:       "EHOSTDOWN",
-	syscall.EHOSTUNREACH:    "EHOSTUNREACH",
-}
-
-// errnoName returns the name of e, or "errno N" for one not in the table.
-func errnoName(e syscall.Errno) string {
-	if name, ok := errnoNames[e]; ok {
-		return name
-	}
-	return "errno " + strconv.Itoa(int(e))
-}
-
 // describe adds the errno's name to an error, so a test can look for
 // "EPERM" whatever the message's wording.
 func describe(err error) string {
@@ -736,7 +671,7 @@ func describe(err error) string {
 	if !errors.As(err, &e) {
 		return err.Error()
 	}
-	return fmt.Sprintf("%v (%s)", err, errnoName(e))
+	return fmt.Sprintf("%v (%s)", err, pkt.ErrnoName(e))
 }
 
 // say prints a line of output. Each call is one write, and nothing

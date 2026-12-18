@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
+
+	"github.com/plumarius/fenice/tests/jail/internal/pkt"
 )
 
 // The source port of every packet that raw builds. Any port works; a
@@ -14,13 +16,8 @@ const srcPort = 33333
 // fragments of frags must share it; a fixed value is enough for that.
 const ipID = 0x1234
 
-// The TTL of every packet that raw builds.
-const ttl = 64
-
-// Header lengths without options.
+// Header lengths without options; pkt has those of IPv4 and UDP.
 const (
-	ipLen   = 20
-	udpLen  = 8
 	tcpLen  = 20
 	icmpLen = 8
 	greLen  = 4
@@ -30,7 +27,6 @@ const (
 const (
 	protoICMP = 1
 	protoTCP  = 6
-	protoUDP  = 17
 	protoGRE  = 47
 )
 
@@ -67,7 +63,7 @@ var payload = []byte("fenice netprobe\n")
 // but the last must carry a multiple of 8 bytes (RFC 791), and 72 is one.
 const (
 	fragData  = 128
-	fragSplit = udpLen + 64
+	fragSplit = pkt.UDPLen + 64
 )
 
 // rawPacket says which packet raw builds. seq and ack are the TCP
@@ -98,7 +94,7 @@ func (r rawPacket) build() ([][]byte, error) {
 	s, d := r.src, r.dst
 	switch r.kind {
 	case "udp":
-		return [][]byte{ipv4(s, d, protoUDP, 0, nil, udp(s, d, srcPort, r.dport, payload))}, nil
+		return [][]byte{pkt.IPv4(s, d, pkt.ProtoUDP, ipID, 0, nil, pkt.UDP(s, d, srcPort, r.dport, payload, true))}, nil
 	case "frag1":
 		return fragments(s, d, r.dport)[:1], nil
 	case "frags":
@@ -108,15 +104,15 @@ func (r rawPacket) build() ([][]byte, error) {
 		// two addresses, then an end of options byte (0), so the header
 		// is 32 bytes, 8 words.
 		opt := []byte{7, 11, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0}
-		return [][]byte{ipv4(s, d, protoUDP, 0, opt, udp(s, d, srcPort, r.dport, payload))}, nil
+		return [][]byte{pkt.IPv4(s, d, pkt.ProtoUDP, ipID, 0, opt, pkt.UDP(s, d, srcPort, r.dport, payload, true))}, nil
 	case "syn":
-		return [][]byte{ipv4(s, d, protoTCP, 0, nil, tcp(s, d, srcPort, r.dport, r.seq, 0, tcpSYN, nil))}, nil
+		return [][]byte{pkt.IPv4(s, d, protoTCP, ipID, 0, nil, tcp(s, d, srcPort, r.dport, r.seq, 0, tcpSYN, nil))}, nil
 	case "ack":
-		return [][]byte{ipv4(s, d, protoTCP, 0, nil, tcp(s, d, srcPort, r.dport, r.seq, r.ack, tcpACK, pattern(20)))}, nil
+		return [][]byte{pkt.IPv4(s, d, protoTCP, ipID, 0, nil, tcp(s, d, srcPort, r.dport, r.seq, r.ack, tcpACK, pkt.Pattern(20)))}, nil
 	case "gre":
-		return [][]byte{ipv4(s, d, protoGRE, 0, nil, gre(s, d))}, nil
+		return [][]byte{pkt.IPv4(s, d, protoGRE, ipID, 0, nil, gre(s, d))}, nil
 	case "icmperr":
-		return [][]byte{ipv4(s, d, protoICMP, 0, nil, portUnreachable(r.qsrc, r.qdst, r.qsport, r.qdport))}, nil
+		return [][]byte{pkt.IPv4(s, d, protoICMP, ipID, 0, nil, portUnreachable(r.qsrc, r.qdst, r.qsport, r.qdport))}, nil
 	}
 	return nil, fmt.Errorf("no packet %q", r.kind)
 }
@@ -127,10 +123,10 @@ func (r rawPacket) build() ([][]byte, error) {
 // 9 (72 bytes), and the last 64 bytes. The UDP length and checksum are
 // those of the whole datagram, as a sender that fragments writes them.
 func fragments(src, dst [4]byte, dport uint16) [][]byte {
-	dg := udp(src, dst, srcPort, dport, pattern(fragData))
+	dg := pkt.UDP(src, dst, srcPort, dport, pkt.Pattern(fragData), true)
 	return [][]byte{
-		ipv4(src, dst, protoUDP, flagMF, nil, dg[:fragSplit]),
-		ipv4(src, dst, protoUDP, fragSplit/8, nil, dg[fragSplit:]),
+		pkt.IPv4(src, dst, pkt.ProtoUDP, ipID, flagMF, nil, dg[:fragSplit]),
+		pkt.IPv4(src, dst, pkt.ProtoUDP, ipID, fragSplit/8, nil, dg[fragSplit:]),
 	}
 }
 
@@ -138,7 +134,7 @@ func fragments(src, dst [4]byte, dport uint16) [][]byte {
 // (RFC 2784), followed by a small IPv4 packet from src to dst.
 func gre(src, dst [4]byte) []byte {
 	b := []byte{0, 0, 0x08, 0x00}
-	return append(b, ipv4(src, dst, protoUDP, 0, nil, udp(src, dst, srcPort, 9, payload))...)
+	return append(b, pkt.IPv4(src, dst, pkt.ProtoUDP, ipID, 0, nil, pkt.UDP(src, dst, srcPort, 9, payload, true))...)
 }
 
 // portUnreachable returns an ICMP destination unreachable message, code
@@ -148,11 +144,11 @@ func gre(src, dst [4]byte) []byte {
 // a 16-byte datagram, so the quoted lengths and checksums are those of a
 // packet that could have been sent.
 func portUnreachable(qsrc, qdst [4]byte, qsport, qdport uint16) []byte {
-	orig := ipv4(qsrc, qdst, protoUDP, 0, nil, udp(qsrc, qdst, qsport, qdport, payload))
-	b := make([]byte, icmpLen, icmpLen+ipLen+8)
+	orig := pkt.IPv4(qsrc, qdst, pkt.ProtoUDP, ipID, 0, nil, pkt.UDP(qsrc, qdst, qsport, qdport, payload, true))
+	b := make([]byte, icmpLen, icmpLen+pkt.IPLen+8)
 	b[0], b[1] = icmpUnreachable, codePort
-	b = append(b, orig[:ipLen+8]...)
-	binary.BigEndian.PutUint16(b[2:], ^fold(sum(b, 0)))
+	b = append(b, orig[:pkt.IPLen+8]...)
+	binary.BigEndian.PutUint16(b[2:], ^pkt.Fold(pkt.Sum(b, 0)))
 	return b
 }
 
@@ -164,41 +160,7 @@ func echoRequest(id, seq uint16, data []byte) []byte {
 	binary.BigEndian.PutUint16(b[4:], id)
 	binary.BigEndian.PutUint16(b[6:], seq)
 	b = append(b, data...)
-	binary.BigEndian.PutUint16(b[2:], ^fold(sum(b, 0)))
-	return b
-}
-
-// ipv4 returns an IPv4 header with protocol proto, frag (the flags and
-// fragment offset field), options and a right checksum, followed by l4.
-// DF is clear unless frag has it. options must be a multiple of 4 bytes.
-func ipv4(src, dst [4]byte, proto byte, frag uint16, options, l4 []byte) []byte {
-	hl := ipLen + len(options)
-	b := make([]byte, hl, hl+len(l4))
-	b[0] = 0x40 | byte(hl/4)
-	binary.BigEndian.PutUint16(b[2:], uint16(hl+len(l4)))
-	binary.BigEndian.PutUint16(b[4:], ipID)
-	binary.BigEndian.PutUint16(b[6:], frag)
-	b[8] = ttl
-	b[9] = proto
-	copy(b[12:], src[:])
-	copy(b[16:], dst[:])
-	copy(b[ipLen:], options)
-	binary.BigEndian.PutUint16(b[10:], ^fold(sum(b, 0)))
-	return append(b, l4...)
-}
-
-// udp returns a UDP datagram with a right checksum.
-func udp(src, dst [4]byte, sport, dport uint16, data []byte) []byte {
-	b := make([]byte, udpLen, udpLen+len(data))
-	binary.BigEndian.PutUint16(b[0:], sport)
-	binary.BigEndian.PutUint16(b[2:], dport)
-	binary.BigEndian.PutUint16(b[4:], uint16(udpLen+len(data)))
-	b = append(b, data...)
-	c := ^fold(sum(b, uint32(pseudoSum(src, dst, protoUDP, len(b)))))
-	if c == 0 {
-		c = 0xffff // 0 means no checksum, so RFC 768 sends all ones
-	}
-	binary.BigEndian.PutUint16(b[6:], c)
+	binary.BigEndian.PutUint16(b[2:], ^pkt.Fold(pkt.Sum(b, 0)))
 	return b
 }
 
@@ -213,48 +175,8 @@ func tcp(src, dst [4]byte, sport, dport uint16, seq, ack uint32, flags byte, dat
 	b[13] = flags
 	binary.BigEndian.PutUint16(b[14:], tcpWindow)
 	b = append(b, data...)
-	binary.BigEndian.PutUint16(b[16:], ^fold(sum(b, uint32(pseudoSum(src, dst, protoTCP, len(b))))))
+	binary.BigEndian.PutUint16(b[16:], ^pkt.Fold(pkt.Sum(b, uint32(pkt.PseudoSum(src, dst, protoTCP, len(b))))))
 	return b
-}
-
-// pattern returns n bytes of a repeating pattern, as a payload.
-func pattern(n int) []byte {
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = byte('a' + i%26)
-	}
-	return b
-}
-
-// pseudoSum is the ones' complement sum of the IPv4 pseudo header of a
-// UDP or TCP segment of n bytes (RFC 768, RFC 793), folded to 16 bits.
-func pseudoSum(src, dst [4]byte, proto byte, n int) uint16 {
-	p := make([]byte, 0, 12)
-	p = append(p, src[:]...)
-	p = append(p, dst[:]...)
-	p = append(p, 0, proto)
-	p = binary.BigEndian.AppendUint16(p, uint16(n))
-	return fold(sum(p, 0))
-}
-
-// sum adds the 16-bit big-endian words of b to acc (RFC 1071), with an
-// odd last byte as the high byte of a word. The result is not folded.
-func sum(b []byte, acc uint32) uint32 {
-	for i := 0; i+1 < len(b); i += 2 {
-		acc += uint32(binary.BigEndian.Uint16(b[i:]))
-	}
-	if len(b)%2 == 1 {
-		acc += uint32(b[len(b)-1]) << 8
-	}
-	return acc
-}
-
-// fold adds the carries of acc back in until it fits in 16 bits.
-func fold(acc uint32) uint16 {
-	for acc > 0xffff {
-		acc = acc>>16 + acc&0xffff
-	}
-	return uint16(acc)
 }
 
 // header is what the parsers need of an IPv4 packet. l4 is what follows
@@ -269,11 +191,11 @@ type header struct {
 // parseIPv4 returns the header of p, and false when p is not a whole
 // IPv4 header.
 func parseIPv4(p []byte) (header, bool) {
-	if len(p) < ipLen || p[0]>>4 != 4 {
+	if len(p) < pkt.IPLen || p[0]>>4 != 4 {
 		return header{}, false
 	}
 	hl := int(p[0]&0x0f) * 4
-	if hl < ipLen || len(p) < hl {
+	if hl < pkt.IPLen || len(p) < hl {
 		return header{}, false
 	}
 	end := int(binary.BigEndian.Uint16(p[2:]))
@@ -495,9 +417,9 @@ func packetLine(group uint16, p []byte) (string, bool) {
 	}
 	first := h.offset == 0
 	switch {
-	case first && (h.proto == protoTCP || h.proto == protoUDP) && len(h.l4) >= 4:
+	case first && (h.proto == protoTCP || h.proto == pkt.ProtoUDP) && len(h.l4) >= 4:
 		name := "tcp"
-		if h.proto == protoUDP {
+		if h.proto == pkt.ProtoUDP {
 			name = "udp"
 		}
 		return fmt.Sprintf("group %d %s %v:%d -> %v:%d", group, name,

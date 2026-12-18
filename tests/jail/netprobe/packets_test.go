@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
+
+	"github.com/plumarius/fenice/tests/jail/internal/pkt"
 )
 
 var (
@@ -35,10 +37,10 @@ func packetsOf(t *testing.T, kind string) [][]byte {
 func checkIPv4(t *testing.T, p []byte) int {
 	t.Helper()
 	hl := int(p[0]&0x0f) * 4
-	if p[0]>>4 != 4 || hl < ipLen || len(p) < hl {
+	if p[0]>>4 != 4 || hl < pkt.IPLen || len(p) < hl {
 		t.Fatalf("not an IPv4 header: %x", p)
 	}
-	if fold(sum(p[:hl], 0)) != 0xffff {
+	if pkt.Fold(pkt.Sum(p[:hl], 0)) != 0xffff {
 		t.Errorf("the IPv4 header checksum is wrong: %x", p[:hl])
 	}
 	if n := int(binary.BigEndian.Uint16(p[2:])); n != len(p) {
@@ -47,8 +49,8 @@ func checkIPv4(t *testing.T, p []byte) int {
 	if id := binary.BigEndian.Uint16(p[4:]); id != ipID {
 		t.Errorf("IPv4 id %#x, want %#x", id, ipID)
 	}
-	if p[8] != ttl {
-		t.Errorf("TTL %d, want %d", p[8], ttl)
+	if p[8] != pkt.TTL {
+		t.Errorf("TTL %d, want %d", p[8], pkt.TTL)
 	}
 	return hl
 }
@@ -59,9 +61,9 @@ func checkL4(t *testing.T, src, dst [4]byte, proto byte, l4 []byte) {
 	t.Helper()
 	var acc uint32
 	if proto != protoICMP {
-		acc = uint32(pseudoSum(src, dst, proto, len(l4)))
+		acc = uint32(pkt.PseudoSum(src, dst, proto, len(l4)))
 	}
-	if fold(sum(l4, acc)) != 0xffff {
+	if pkt.Fold(pkt.Sum(l4, acc)) != 0xffff {
 		t.Errorf("the protocol %d checksum is wrong: %x", proto, l4)
 	}
 }
@@ -85,8 +87,8 @@ func TestEveryChecksumVerifies(t *testing.T) {
 
 func TestUDPPacket(t *testing.T) {
 	p := packetsOf(t, "udp")[0]
-	u := p[ipLen:]
-	if p[9] != protoUDP || len(u) != udpLen+16 {
+	u := p[pkt.IPLen:]
+	if p[9] != pkt.ProtoUDP || len(u) != pkt.UDPLen+16 {
 		t.Fatalf("protocol %d, %d bytes of UDP; want UDP with 16 bytes of payload", p[9], len(u))
 	}
 	if sp, dp := binary.BigEndian.Uint16(u), binary.BigEndian.Uint16(u[2:]); sp != srcPort || dp != 53 {
@@ -112,19 +114,19 @@ func TestFragments(t *testing.T) {
 	if f := binary.BigEndian.Uint16(second[6:]); f != 9 {
 		t.Errorf("second fragment: flags and offset %#x, want 9 (offset 72 bytes, more fragments clear)", f)
 	}
-	if len(first) != ipLen+udpLen+64 || len(second) != ipLen+64 {
-		t.Errorf("fragments of %d and %d bytes, want %d and %d", len(first), len(second), ipLen+udpLen+64, ipLen+64)
+	if len(first) != pkt.IPLen+pkt.UDPLen+64 || len(second) != pkt.IPLen+64 {
+		t.Errorf("fragments of %d and %d bytes, want %d and %d", len(first), len(second), pkt.IPLen+pkt.UDPLen+64, pkt.IPLen+64)
 	}
-	if n := binary.BigEndian.Uint16(first[ipLen+4:]); n != 136 {
+	if n := binary.BigEndian.Uint16(first[pkt.IPLen+4:]); n != 136 {
 		t.Errorf("UDP length %d, want 136", n)
 	}
 	// The second fragment's data continues the first: together they are
 	// the datagram, and its checksum covers both.
-	dg := append(append([]byte(nil), first[ipLen:]...), second[ipLen:]...)
-	if !bytes.Equal(dg[udpLen:], pattern(128)) {
+	dg := append(append([]byte(nil), first[pkt.IPLen:]...), second[pkt.IPLen:]...)
+	if !bytes.Equal(dg[pkt.UDPLen:], pkt.Pattern(128)) {
 		t.Errorf("the fragments do not carry the payload in order")
 	}
-	checkL4(t, guestA, public, protoUDP, dg)
+	checkL4(t, guestA, public, pkt.ProtoUDP, dg)
 }
 
 func TestIPOption(t *testing.T) {
@@ -132,13 +134,13 @@ func TestIPOption(t *testing.T) {
 	if ihl := p[0] & 0x0f; ihl != 8 {
 		t.Errorf("IHL %d, want 8", ihl)
 	}
-	if got := hex.EncodeToString(p[ipLen:32]); got != "07"+"0b"+"04"+strings.Repeat("00", 9) {
+	if got := hex.EncodeToString(p[pkt.IPLen:32]); got != "07"+"0b"+"04"+strings.Repeat("00", 9) {
 		t.Errorf("options %s, want record route 07 0b 04, two empty slots and end of options", got)
 	}
 }
 
 func TestTCPPackets(t *testing.T) {
-	syn := packetsOf(t, "syn")[0][ipLen:]
+	syn := packetsOf(t, "syn")[0][pkt.IPLen:]
 	if len(syn) != tcpLen || syn[13] != tcpSYN || syn[12] != 0x50 {
 		t.Errorf("syn: %d bytes, flags %#x, offset %#x; want 20 bytes, SYN only, offset 5 words", len(syn), syn[13], syn[12])
 	}
@@ -148,7 +150,7 @@ func TestTCPPackets(t *testing.T) {
 	if s := binary.BigEndian.Uint32(syn[4:]); s != 0x01020304 {
 		t.Errorf("syn: seq %#x, want the one given", s)
 	}
-	ack := packetsOf(t, "ack")[0][ipLen:]
+	ack := packetsOf(t, "ack")[0][pkt.IPLen:]
 	if len(ack) != tcpLen+20 || ack[13] != tcpACK {
 		t.Errorf("ack: %d bytes, flags %#x; want 40 bytes, ACK only", len(ack), ack[13])
 	}
@@ -160,38 +162,38 @@ func TestTCPPackets(t *testing.T) {
 func TestGREPacket(t *testing.T) {
 	p := packetsOf(t, "gre")[0]
 	checkIPv4(t, p)
-	g := p[ipLen:]
+	g := p[pkt.IPLen:]
 	if p[9] != protoGRE || !bytes.Equal(g[:greLen], []byte{0, 0, 0x08, 0x00}) {
 		t.Fatalf("protocol %d, GRE header %x; want 47 and 00000800", p[9], g[:greLen])
 	}
 	inner := g[greLen:]
 	hl := checkIPv4(t, inner)
-	if hl != ipLen {
+	if hl != pkt.IPLen {
 		t.Errorf("inner header of %d bytes, want 20", hl)
 	}
 }
 
 func TestICMPErrorQuotesAValidHeader(t *testing.T) {
 	p := packetsOf(t, "icmperr")[0]
-	m := p[ipLen:]
+	m := p[pkt.IPLen:]
 	if m[0] != 3 || m[1] != 3 {
 		t.Fatalf("ICMP %d/%d, want 3/3", m[0], m[1])
 	}
 	q := m[icmpLen:]
-	if len(q) != ipLen+8 {
+	if len(q) != pkt.IPLen+8 {
 		t.Fatalf("quotes %d bytes, want a header and 8 bytes", len(q))
 	}
-	if fold(sum(q[:ipLen], 0)) != 0xffff {
-		t.Errorf("the quoted header's checksum is wrong: %x", q[:ipLen])
+	if pkt.Fold(pkt.Sum(q[:pkt.IPLen], 0)) != 0xffff {
+		t.Errorf("the quoted header's checksum is wrong: %x", q[:pkt.IPLen])
 	}
-	if q[9] != protoUDP || [4]byte(q[12:16]) != guestB || [4]byte(q[16:20]) != public {
-		t.Errorf("quoted header %x, want UDP from VM B's guest to 8.8.8.8", q[:ipLen])
+	if q[9] != pkt.ProtoUDP || [4]byte(q[12:16]) != guestB || [4]byte(q[16:20]) != public {
+		t.Errorf("quoted header %x, want UDP from VM B's guest to 8.8.8.8", q[:pkt.IPLen])
 	}
-	if sp, dp := binary.BigEndian.Uint16(q[ipLen:]), binary.BigEndian.Uint16(q[ipLen+2:]); sp != 40000 || dp != 53 {
+	if sp, dp := binary.BigEndian.Uint16(q[pkt.IPLen:]), binary.BigEndian.Uint16(q[pkt.IPLen+2:]); sp != 40000 || dp != 53 {
 		t.Errorf("quoted ports %d -> %d, want 40000 -> 53", sp, dp)
 	}
 	// The quoted UDP checksum is that of the whole datagram it came from.
-	checkL4(t, guestB, public, protoUDP, append(append([]byte(nil), q[ipLen:]...), payload...))
+	checkL4(t, guestB, public, pkt.ProtoUDP, append(append([]byte(nil), q[pkt.IPLen:]...), payload...))
 }
 
 func TestARPRequestBytes(t *testing.T) {
@@ -275,11 +277,11 @@ func TestNflogRecords(t *testing.T) {
 		pkt  []byte
 		want string
 	}{
-		{ipv4(guestA, public, protoTCP, 0, nil, tcp(guestA, public, 40001, 443, 1, 0, tcpSYN, nil)),
+		{pkt.IPv4(guestA, public, protoTCP, ipID, 0, nil, tcp(guestA, public, 40001, 443, 1, 0, tcpSYN, nil)),
 			"group 1 tcp 10.122.1.2:40001 -> 8.8.8.8:443"},
-		{ipv4(guestA, public, protoUDP, 0, nil, udp(guestA, public, 40002, 53, payload)),
+		{pkt.IPv4(guestA, public, pkt.ProtoUDP, ipID, 0, nil, pkt.UDP(guestA, public, 40002, 53, payload, true)),
 			"group 1 udp 10.122.1.2:40002 -> 8.8.8.8:53"},
-		{ipv4(guestA, guestB, protoICMP, 0, nil, echoRequest(1, 1, payload)),
+		{pkt.IPv4(guestA, guestB, protoICMP, ipID, 0, nil, echoRequest(1, 1, payload)),
 			"group 1 icmp 10.122.1.2 -> 10.122.2.2 type 8"},
 		{packetsOf(t, "gre")[0], "group 1 proto 47 10.122.1.2 -> 8.8.8.8"},
 		{packetsOf(t, "frags")[1], "group 1 proto 17 10.122.1.2 -> 8.8.8.8"},
@@ -330,7 +332,7 @@ func TestAckErrno(t *testing.T) {
 func TestEchoReplyAndUnreachable(t *testing.T) {
 	reply := echoRequest(0x4242, 1, payload)
 	reply[0] = icmpEchoReply
-	p := ipv4(public, guestA, protoICMP, 0, nil, reply)
+	p := pkt.IPv4(public, guestA, protoICMP, ipID, 0, nil, reply)
 	if !isEchoReply(p, public, 0x4242) {
 		t.Errorf("the echo reply was not seen")
 	}
@@ -341,13 +343,13 @@ func TestEchoReplyAndUnreachable(t *testing.T) {
 	// packet, as the Host's reject sends it.
 	gw := [4]byte{10, 122, 1, 1}
 	sent := packetsOf(t, "gre")[0]
-	m := append([]byte{3, 2, 0, 0, 0, 0, 0, 0}, sent[:ipLen+8]...)
-	binary.BigEndian.PutUint16(m[2:], ^fold(sum(m, 0)))
-	got, ok := unreachableFor(ipv4(gw, guestA, protoICMP, 0, nil, m), protoGRE, public)
+	m := append([]byte{3, 2, 0, 0, 0, 0, 0, 0}, sent[:pkt.IPLen+8]...)
+	binary.BigEndian.PutUint16(m[2:], ^pkt.Fold(pkt.Sum(m, 0)))
+	got, ok := unreachableFor(pkt.IPv4(gw, guestA, protoICMP, ipID, 0, nil, m), protoGRE, public)
 	if !ok || got != "icmp 3/2 from 10.122.1.1" {
 		t.Errorf("unreachableFor = %q, %v", got, ok)
 	}
-	if _, ok := unreachableFor(ipv4(gw, guestA, protoICMP, 0, nil, m), protoGRE, guestB); ok {
+	if _, ok := unreachableFor(pkt.IPv4(gw, guestA, protoICMP, ipID, 0, nil, m), protoGRE, guestB); ok {
 		t.Errorf("an error about another destination was taken")
 	}
 }

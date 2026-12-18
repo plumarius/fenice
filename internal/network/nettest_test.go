@@ -4,6 +4,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -20,20 +21,30 @@ var notInNetTest = map[string]string{
 	"frag_from_vm":       "#420: the oversized and UFO frames from the TAP",
 	"syn_on_established": "#420: the reconnect after the server resets a flow",
 	"icmp_redirect":      "#420: a redirect from the uplink that quotes a guest's flow",
+	"spoof_from_guest":   "a second layer: rp_filter=1 on tap0 drops a spoofed source first, in the routing step; net-test.sh checks the outcome and prints the counter",
+	"spoof_to_local":     "a second layer, as spoof_from_guest",
 }
 
 // A per-VM counter, such as vm3_rate. net-test.sh reads VM 1's.
 var perVM = regexp.MustCompile(`^vm[0-9]+_(.+)$`)
 
 // TestEveryDropHasANetTest: each drop counter of the templates is read by
-// a check of net-test.sh, through its helpers "counter fenice NAME" (the
+// a check (a line that starts with "check") of net-test.sh, through its helpers "counter fenice NAME" (the
 // root table) or "ns_counter N NAME" (a VM namespace's table), or it is
 // in notInNetTest. So a new drop rule cannot go in without a test or a
 // written reason, and an entry of notInNetTest goes when its check comes.
 func TestEveryDropHasANetTest(t *testing.T) {
-	script, err := os.ReadFile(netTestScript)
+	raw, err := os.ReadFile(netTestScript)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Only a check counts: an info line that prints a counter tests
+	// nothing. A check may go on over lines ending in a backslash.
+	var checks []byte
+	for _, l := range strings.Split(strings.ReplaceAll(string(raw), "\\\n", " "), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "check ") {
+			checks = append(checks, l+"\n"...)
+		}
 	}
 	var names []string
 	for _, text := range rendered(t) {
@@ -55,7 +66,7 @@ func TestEveryDropHasANetTest(t *testing.T) {
 			read = "vm1_" + regexp.QuoteMeta(m[1])
 		}
 		seen[name] = true
-		tested := regexp.MustCompile(`(counter fenice|ns_counter [0-9]+) ` + read + `\b`).Match(script)
+		tested := regexp.MustCompile(`(counter fenice|ns_counter [0-9]+) ` + read + `\b`).Match(checks)
 		reason, excused := notInNetTest[name]
 		switch {
 		case tested && excused:

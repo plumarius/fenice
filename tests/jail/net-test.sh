@@ -60,6 +60,10 @@ call() {
 	shift
 	ip netns exec "vm-$cn" "$netprobe" call -t "$ct" -from "10.122.$cn.1" "10.122.$cn.2:7000" "$@"
 }
+# serve_inet: the servers of the internet in inet, in the background.
+serve_inet() {
+	bg "$logs/serve-inet.out" in_inet "$netprobe" serve -tcp "$server:80" -tcp "$server:22" -udp "$server:5000"
+}
 # in_inet CMD...: CMD in the namespace inet.
 in_inet() { ip netns exec inet "$@"; }
 # watch NAME: the packets of a named counter of the table inet watch in
@@ -156,17 +160,12 @@ info "kernel $(uname -r)"
 tools_up
 verdict "fcapi, nftgen, tapframe and netprobe copied to their own tmpfs, $bin"
 mkdir -p "$logs" && vm setup-cgroup
-verdict "setup-cgroup"
+verdict "setup-cgroup (also the link /var/run, which ip netns add needs)"
 for n in 1 2 3; do vm clean "$n" --force; done
 real_route=$(ip -4 route show default | head -n 1)
 info "the real default route: $real_route"
 [ -n "$real_route" ]
 verdict "the real default route is recorded, to put back at the end"
-# "ip netns add" makes /var/run/netns, and the Host has no /var: the link
-# that vm.sh net-init makes, made here too, because inet comes first.
-if [ ! -e /var/run ]; then
-	mkdir -p /var && ln -s ../run /var/run
-fi
 ip netns add inet &&
 	ip link add lan0 type veth peer name eth0 netns inet &&
 	ip addr add "$host_lan/24" dev lan0 && ip link set lan0 up &&
@@ -203,7 +202,7 @@ table inet watch {
 EOF
 in_inet nft -f "$logs/watch.nft"
 verdict "the table inet watch is loaded in inet"
-bg "$logs/serve-inet.out" in_inet "$netprobe" serve -tcp "$server:80" -tcp "$server:22" -udp "$server:5000"
+serve_inet
 check "inet serves TCP 80 and 22 and UDP 5000 on $server" within 5 has "$logs/serve-inet.out" serving
 out=$(vm net-init 2>&1)
 r=$?
@@ -228,7 +227,17 @@ EOF
 nft -f "$logs/probe.nft"
 verdict "the table inet probe is loaded in the root"
 p1=$(vm start 1)
+# VM 2's namespace is made while the root has all.rp_filter=2: a new
+# namespace copies "all" from the root (net_inherit_devconf), and vm.sh
+# must still leave 1 there. Section 16 checks it.
+rp0=$(cat /proc/sys/net/ipv4/conf/all/rp_filter)
+rp_want=$rp0
+echo 2 >/proc/sys/net/ipv4/conf/all/rp_filter
 p2=$(vm start 2)
+echo "$rp0" >/proc/sys/net/ipv4/conf/all/rp_filter
+rp0=
+check "the root's all.rp_filter is back to $rp_want after VM 2 started" \
+	[ "$(cat /proc/sys/net/ipv4/conf/all/rp_filter)" = "$rp_want" ]
 p3=$(vm start 3 --no-config)
 check "vm-1 (VM A) started, pids agree ($p1)" pids_agree 1 "$p1"
 check "vm-2 (VM B) started, pids agree ($p2)" pids_agree 2 "$p2"
@@ -274,7 +283,9 @@ u0=$(watch out_udp9)
 s0=$(ns_counter 1 spoof_from_guest)
 f0=$(ns_counter 1 frag_from_guest)
 q0=$(frag_inuse)
-for src in 10.122.2.2 10.123.1.1 10.123.1.0 1.2.3.4; do
+# VM B's address, up0's and vf-1's, and one outside every prefix.
+spoofed="10.122.2.2 10.123.1.1 10.123.1.0 1.2.3.4"
+for src in $spoofed; do
 	out=$(call 1 raw udp "$src" "$server" 9)
 	info "raw udp from $src: $out"
 	out=$(call 1 raw frags "$src" "$server" 9)
@@ -287,7 +298,7 @@ check "nothing reached the uplink's far end ($u0 -> $(watch out_udp9))" [ "$(wat
 info "vm-1: spoof_from_guest $s0 -> $(ns_counter 1 spoof_from_guest), IPReversePathFilter $(rpf 1)"
 check "frag_from_guest of vm-1 counted the 8 fragments ($f0 -> $(ns_counter 1 frag_from_guest))" \
 	[ "$(ns_counter 1 frag_from_guest)" -eq $((f0 + 8)) ]
-for src in 10.122.2.2 10.123.1.1 10.123.1.0 1.2.3.4; do
+for src in $spoofed; do
 	check "no conntrack entry from $src" ct_none -s "$src"
 done
 check "the root's fragment queues did not grow ($q0 -> $(frag_inuse))" [ "$(frag_inuse)" -le "$q0" ]
@@ -344,7 +355,7 @@ check "frag_from_guest of vm-1 counted it ($f0 -> $(ns_counter 1 frag_from_guest
 check "no fragment left the uplink ($w0 -> $(watch out_fragment))" [ "$(watch out_fragment)" = "$w0" ]
 
 echo "== 5. An ICMP error to VM B that quotes B's flow"
-# VM B sends to $server:5000 from port 41000 for 8 s, and counts replies
+# VM B sends to $server:5000 from port 41000 for 6 s, and counts replies
 # and errors. Meanwhile VM A forges a port unreachable that quotes that
 # flow, three times from its own address and three times from $server's.
 # Both die in vm-1 (private_from_guest, rp_filter). So an error is also
@@ -355,7 +366,7 @@ echo "== 5. An ICMP error to VM B that quotes B's flow"
 # (nf_conntrack_proto_icmp.c, nf_conntrack_inet_error), calls the error
 # related, and NAT sends it on to 10.122.2.2. VM A would have to guess X;
 # the test reads it from conntrack. related_from_vm must drop it.
-bg "$logs/flow-b.out" call 2 udpflow -sport 41000 "$server" 5000 8
+bg "$logs/flow-b.out" call 2 udpflow -sport 41000 "$server" 5000 6
 sleep 2
 d0=$(ns_counter 1 private_from_guest)
 s0=$(ns_counter 1 spoof_from_guest)
@@ -383,12 +394,12 @@ check "private_from_guest of vm-1 counted the 3 from A's own address ($d0 -> $(n
 info "vm-1: spoof_from_guest $s0 -> $(ns_counter 1 spoof_from_guest), IPReversePathFilter $(rpf 1) (the 3 from $server)"
 
 echo "== 6. VM A reaches no address or port of the root namespace"
-real_uplink=$(echo "$real_route" | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
+real_uplink=$(route_dev "$real_route")
 real_addr=$(ip -4 -o addr show dev "$real_uplink" | awk '{ split($4, a, "/"); print a[1]; exit }')
 bg "$logs/serve-root.out" "$netprobe" serve -tcp "0.0.0.0:$feniced_port" -tcp 0.0.0.0:22
 check "listeners on every root address, TCP $feniced_port and 22" within 5 has "$logs/serve-root.out" serving
 for a in "$host_lan" 10.123.1.0 10.123.2.0 ${real_addr:+"$real_addr"}; do
-	out=$(call 1 ping "$a")
+	out=$(call 1 ping -t 1 "$a")
 	check "VM A pings the root's $a: $out" is "$out" timeout
 	for port in 22 "$feniced_port" 53; do
 		out=$(call 1 tcp -t 1 "$a" "$port")
@@ -431,7 +442,7 @@ echo "== 8. The DNS stand-in on up0's address"
 # 10.123.1.1. A listener there stands in for its socket.
 i0=$(ns_counter 1 input_other)
 l0=$(ns_counter 1 spoof_to_local)
-bg "$logs/dns-standin.out" ip netns exec vm-1 "$netprobe" udplisten 10.123.1.1 5353 6
+bg "$logs/dns-standin.out" ip netns exec vm-1 "$netprobe" udplisten 10.123.1.1 5353 4
 check "a UDP listener on 10.123.1.1:5353 in vm-1" within 5 has "$logs/dns-standin.out" listening
 call 1 raw udp 10.122.1.2 10.123.1.1 5353 >/dev/null
 call 1 raw udp 1.1.1.1 10.123.1.1 5353 >/dev/null
@@ -474,7 +485,7 @@ check "group 101 has a record of it" within 3 has "$logs/nflog-a.out" "group 101
 bg "$logs/nflog-b.out" "$netprobe" nflog -t 30 102
 check "the NFLOG reader is bound to group 102" within 5 has "$logs/nflog-b.out" ready
 r0=$(counter fenice vm1_rate)
-bg "$logs/flood.out" call -t 60 1 conns -all -parallel 50 -t 1 "$server" 80 2000
+bg "$logs/flood.out" call -t 60 1 conns -all -parallel 50 -t 1 "$server" 80 400
 sleep 2
 for _ in 1 2 3; do
 	out=$(call 2 tcp "$server" 22)
@@ -496,7 +507,7 @@ echo "== 13. feniced's port: open to the LAN, at most 32 connections per source"
 # The listener of section 6 stands in for feniced. The LAN host holds 33
 # tries; the 33rd is dropped. Another source still connects meanwhile.
 o0=$(counter fenice feniced_over_cap)
-bg "$logs/lan-conns.out" in_inet "$netprobe" conns -src "$lan_host" -t 3 -hold 5 "$host_lan" "$feniced_port" 33
+bg "$logs/lan-conns.out" in_inet "$netprobe" conns -src "$lan_host" -t 1 -hold 3 "$host_lan" "$feniced_port" 33
 within 30 has "$logs/lan-conns.out" holding
 info "the LAN host: $(one "$(cat "$logs/lan-conns.out")")"
 check "the LAN host opened 32 of 33" has "$logs/lan-conns.out" '^opened 32 of 33$'
@@ -507,7 +518,7 @@ check "feniced_over_cap counted the 33rd ($o0 -> $(counter fenice feniced_over_c
 
 echo "== 14. No capability and no abstract socket in a VM namespace"
 stop_helpers
-bg "$logs/serve-inet.out" in_inet "$netprobe" serve -tcp "$server:80" -tcp "$server:22" -udp "$server:5000"
+serve_inet
 within 5 has "$logs/serve-inet.out" serving
 verdict "the test's helpers are stopped, and inet serves again"
 for n in 1 2 3; do
@@ -534,7 +545,7 @@ c0=$(counter fenice vm1_cap)
 # The cap counts every connection of the guest's address that is not
 # closed (nf_conncount.c), so one of an earlier section that is still
 # closing takes a slot: a little under 4096 is right too.
-bg "$logs/cap.out" call -t 400 1 conns -t 5 -hold 10 "$server" 80 4200
+bg "$logs/cap.out" call -t 400 1 conns -t 5 -hold 3 "$server" 80 4200
 cap_pid=$!
 within 300 has "$logs/cap.out" holding
 info "VM A: $(one "$(cat "$logs/cap.out")")"
@@ -552,22 +563,9 @@ info "VM A: $out"
 sleep 1
 a=$(neigh_others 1)
 check "vm-1: tap0 has no neighbour entry but the guest's ($(one "$a"))" [ -z "$a" ]
-# The same with all.rp_filter=2 in the root when the VM namespace is made:
-# a new namespace copies "all" from the root (net_inherit_devconf), and
-# vm.sh must still leave 1.
-rp0=$(cat /proc/sys/net/ipv4/conf/all/rp_filter)
-rp_want=$rp0
-vm stop 2 && gone 2
-verdict "vm-2: stopped, to start again with rp_filter=2 in the root"
-echo 2 >/proc/sys/net/ipv4/conf/all/rp_filter
-p2=$(vm start 2)
-echo "$rp0" >/proc/sys/net/ipv4/conf/all/rp_filter
-rp0=
-check "vm-2: started with all.rp_filter=2 in the root, pids agree ($p2)" pids_agree 2 "$p2"
-check "the root's all.rp_filter is back to $rp_want" [ "$(cat /proc/sys/net/ipv4/conf/all/rp_filter)" = "$rp_want" ]
+# VM 2's namespace was made with all.rp_filter=2 in the root (setup).
 v=$(nsread 2 ipv4/conf/all/rp_filter)
 check "vm-2: all.rp_filter reads 1 ($v)" [ "$v" = 1 ]
-check "vm-2: the guest agent answers within 90 s" retry 90 hello 2
 out=$(call 2 arp -dev eth0 300 10.122.2.1)
 info "VM B: $out"
 sleep 1

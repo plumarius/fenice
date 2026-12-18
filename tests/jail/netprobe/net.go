@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"math/rand/v2"
 	"net"
 	"net/netip"
 	"os"
@@ -14,12 +13,9 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
-)
 
-// randUint32 returns a random TCP sequence or acknowledgment number.
-func randUint32() uint32 {
-	return rand.Uint32()
-}
+	"github.com/plumarius/fenice/tests/jail/internal/pkt"
+)
 
 // dialer returns a dialer with timeout t that binds src, port 0, when src
 // is valid. The net package does not set SO_REUSEADDR on a socket it
@@ -68,7 +64,7 @@ func connectOutcome(err error) (string, error) {
 		case syscall.ETIMEDOUT:
 			return "timeout", nil
 		}
-		return "error " + errnoName(e), nil
+		return "error " + pkt.ErrnoName(e), nil
 	}
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
@@ -89,9 +85,14 @@ type connsOpts struct {
 }
 
 // conns opens up to o.n connections, o.parallel at a time, prints what
-// happened, keeps the open ones for o.hold seconds, and closes them.
+// happened, keeps the open ones for o.hold seconds or until ctx ends, and
+// closes them. When a dial fails and o.all is not set, or a local step
+// fails, the dials the other workers have under way are cancelled, and
+// their results are not counted.
 func conns(ctx context.Context, o connsOpts, out io.Writer) error {
 	d := dialer(o.src, 0, seconds(o.timeout))
+	dctx, cancelDials := context.WithCancel(ctx)
+	defer cancelDials()
 	var (
 		mu    sync.Mutex
 		open  []net.Conn
@@ -109,19 +110,26 @@ func conns(ctx context.Context, o connsOpts, out io.Writer) error {
 	for range o.parallel {
 		wg.Go(func() {
 			for !stop.Load() && next.Add(1) <= int64(o.n) {
-				c, err := d.DialContext(ctx, "tcp4", o.dst.String())
+				c, err := d.DialContext(dctx, "tcp4", o.dst.String())
+				if err != nil && dctx.Err() != nil && ctx.Err() == nil {
+					return // cancelled here, after another worker's failure
+				}
 				res, err := connectOutcome(err)
 				mu.Lock()
 				switch {
 				case err != nil:
-					local = cmp(local, err)
+					if local == nil {
+						local = err
+					}
 					stop.Store(true)
+					cancelDials()
 				case res == "connected":
 					open = append(open, c)
 				default:
 					fails[res]++
 					if !o.all {
 						stop.Store(true)
+						cancelDials()
 					}
 				}
 				mu.Unlock()
@@ -155,14 +163,6 @@ func conns(ctx context.Context, o connsOpts, out io.Writer) error {
 		}
 	}
 	return nil
-}
-
-// cmp returns the first error of the two that is not nil.
-func cmp(a, b error) error {
-	if a != nil {
-		return a
-	}
-	return b
 }
 
 // udpFlow sends a datagram from src to dst every interval for d, and
@@ -205,6 +205,8 @@ func udpFlow(src, dst netip.AddrPort, interval, d time.Duration) (int64, int64, 
 	}()
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	last := time.NewTimer(time.Until(end))
+	defer last.Stop()
 	for time.Now().Before(end) {
 		if _, err := c.Write(payload); err != nil {
 			var e syscall.Errno
@@ -215,7 +217,7 @@ func udpFlow(src, dst netip.AddrPort, interval, d time.Duration) (int64, int64, 
 		}
 		select {
 		case <-t.C:
-		case <-time.After(time.Until(end)):
+		case <-last.C:
 		}
 	}
 	<-done
@@ -252,36 +254,30 @@ func udpListen(a netip.AddrPort, d time.Duration, out io.Writer) error {
 // serve accepts and holds TCP connections on tcps and echoes datagrams on
 // udps until ctx ends. Each connection has its own goroutine, so many
 // thousands at once work; the backlog is net.Listen's, which the kernel
-// caps at net.core.somaxconn.
+// caps at net.core.somaxconn. When serve returns, it closes its sockets
+// and the connections it holds.
 func serve(ctx context.Context, tcps, udps []netip.AddrPort, out io.Writer) error {
-	var closers []io.Closer
+	held := &connSet{m: map[net.Conn]struct{}{}}
+	closers := []io.Closer{held}
 	defer func() {
 		for _, c := range closers {
 			_ = c.Close()
 		}
 	}()
-	var lns []net.Listener
 	for _, a := range tcps {
 		ln, err := net.Listen("tcp4", a.String())
 		if err != nil {
 			return err
 		}
 		closers = append(closers, ln)
-		lns = append(lns, ln)
+		go acceptLoop(ln, held.hold)
 	}
-	var pcs []*net.UDPConn
 	for _, a := range udps {
 		pc, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(a))
 		if err != nil {
 			return err
 		}
 		closers = append(closers, pc)
-		pcs = append(pcs, pc)
-	}
-	for _, ln := range lns {
-		go accept(ln)
-	}
-	for _, pc := range pcs {
 		go echo(pc)
 	}
 	say(out, "serving\n")
@@ -289,10 +285,10 @@ func serve(ctx context.Context, tcps, udps []netip.AddrPort, out io.Writer) erro
 	return nil
 }
 
-// accept accepts connections on ln until it is closed, and holds each
-// until the peer closes it. A failed accept, such as EMFILE, is tried
-// again a little later.
-func accept(ln net.Listener) {
+// acceptLoop accepts connections on ln until it is closed, and runs
+// handle on each in a goroutine of its own. A failed accept, such as
+// EMFILE, is tried again a little later.
+func acceptLoop(ln net.Listener, handle func(net.Conn)) {
 	for {
 		c, err := ln.Accept()
 		if errors.Is(err, net.ErrClosed) {
@@ -302,11 +298,44 @@ func accept(ln net.Listener) {
 			time.Sleep(10 * time.Millisecond)
 			continue
 		}
-		go func() {
-			_, _ = io.Copy(io.Discard, c)
-			_ = c.Close()
-		}()
+		go handle(c)
 	}
+}
+
+// connSet is the set of connections serve holds. Once it is closed, it
+// closes each connection it is given at once, so a connection accepted
+// while serve returns is not left open.
+type connSet struct {
+	mu     sync.Mutex
+	m      map[net.Conn]struct{}
+	closed bool
+}
+
+// hold keeps c until the peer closes it or the set is closed.
+func (s *connSet) hold(c net.Conn) {
+	defer func() { _ = c.Close() }()
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.m[c] = struct{}{}
+	s.mu.Unlock()
+	_, _ = io.Copy(io.Discard, c)
+	s.mu.Lock()
+	delete(s.m, c)
+	s.mu.Unlock()
+}
+
+// Close closes every connection in the set.
+func (s *connSet) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	for c := range s.m {
+		_ = c.Close()
+	}
+	return nil
 }
 
 // echo sends every datagram on pc back to its sender, until pc is

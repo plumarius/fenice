@@ -98,6 +98,39 @@ for n in 3 $(seq 21 40); do
 	truncate -s 4M "$tree/disks/vm-$n.ext4"
 done
 
+# put DISK SRC DEST MODE: writes the file SRC to DEST in the ext4 image
+# DISK, root's, with MODE (such as 0755). debugfs -f exits 0 even when a
+# command fails (lab-verification.md section 12), so it reads the
+# content, the mode and the owner back.
+put() {
+	pd=$1
+	ps=$2
+	pt=$3
+	pm=$4
+	pn=${pt##*/}
+	printf 'cd %s\nwrite %s %s\nsif %s mode 0100%s\nsif %s uid 0\nsif %s gid 0\n' \
+		"${pt%/*}" "$ps" "$pn" "$pn" "${pm#0}" "$pn" "$pn" >"$out/put.cmd"
+	/usr/sbin/debugfs -w -f "$out/put.cmd" "$pd" >/dev/null 2>&1
+	st=$(/usr/sbin/debugfs -R "stat $pt" "$pd" 2>/dev/null)
+	if ! { /usr/sbin/debugfs -R "cat $pt" "$pd" 2>/dev/null | cmp -s - "$ps" &&
+		echo "$st" | grep -q "Mode:  $pm" && echo "$st" | grep -q 'User:     0   Group:     0'; }; then
+		echo "stage: writing $pt into $(basename "$pd") failed: its content, mode $pm or owner root is wrong" >&2
+		exit 1
+	fi
+}
+
+# enable_unit DISK UNIT: the link that systemctl enable makes for a unit
+# of multi-user.target, read back.
+enable_unit() {
+	pl=/etc/systemd/system/multi-user.target.wants/$2
+	echo "symlink $pl /etc/systemd/system/$2" >"$out/put.cmd"
+	/usr/sbin/debugfs -w -f "$out/put.cmd" "$1" >/dev/null 2>&1
+	/usr/sbin/debugfs -R "stat $pl" "$1" 2>/dev/null | grep -q "Fast link dest: \"/etc/systemd/system/$2\"" || {
+		echo "stage: the link that enables $2 in $(basename "$1") is missing" >&2
+		exit 1
+	}
+}
+
 # The check, as a script and a unit, enabled by the link that
 # systemctl enable would make.
 cat >"$out/fenice-check" <<'EOF'
@@ -120,139 +153,38 @@ ExecStart=/usr/local/sbin/fenice-check
 [Install]
 WantedBy=multi-user.target
 EOF
-cat >"$out/debugfs.cmd" <<EOF
-cd /usr/local/sbin
-write $out/fenice-check fenice-check
-sif fenice-check mode 0100755
-sif fenice-check uid 0
-sif fenice-check gid 0
-cd /etc/systemd/system
-write $out/fenice-check.service fenice-check.service
-sif fenice-check.service mode 0100644
-sif fenice-check.service uid 0
-sif fenice-check.service gid 0
-symlink /etc/systemd/system/multi-user.target.wants/fenice-check.service /etc/systemd/system/fenice-check.service
-EOF
-/usr/sbin/debugfs -w -f "$out/debugfs.cmd" "$tree/disks/vm-1.ext4" >/dev/null
-# debugfs -f exits 0 even when a command fails (lab-verification.md
-# section 12), so read the files back.
-/usr/sbin/debugfs -R 'cat /usr/local/sbin/fenice-check' "$tree/disks/vm-1.ext4" 2>/dev/null |
-	cmp -s - "$out/fenice-check" || {
-	echo "stage: writing fenice-check into vm-1.ext4 failed" >&2
-	exit 1
-}
-/usr/sbin/debugfs -R 'cat /etc/systemd/system/fenice-check.service' "$tree/disks/vm-1.ext4" 2>/dev/null |
-	cmp -s - "$out/fenice-check.service" || {
-	echo "stage: writing fenice-check.service into vm-1.ext4 failed" >&2
-	exit 1
-}
-/usr/sbin/debugfs -R 'stat /usr/local/sbin/fenice-check' "$tree/disks/vm-1.ext4" 2>/dev/null |
-	grep -q 'Mode:  0755' || {
-	echo "stage: fenice-check in vm-1.ext4 is not mode 0755" >&2
-	exit 1
-}
-/usr/sbin/debugfs -R 'stat /etc/systemd/system/multi-user.target.wants/fenice-check.service' \
-	"$tree/disks/vm-1.ext4" 2>/dev/null | grep -q 'Fast link dest: "/etc/systemd/system/fenice-check.service"' || {
-	echo "stage: the link that enables fenice-check.service is missing" >&2
-	exit 1
-}
+put "$tree/disks/vm-1.ext4" "$out/fenice-check" /usr/local/sbin/fenice-check 0755
+put "$tree/disks/vm-1.ext4" "$out/fenice-check.service" /etc/systemd/system/fenice-check.service 0644
+enable_unit "$tree/disks/vm-1.ext4" fenice-check.service
 
 # The SSH host key of both guests (test only, #170 replaces it), root's,
 # with the modes ssh-keygen gives. The guest image masks
 # sshd-keygen.service, so nothing makes another one.
 ssh-keygen -q -t ed25519 -N '' -C fenice-jail-test -f "$out/ssh_host_ed25519_key"
-cat >"$out/hostkey.cmd" <<EOF
-cd /etc/ssh
-write $out/ssh_host_ed25519_key ssh_host_ed25519_key
-sif ssh_host_ed25519_key mode 0100600
-sif ssh_host_ed25519_key uid 0
-sif ssh_host_ed25519_key gid 0
-write $out/ssh_host_ed25519_key.pub ssh_host_ed25519_key.pub
-sif ssh_host_ed25519_key.pub mode 0100644
-sif ssh_host_ed25519_key.pub uid 0
-sif ssh_host_ed25519_key.pub gid 0
-EOF
 for n in 1 2; do
-	d=$tree/disks/vm-$n.ext4
-	/usr/sbin/debugfs -w -f "$out/hostkey.cmd" "$d" >/dev/null
-	# debugfs -f exits 0 even when a command fails: read both files back.
-	for f in ssh_host_ed25519_key:0600 ssh_host_ed25519_key.pub:0644; do
-		name=${f%:*}
-		mode=${f#*:}
-		/usr/sbin/debugfs -R "cat /etc/ssh/$name" "$d" 2>/dev/null | cmp -s - "$out/$name" || {
-			echo "stage: writing /etc/ssh/$name into vm-$n.ext4 failed" >&2
-			exit 1
-		}
-		/usr/sbin/debugfs -R "stat /etc/ssh/$name" "$d" 2>/dev/null |
-			grep -q "Mode:  $mode" || {
-			echo "stage: /etc/ssh/$name in vm-$n.ext4 is not mode $mode" >&2
-			exit 1
-		}
-		/usr/sbin/debugfs -R "stat /etc/ssh/$name" "$d" 2>/dev/null |
-			grep -q 'User:     0   Group:     0' || {
-			echo "stage: /etc/ssh/$name in vm-$n.ext4 is not root's" >&2
-			exit 1
-		}
-	done
+	put "$tree/disks/vm-$n.ext4" "$out/ssh_host_ed25519_key" /etc/ssh/ssh_host_ed25519_key 0600
+	put "$tree/disks/vm-$n.ext4" "$out/ssh_host_ed25519_key.pub" /etc/ssh/ssh_host_ed25519_key.pub 0644
 done
 
-# The network test agent (test only, #316) in both guests. The unit is
-# enabled by the link that systemctl enable would make. LimitNOFILE: the
+# The network test agent (test only, #316) in both guests, on its
+# default port 7000. LimitNOFILE: the
 # cap check of net-test.sh opens more than 4096 connections.
-cat >"$out/netprobe.service" <<'EOF2'
+cat >"$out/netprobe.service" <<'EOF'
 [Unit]
 Description=fenice network test agent (test only, #316)
 
 [Service]
-ExecStart=/usr/local/sbin/netprobe agent -listen 0.0.0.0:7000
+ExecStart=/usr/local/sbin/netprobe agent
 LimitNOFILE=65536
 
 [Install]
 WantedBy=multi-user.target
-EOF2
-cat >"$out/agent.cmd" <<EOF2
-cd /usr/local/sbin
-write $bin/netprobe-linux-amd64 netprobe
-sif netprobe mode 0100755
-sif netprobe uid 0
-sif netprobe gid 0
-cd /etc/systemd/system
-write $out/netprobe.service netprobe.service
-sif netprobe.service mode 0100644
-sif netprobe.service uid 0
-sif netprobe.service gid 0
-symlink /etc/systemd/system/multi-user.target.wants/netprobe.service /etc/systemd/system/netprobe.service
-EOF2
+EOF
+# systemd runs both as root, so both must be root's.
 for n in 1 2; do
-	d=$tree/disks/vm-$n.ext4
-	/usr/sbin/debugfs -w -f "$out/agent.cmd" "$d" >/dev/null
-	# debugfs -f exits 0 even when a command fails: read everything back.
-	/usr/sbin/debugfs -R 'cat /usr/local/sbin/netprobe' "$d" 2>/dev/null |
-		cmp -s - "$bin/netprobe-linux-amd64" || {
-		echo "stage: writing netprobe into vm-$n.ext4 failed" >&2
-		exit 1
-	}
-	/usr/sbin/debugfs -R 'stat /usr/local/sbin/netprobe' "$d" 2>/dev/null | grep -q 'Mode:  0755' || {
-		echo "stage: netprobe in vm-$n.ext4 is not mode 0755" >&2
-		exit 1
-	}
-	# systemd runs both as root: another owner could replace them.
-	for f in /usr/local/sbin/netprobe /etc/systemd/system/netprobe.service; do
-		/usr/sbin/debugfs -R "stat $f" "$d" 2>/dev/null | grep -q 'User:     0   Group:     0' || {
-			echo "stage: $f in vm-$n.ext4 is not root's" >&2
-			exit 1
-		}
-	done
-	/usr/sbin/debugfs -R 'cat /etc/systemd/system/netprobe.service' "$d" 2>/dev/null |
-		cmp -s - "$out/netprobe.service" || {
-		echo "stage: writing netprobe.service into vm-$n.ext4 failed" >&2
-		exit 1
-	}
-	/usr/sbin/debugfs -R 'stat /etc/systemd/system/multi-user.target.wants/netprobe.service' "$d" 2>/dev/null |
-		grep -q 'Fast link dest: "/etc/systemd/system/netprobe.service"' || {
-		echo "stage: the link that enables netprobe.service in vm-$n.ext4 is missing" >&2
-		exit 1
-	}
+	put "$tree/disks/vm-$n.ext4" "$bin/netprobe-linux-amd64" /usr/local/sbin/netprobe 0755
+	put "$tree/disks/vm-$n.ext4" "$out/netprobe.service" /etc/systemd/system/netprobe.service 0644
+	enable_unit "$tree/disks/vm-$n.ext4" netprobe.service
 done
 
 # 3 GiB: the two guest disks use about 330 MiB each, and the rest leaves

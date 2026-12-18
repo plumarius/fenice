@@ -47,32 +47,36 @@ func agentOn(ctx context.Context, ln net.Listener) error {
 		<-ctx.Done()
 		_ = ln.Close()
 	}()
-	for {
-		c, err := ln.Accept()
-		if errors.Is(err, net.ErrClosed) {
-			return nil
-		}
-		if err != nil {
-			time.Sleep(10 * time.Millisecond)
-			continue
-		}
-		go answer(ctx, c)
-	}
+	acceptLoop(ln, func(c net.Conn) { answer(ctx, c) })
+	return nil
 }
 
 // answer reads one command line from c, runs the command with c as its
 // stdout and stderr, and ends with its exit status. The command runs in
 // this process, from the fixed list of dispatch; no shell sees the line.
+//
+// The command gets a context of its own, which ends when ctx ends or when
+// the caller closes c. call sends nothing after the line, so the next
+// read on c returns only on EOF or an error: then a call that is killed
+// stops its command at once, such as conns -hold, and frees its sockets.
 func answer(ctx context.Context, c net.Conn) {
 	defer func() { _ = c.Close() }()
 	_ = c.SetReadDeadline(time.Now().Add(lineWait))
-	line, err := bufio.NewReaderSize(c, maxLine).ReadSlice('\n')
+	r := bufio.NewReaderSize(c, maxLine)
+	line, err := r.ReadSlice('\n')
 	if err != nil {
 		say(c, "netprobe: no command line within %d bytes and %v: %v\nnetprobe-status 2\n", maxLine, lineWait, err)
 		return
 	}
+	args := strings.Fields(string(line))
 	_ = c.SetReadDeadline(time.Time{})
-	status := dispatch(ctx, strings.Fields(string(line)), c, c, true)
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		defer cancel()
+		_, _ = io.Copy(io.Discard, r)
+	}()
+	status := dispatch(cctx, args, c, c, true)
 	say(c, "netprobe-status %d\n", status)
 }
 
