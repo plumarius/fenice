@@ -40,9 +40,7 @@
 // try is that child, and not for direct use: FILTER is a filter file or
 // "none", NAME a name of the table. It prints "armed" just before it loads
 // the filter, then makes the call and ends with exit_group(errno), 0 when
-// the call returned no error. Exit status 120 means that
-// prctl(PR_SET_NO_NEW_PRIVS) failed and 121 that seccomp() failed; no call
-// of the table ends with errno 120 or 121.
+// the call returned no error.
 //
 // Every subcommand but try prints lines in the format of tests/jail/lib.sh,
 // "PASS: ...", "FAIL: ..." and "INFO: ...". Exit status: 0 when no FAIL line
@@ -54,13 +52,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"regexp"
 	"strconv"
-	"syscall"
-
-	"github.com/plumarius/fenice/tests/jail/internal/pkt"
 )
 
 const usage = `usage: posture root PID DIR | fds PID DIR | cookie PID | seccomp -uid U -gid G DIR | try -uid U -gid G FILTER NAME
@@ -125,12 +119,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		say(stderr, "posture: %v\n%s", err, usage)
 		return 2
 	}
-	return r.status()
+	if r.failed {
+		return 1
+	}
+	return 0
 }
 
 func parsePID(s string) (int, error) {
 	pid, err := strconv.Atoi(s)
-	if err != nil || pid <= 0 {
+	if err != nil {
 		return 0, fmt.Errorf("%q is not a pid", s)
 	}
 	return pid, nil
@@ -146,10 +143,10 @@ func parseIDs(cmd string, args []string) (uid, gid int, rest []string, err error
 	if err := fs.Parse(args); err != nil {
 		return 0, 0, nil, err
 	}
-	// 0 is root, and the kernel reads 4294967295, (uid_t)-1, as "leave
-	// this id as it is", so either would keep the child root.
-	if *u <= 0 || *g <= 0 || *u >= math.MaxUint32 || *g >= math.MaxUint32 {
-		return 0, 0, nil, errors.New("give -uid and -gid, each from 1 to 4294967294")
+	// 0 would keep the child root. creds.Drop reads the ids back, so a
+	// value the kernel takes as "no change" fails there.
+	if *u == 0 || *g == 0 {
+		return 0, 0, nil, errors.New("give -uid and -gid, neither of them 0")
 	}
 	return *u, *g, fs.Args(), nil
 }
@@ -169,13 +166,6 @@ func (r *report) fail(format string, a ...any) {
 }
 
 func (r *report) info(format string, a ...any) { say(r.w, "INFO: "+format+"\n", a...) }
-
-func (r *report) status() int {
-	if r.failed {
-		return 1
-	}
-	return 0
-}
 
 // devIno is a file's device and inode, which name it on the Host. Two
 // tmpfs instances can number their inodes alike, so the device counts too.
@@ -206,19 +196,6 @@ func classifyFD(num int, link string, isSock bool, inJail bool) (string, bool) {
 		return "a socket", true
 	}
 	return "", false
-}
-
-// cookieText is the INFO text of one thread's PR_SCHED_CORE_GET: the
-// cookie, or the errno. ENODEV is the kernel's answer when the Host has no
-// SMT, or has it turned off (lab-verification.md section 7).
-func cookieText(cookie uint64, e syscall.Errno) string {
-	switch e {
-	case 0:
-		return fmt.Sprintf("core scheduling cookie %#x", cookie)
-	case syscall.ENODEV:
-		return "core scheduling not available (ENODEV: no SMT)"
-	}
-	return "PR_SCHED_CORE_GET failed: " + pkt.ErrnoName(e)
 }
 
 // say prints to the terminal; there is nothing to do when that fails.

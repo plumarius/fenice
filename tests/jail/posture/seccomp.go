@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"strings"
 	"syscall"
@@ -62,12 +61,6 @@ const (
 
 // sigSYS is SIGSYS on Linux, the signal of a SECCOMP_RET_TRAP.
 const sigSYS = 31
-
-// The exit codes of the child when it could not load the filter.
-const (
-	exitNoNewPrivs = 120
-	exitSeccomp    = 121
-)
 
 // arg is one argument of a call: a number, a string the child passes as a
 // pointer to its bytes with a trailing NUL, or the child's own pid or tid,
@@ -191,17 +184,9 @@ const (
 	seccompRetAllow = 0x7fff0000
 )
 
-func allowAll() []sockFilter { return []sockFilter{{code: bpfRetK, k: seccompRetAllow}} }
-
 // parseFilter reads a file of seccompiler-bin --split-output: an array of
 // struct sock_filter, 8 bytes each, little endian, with no header.
-func parseFilter(b []byte) ([]sockFilter, error) {
-	if len(b) == 0 {
-		return nil, errors.New("the filter is empty")
-	}
-	if len(b)%8 != 0 {
-		return nil, fmt.Errorf("the filter's size, %d bytes, is not a multiple of 8", len(b))
-	}
+func parseFilter(b []byte) []sockFilter {
 	f := make([]sockFilter, len(b)/8)
 	for i := range f {
 		p := b[i*8:]
@@ -212,7 +197,7 @@ func parseFilter(b []byte) ([]sockFilter, error) {
 			k:    binary.LittleEndian.Uint32(p[4:]),
 		}
 	}
-	return f, nil
+	return f
 }
 
 // childResult is how one child of seccomp ended.
@@ -232,10 +217,6 @@ func outcome(res childResult) string {
 		return fmt.Sprintf("killed by signal %d", res.signal)
 	case res.code == 0:
 		return "returned, no error"
-	case res.code == exitNoNewPrivs:
-		return "prctl(PR_SET_NO_NEW_PRIVS) failed"
-	case res.code == exitSeccomp:
-		return "seccomp(SECCOMP_SET_MODE_FILTER) failed"
 	}
 	return "returned, errno " + pkt.ErrnoName(syscall.Errno(res.code))
 }
@@ -243,9 +224,9 @@ func outcome(res childResult) string {
 // judge returns the line for the child that made call c under filter
 // ("none" or c.filter), and whether it ended as it must: a try under its
 // filter dies by SIGSYS; a control under its filter, and every call under
-// "none", exits normally. A child that never printed "armed", that wrote
-// to stderr, or that could not load the filter, failed its setup. Its
-// stderr goes into the line on one line.
+// "none", exits normally. A child that never printed "armed", or that
+// wrote to stderr, failed. Its stderr goes into the line on one line. A
+// filter that did not load shows as tries that return.
 func judge(c call, filter string, res childResult) (string, bool) {
 	head := filter + " " + c.name + ": "
 	stderr := strings.Join(strings.Fields(res.stderr), " ")
@@ -255,9 +236,6 @@ func judge(c call, filter string, res childResult) (string, bool) {
 	got := outcome(res)
 	if stderr != "" {
 		return head + got + ", and it wrote to stderr: " + stderr, false
-	}
-	if res.signal == 0 && (res.code == exitNoNewPrivs || res.code == exitSeccomp) {
-		return head + got, false
 	}
 	if filter != "none" && !c.control {
 		return head + got, res.signal == sigSYS

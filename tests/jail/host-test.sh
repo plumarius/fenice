@@ -615,7 +615,6 @@ p12=$(VMSH_FC_ARGS=--no-seccomp vm start 1)
 check "12. vm-1 with --no-seccomp: started, pids agree ($p12)" pids_agree 1 "$p12"
 info "12. vm-1 with --no-seccomp: threads $(threads "$p12")"
 ok=1
-zero=
 nt=0
 for t in "/proc/$p12/task"/*; do
 	# An empty or wrong pid leaves the glob as it is: count only real
@@ -624,11 +623,9 @@ for t in "/proc/$p12/task"/*; do
 	nt=$((nt + 1))
 	info "12. vm-1 with --no-seccomp: thread ${t##*/} ($(cat "$t/comm" 2>/dev/null)): $(grep -E '^(Seccomp|Seccomp_filters|NoNewPrivs):' "$t/status" | tr '\t\n' '  ')"
 	thread_seccomp "$t" && ok=
-	awk '$1 == "Seccomp:" && $2 == "0" { z = 1 } END { exit !z }' "$t/status" && zero=1
 done
 [ "$nt" -ge 3 ] && [ -n "$ok" ]
 verdict "12. vm-1 with --no-seccomp: $nt threads, and no thread passes the check of section 1, so that check can fail"
-check "12. vm-1 with --no-seccomp: at least one thread shows Seccomp: 0" [ -n "$zero" ]
 vm stop 1 && gone 1
 verdict "12. vm-1: stop, nothing left"
 

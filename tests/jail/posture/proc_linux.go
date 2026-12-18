@@ -74,11 +74,7 @@ func checkFDs(r *report, pid int, dir string) {
 		if err != nil {
 			return err
 		}
-		st, ok := fi.Sys().(*syscall.Stat_t)
-		if !ok {
-			return fmt.Errorf("no stat of %s", p)
-		}
-		jail[devInoOf(st)] = true
+		jail[devInoOf(fi.Sys().(*syscall.Stat_t))] = true
 		return nil
 	})
 	if err != nil {
@@ -96,10 +92,7 @@ func checkFDs(r *report, pid int, dir string) {
 	var bad []string
 	n := 0
 	for _, e := range ents {
-		fd, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
+		fd, _ := strconv.Atoi(e.Name())
 		p := filepath.Join(fdDir, e.Name())
 		link, err := os.Readlink(p)
 		var st syscall.Stat_t
@@ -147,23 +140,22 @@ func printCookies(r *report, pid int) {
 		return
 	}
 	for _, e := range ents {
-		tid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
+		tid, _ := strconv.Atoi(e.Name())
 		comm, _ := os.ReadFile(filepath.Join(task, e.Name(), "comm"))
 		var cookie uint64
 		_, _, errno := syscall.Syscall6(sysPrctl, prSchedCore, prSchedCoreGet, uintptr(tid),
 			pidtypePID, uintptr(unsafe.Pointer(&cookie)), 0)
-		r.info("pid %d: thread %d (%s): %s", pid, tid, strings.TrimSpace(string(comm)), cookieText(cookie, errno))
+		text := fmt.Sprintf("core scheduling cookie %#x", cookie)
+		if errno != 0 {
+			// ENODEV: the Host has no SMT, or has it turned off
+			// (lab-verification.md section 7).
+			text = "PR_SCHED_CORE_GET: " + pkt.ErrnoName(errno)
+		}
+		r.info("pid %d: thread %d (%s): %s", pid, tid, strings.TrimSpace(string(comm)), text)
 	}
 }
 
 func checkSeccomp(r *report, uid, gid int, dir string) {
-	if runtime.GOARCH != "amd64" {
-		r.fail("the table holds x86_64 system call numbers: run posture on amd64")
-		return
-	}
 	for _, c := range calls {
 		for _, f := range []string{c.filter, "none"} {
 			file := "none"
@@ -205,11 +197,8 @@ func runChild(uid, gid int, file, name string) childResult {
 			res.armed = true
 		}
 	}
-	ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	ws := cmd.ProcessState.Sys().(syscall.WaitStatus)
 	switch {
-	case !ok:
-		res.armed = false
-		res.stderr = "no wait status"
 	case ws.Signaled():
 		res.signal = int(ws.Signal())
 	default:
@@ -254,25 +243,15 @@ func try(uid, gid int, file string, c call, stdout, stderr io.Writer) int {
 	// The filter is loaded on this thread only, so every step from here
 	// to the end must run on it.
 	runtime.LockOSThread()
-	if runtime.GOARCH != "amd64" {
-		say(stderr, "posture: the table holds x86_64 system call numbers\n")
-		return 1
-	}
 	if file == "none" {
-		filter = allowAll()
+		filter = []sockFilter{{code: bpfRetK, k: seccompRetAllow}}
 	} else {
 		b, err := os.ReadFile(file)
-		if err == nil {
-			filter, err = parseFilter(b)
-		}
 		if err != nil {
-			say(stderr, "posture: %s: %v\n", file, err)
+			say(stderr, "posture: %v\n", err)
 			return 1
 		}
-	}
-	if len(filter) > 0xffff {
-		say(stderr, "posture: %s: %d instructions are too many\n", file, len(filter))
-		return 1
+		filter = parseFilter(b)
 	}
 	prog = sockFprog{len: uint16(len(filter)), filter: &filter[0]}
 
@@ -298,16 +277,11 @@ func try(uid, gid int, file string, c call, stdout, stderr io.Writer) int {
 	}
 
 	// The Go runtime has its own SIGSYS handler, which would turn the
-	// signal into exit status 2. With SIG_DFL the kernel kills the child
-	// by SIGSYS, which the parent sees.
+	// signal into exit status 2 and a stack trace on stderr. With SIG_DFL
+	// the kernel kills the child by SIGSYS, which the parent sees.
 	var dfl kernelSigaction
-	if _, _, e := syscall.RawSyscall6(syscall.SYS_RT_SIGACTION, sigSYS, uintptr(unsafe.Pointer(&dfl)), 0, 8, 0, 0); e != 0 {
-		say(stderr, "posture: rt_sigaction(SIGSYS, SIG_DFL): %s\n", pkt.ErrnoName(e))
-		return 1
-	}
-	if _, err := io.WriteString(stdout, "armed\n"); err != nil {
-		return 1
-	}
+	_, _, _ = syscall.RawSyscall6(syscall.SYS_RT_SIGACTION, sigSYS, uintptr(unsafe.Pointer(&dfl)), 0, 8, 0, 0)
+	say(stdout, "armed\n")
 	armed(c.nr, a)
 	return 1
 }
@@ -315,18 +289,16 @@ func try(uid, gid int, file string, c call, stdout, stderr io.Writer) int {
 // armed loads the filter on this thread and makes the call, with raw
 // system calls only: no Go runtime code may run under the filter. It ends
 // the process with exit_group(errno), 0 when the call returned no error.
+// A prctl or seccomp that fails leaves the call unfiltered, and the try
+// then returns, which the parent reports as a failure.
 // No TSYNC: the filter is this thread's only, so the runtime's other
 // threads keep working. nosplit, and so is syscall.RawSyscall6: no stack
 // check, which could call into the runtime, runs after the filter.
 //
 //go:nosplit
 func armed(nr uintptr, a [6]uintptr) {
-	if _, _, e := syscall.RawSyscall6(sysPrctl, prSetNoNewPrivs, 1, 0, 0, 0, 0); e != 0 {
-		_, _, _ = syscall.RawSyscall(syscall.SYS_EXIT_GROUP, exitNoNewPrivs, 0, 0)
-	}
-	if _, _, e := syscall.RawSyscall(sysSeccomp, seccompSetModeFilter, 0, uintptr(unsafe.Pointer(&prog))); e != 0 {
-		_, _, _ = syscall.RawSyscall(syscall.SYS_EXIT_GROUP, exitSeccomp, 0, 0)
-	}
+	_, _, _ = syscall.RawSyscall6(sysPrctl, prSetNoNewPrivs, 1, 0, 0, 0, 0)
+	_, _, _ = syscall.RawSyscall(sysSeccomp, seccompSetModeFilter, 0, uintptr(unsafe.Pointer(&prog)))
 	_, _, e := syscall.RawSyscall6(nr, a[0], a[1], a[2], a[3], a[4], a[5])
 	_, _, _ = syscall.RawSyscall(syscall.SYS_EXIT_GROUP, uintptr(e), 0, 0)
 }

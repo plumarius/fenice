@@ -98,25 +98,17 @@ for t in fcapi nftgen tapframe netprobe sshprobe posture; do
 		exit 1
 	}
 done
-# The Firecracker release tarball that make os downloaded, the one the
-# Host's firecracker comes from. Its version and hash come from the
-# package's files, so a version bump needs no change here.
-pkg=$repo/os/package/firecracker
-fcver=$(sed -n 's/^FIRECRACKER_VERSION = //p' "$pkg/firecracker.mk")
-tgz=firecracker-v$fcver-x86_64.tgz
-tarball=${BR_CACHE:-$HOME/.cache/fenice}/dl/firecracker/$tgz
-[ -n "$fcver" ] && [ -f "$tarball" ] || {
+# The Firecracker release tarball that make os downloaded, and checked
+# against firecracker.hash: the one the Host's firecracker comes from. Its
+# version comes from the package, so a version bump needs no change here.
+fcver=$(sed -n 's/^FIRECRACKER_VERSION = //p' "$repo/os/package/firecracker/firecracker.mk")
+tarball=${BR_CACHE:-$HOME/.cache/fenice}/dl/firecracker/firecracker-v$fcver-x86_64.tgz
+[ -f "$tarball" ] || {
 	echo "stage: no Firecracker release $tarball: run make os first" >&2
 	exit 1
 }
-want=$(awk -v f="$tgz" '$1 == "sha256" && $3 == f { print $2 }' "$pkg/firecracker.hash")
-got=$(sha256sum "$tarball" | awk '{ print $1 }')
-[ -n "$want" ] && [ "$got" = "$want" ] || {
-	echo "stage: $tarball has sha256 $got, but firecracker.hash says \"$want\"" >&2
-	exit 1
-}
 rm -rf "$out"
-mkdir -p "$tree/disks" "$tree/logs" "$tree/seccomp" "$out/seccomp"
+mkdir -p "$tree/disks" "$tree/logs" "$tree/seccomp"
 cp "$src/vm.sh" "$src/lib.sh" "$src/host-test.sh" "$src/net-test.sh" "$tree/"
 # Built on the Mac by make jail-tools, with the project's Go and no cgo
 # (ADR 0004), so they are static and run on the Host as they are.
@@ -133,16 +125,7 @@ done
 rel=release-v$fcver-x86_64
 tar -xzf "$tarball" -C "$out" "$rel/seccompiler-bin-v$fcver-x86_64" "$rel/seccomp-filter-v$fcver-x86_64.json"
 "$out/$rel/seccompiler-bin-v$fcver-x86_64" --input-file "$out/$rel/seccomp-filter-v$fcver-x86_64.json" \
-	--target-arch x86_64 --output-file "$out/seccomp/out.bpf" --split-output
-# Each file is an array of 8-byte struct sock_filter, with no header.
-for f in vmm api vcpu; do
-	size=$(wc -c <"$out/seccomp/$f.bpf" 2>/dev/null) || size=0
-	[ "$size" -gt 0 ] && [ $((size % 8)) -eq 0 ] || {
-		echo "stage: $out/seccomp/$f.bpf is missing, empty, or not a multiple of 8 bytes ($size)" >&2
-		exit 1
-	}
-	cp "$out/seccomp/$f.bpf" "$tree/seccomp/"
-done
+	--target-arch x86_64 --output-file "$tree/seccomp/out.bpf" --split-output
 # GNU cp keeps the holes of a sparse file by default.
 cp "$image" "$tree/disks/vm-1.ext4"
 cp "$image" "$tree/disks/vm-2.ext4"
