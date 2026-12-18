@@ -207,9 +207,13 @@ Whether fenice meets 5 s depends mostly on Debian's userspace.
   (estimate) and 3.7 MiB per VM wherever the jail lives (see section 4).
 - Firecracker can start from a JSON file with `--config-file` instead of
   about ten API calls. The jailer passes every argument after `--` to
-  Firecracker (`docs/jailer.md` lines 101 to 107). The gain is a few ms;
-  the reason to do it is that one file is easier to test than ten calls.
-  The API socket stays available for later calls such as pause.
+  Firecracker (`docs/jailer.md` lines 101 to 107). The gain is a few ms
+  at most (not measured). We configure through the API instead (#162):
+  the config stays outside the jail, so Firecracker needs no file it can
+  read after `pivot_root`; each PUT names the step that failed and its
+  `fault_message`, where a bad config file makes Firecracker panic; and
+  "InstanceStart returned" (t4) is a time we can measure. feniced needs
+  the API anyway, for stop, pause and snapshot load.
 - The Firecracker docs describe a boot time regression on Linux 6.1: the
   `kvm-nx-lpage-recovery` thread was created inside `KVM_CREATE_VM` and moved
   between cgroups, which was slow (`docs/prod-host-setup.md` lines 389 to
@@ -537,7 +541,9 @@ do not block boot; they only add load after it.
 - Check in a fresh VM that nothing in the Base image changes the address
   that `ip=` set.
 - Add the virtio-rng device with a rate limiter.
-- Start Firecracker with `--config-file`.
+- Configure Firecracker through its API, not `--config-file`: the config
+  stays outside the jail, each step reports its own error, and
+  "InstanceStart returned" is a time we can measure (#162).
 
 ### Do not
 
@@ -1289,7 +1295,7 @@ unless it says otherwise.
     - Gain: VMs start as soon as it is safe.
     - Cost: a design point for milestone 3.
     - Measure: time from `HEALTHY` to the first autostart VM's `t6`.
-15. **virtio-rng with a limiter, `--config-file`, `noatime`, `blk_size`
+15. **virtio-rng with a limiter, `noatime`, `blk_size`
     4096, guest `vmlinux` versus `bzImage`.** Small items; measure each
     and keep it only if it helps.
 16. **Laptop checks for CPU options.** Halt polling idle cost, the
