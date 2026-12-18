@@ -1,0 +1,232 @@
+#!/bin/sh
+# Checks the finished Debian 13 Base image (an ext4 file) without mounting
+# it, using debugfs so it runs as a normal user. Fails if the image leaves
+# behind per-VM state (SSH host keys, a non-empty machine-id, a hostname,
+# authorized_keys), a wrong resolv.conf, an account with an empty password,
+# or a setuid/setgid file outside the short allowlist below.
+#
+# Usage: check-image IMAGE_EXT4
+# Exit: 0 when every rule holds, 1 when one or more fail (each is named),
+# 2 when IMAGE_EXT4 cannot be read or debugfs is missing.
+set -eu
+
+if [ "$#" -ne 1 ]; then
+	echo "usage: check-image IMAGE_EXT4" >&2
+	exit 2
+fi
+image=$1
+
+find_debugfs() {
+	if command -v debugfs >/dev/null 2>&1; then
+		command -v debugfs
+	elif [ -x /usr/sbin/debugfs ]; then
+		echo /usr/sbin/debugfs
+	elif [ -x /sbin/debugfs ]; then
+		echo /sbin/debugfs
+	else
+		return 1
+	fi
+}
+
+debugfs=$(find_debugfs) || {
+	echo "check-image: debugfs is missing (package e2fsprogs)" >&2
+	exit 2
+}
+
+if [ ! -r "$image" ] || [ -d "$image" ]; then
+	echo "check-image: $image: cannot read" >&2
+	exit 2
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# debugfs exits 0 even when opening the image fails, and invokes $PAGER when
+# stdout is a terminal. PAGER=cat and </dev/null keep it non-interactive, and
+# stats verifies the ext4 superblock magic (0xEF53).
+run_debugfs() {
+	PAGER='cat' "$debugfs" "$@" "$image" </dev/null
+}
+
+run_debugfs -R stats >"$work/stats" 2>"$work/err" || true
+if ! grep -q '^Filesystem magic number:[[:space:]]*0xEF53$' "$work/stats"; then
+	echo "check-image: $image: not a readable ext4 image" >&2
+	exit 2
+fi
+
+# stat_field FILE FIELD: prints the value right after FIELD in debugfs stat
+# output (for example "Type:" or "Size:").
+stat_field() {
+	awk -v f="$2" '{
+		for (i = 1; i < NF; i++) {
+			if ($i == f) {
+				print $(i + 1)
+				exit
+			}
+		}
+	}' "$1"
+}
+
+# stat_path PATH: runs debugfs stat into $work/stat; returns 0 if PATH exists.
+stat_path() {
+	run_debugfs -R "stat $1" >"$work/stat" 2>/dev/null || true
+	grep -q '^Inode:' "$work/stat"
+}
+
+failed=0
+fail() {
+	echo "check-image: $image: $*" >&2
+	failed=1
+}
+
+# /etc/machine-id must exist as an empty regular file; the pre-boot step
+# replaces it with a fresh ID per VM.
+if ! stat_path /etc/machine-id; then
+	fail "/etc/machine-id: missing (must be an empty regular file)"
+else
+	mtype=$(stat_field "$work/stat" "Type:")
+	msize=$(stat_field "$work/stat" "Size:")
+	if [ "$mtype" != "regular" ]; then
+		fail "/etc/machine-id: type is \"$mtype\", want regular file"
+	elif [ "$msize" != "0" ]; then
+		fail "/etc/machine-id: not empty (size $msize bytes)"
+	fi
+fi
+
+# The hostname comes from ip= on the kernel command line.
+if stat_path /etc/hostname; then
+	fail "/etc/hostname: exists"
+fi
+
+# DNS comes from ip= on the kernel command line, shown in /proc/net/pnp.
+if ! stat_path /etc/resolv.conf; then
+	fail "/etc/resolv.conf: missing (want a symlink to /proc/net/pnp)"
+else
+	rtype=$(stat_field "$work/stat" "Type:")
+	if [ "$rtype" != "symlink" ]; then
+		fail "/etc/resolv.conf: type is \"$rtype\", want symlink to /proc/net/pnp"
+	else
+		rsize=$(stat_field "$work/stat" "Size:")
+		if grep -q '^Fast link dest: ' "$work/stat"; then
+			target=$(sed -n 's/^Fast link dest: "\(.*\)"$/\1/p' "$work/stat")
+		else
+			target=$(run_debugfs -R "cat /etc/resolv.conf" 2>/dev/null || true)
+		fi
+		if [ "$target" != "/proc/net/pnp" ] || [ "$rsize" != "13" ]; then
+			fail "/etc/resolv.conf: links to \"$target\", want /proc/net/pnp"
+		fi
+	fi
+fi
+
+# Each VM gets its own SSH authorized_keys before its first boot.
+if stat_path /root/.ssh/authorized_keys; then
+	fail "/root/.ssh/authorized_keys: exists"
+fi
+
+# No account may have an empty password in /etc/shadow or /etc/passwd.
+for pwfile in /etc/shadow /etc/passwd; do
+	if ! stat_path "$pwfile" || [ "$(stat_field "$work/stat" "Type:")" != "regular" ]; then
+		fail "$pwfile: missing, so passwords cannot be checked"
+	else
+		run_debugfs -R "cat $pwfile" >"$work/pw" 2>/dev/null || true
+		if [ ! -s "$work/pw" ]; then
+			fail "$pwfile: empty, so passwords cannot be checked"
+		else
+			bad_pw=$(awk -F: -v f="$pwfile" 'NF > 0 && $2 == "" {
+				print f ": the account \"" $1 "\" has an empty password"
+			}' "$work/pw")
+			if [ -n "$bad_pw" ]; then
+				while IFS= read -r line; do
+					fail "$line"
+				done <<EOF
+$bad_pw
+EOF
+			fi
+		fi
+	fi
+done
+
+# Walk the whole filesystem breadth-first (one debugfs -f run per directory
+# depth) to catch any /etc/ssh/ssh_host_* file and any setuid or setgid file
+# outside the allowlist. Setgid directories (such as /var/log/journal and
+# /var/mail) are not executable files and are ignored.
+# /usr/lib/openssh/ssh-keysign is intentionally not on the allowlist:
+# HostbasedAuthentication is off, so customize.sh drops its setuid bit.
+printf '2\t/\n' >"$work/cur"
+: >"$work/walk_problems"
+while [ -s "$work/cur" ]; do
+	awk -F'\t' '{ printf "ls -p <%s>\n", $1 }' "$work/cur" >"$work/cmds"
+	run_debugfs -f "$work/cmds" >"$work/ls" 2>/dev/null || true
+	rm -f "$work/next"
+	awk -F/ -v map="$work/cur" -v nextf="$work/next" '
+		BEGIN {
+			# Standard Debian 13 minbase + openssh setuid/setgid binaries.
+			allow_suid["/usr/bin/chfn"] = 1
+			allow_suid["/usr/bin/chsh"] = 1
+			allow_suid["/usr/bin/gpasswd"] = 1
+			allow_suid["/usr/bin/mount"] = 1
+			allow_suid["/usr/bin/newgrp"] = 1
+			allow_suid["/usr/bin/passwd"] = 1
+			allow_suid["/usr/bin/su"] = 1
+			allow_suid["/usr/bin/umount"] = 1
+
+			allow_sgid["/usr/bin/chage"] = 1
+			allow_sgid["/usr/bin/expiry"] = 1
+			allow_sgid["/usr/bin/ssh-agent"] = 1
+			allow_sgid["/usr/sbin/unix_chkpwd"] = 1
+
+			while ((getline line < map) > 0) {
+				t = index(line, "\t")
+				dir[substr(line, 1, t - 1)] = substr(line, t + 1)
+			}
+			close(map)
+		}
+		/^\/[0-9]+\// {
+			ino = $2
+			mode = $3
+			name = $6
+			if (ino == 0 || name == "") next
+			if (name == ".") {
+				cur = dir[ino]
+				next
+			}
+			if (name == "..") next
+			path = (cur == "/" ? "/" name : cur "/" name)
+			ft = substr(mode, 1, 2)
+			sp = substr(mode, 3, 1) + 0
+			if (ft == "04") {
+				if (!(ino in seen)) {
+					seen[ino] = 1
+					printf "%s\t%s\n", ino, path > nextf
+				}
+			}
+			if (path ~ /^\/etc\/ssh\/ssh_host_/) {
+				printf "%s: SSH host key must not be in the Base image\n", path
+			}
+			if (ft != "04") {
+				if (sp >= 4 && !(path in allow_suid)) {
+					printf "%s: unexpected setuid file (mode %s)\n", path, mode
+				}
+				if ((sp % 4) >= 2 && !(path in allow_sgid)) {
+					printf "%s: unexpected setgid file (mode %s)\n", path, mode
+				}
+			}
+		}
+	' "$work/ls" >>"$work/walk_problems"
+	if [ -f "$work/next" ]; then
+		mv "$work/next" "$work/cur"
+	else
+		: >"$work/cur"
+	fi
+done
+
+if [ -s "$work/walk_problems" ]; then
+	while IFS= read -r line; do
+		fail "$line"
+	done <"$work/walk_problems"
+fi
+
+if [ "$failed" -ne 0 ]; then
+	exit 1
+fi
+echo "check-image: $image: ok"
