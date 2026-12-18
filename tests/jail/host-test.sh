@@ -189,8 +189,24 @@ for n in 1 2; do vm clean "$n" --force; done
 
 echo "== 1. Boot"
 p1=$(vm start 1)
-check "vm-1: start printed Firecracker's pid ($p1): comm, cgroup.procs and firecracker.pid agree" pids_agree 1 "$p1"
+check "vm-1: start printed Firecracker's pid ($p1): comm and cgroup.procs agree" pids_agree 1 "$p1"
 posture 1 "$p1"
+# After the guest has run, the jail's / belongs to the VM's uid, and a
+# Firecracker that got out of seccomp could put a FIFO in place of
+# firecracker.pid (root plants it here, in its place). pids_agree must not
+# read it: a read would block until a writer comes.
+rm "$base/vm-1/root/firecracker.pid" && mkfifo "$base/vm-1/root/firecracker.pid"
+verdict "vm-1: firecracker.pid replaced by a FIFO"
+# A blocked check would never write its exit code to the file.
+rm -f "$logs/pids_agree.rc"
+(
+	pids_agree 1 "$p1"
+	echo $? >"$logs/pids_agree.rc"
+) &
+pa=$!
+within 5 [ -s "$logs/pids_agree.rc" ] && [ "$(cat "$logs/pids_agree.rc")" = 0 ]
+verdict "vm-1: pids_agree returns, and passes, within 5 s with a FIFO as firecracker.pid"
+kill "$pa" 2>/dev/null
 check "vm-1: the console shows login: within 60 s" within 60 console_has 1 'login:'
 within 60 console_has 1 'fenice-check:'
 line=$(grep -a 'fenice-check:' "$logs/vm-1.$p1.console" | tr -d '\r' | tail -n 1)

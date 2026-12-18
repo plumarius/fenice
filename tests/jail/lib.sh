@@ -70,13 +70,14 @@ retry() {
 }
 console_has() { grep -q "$2" "$logs/vm-$1.$(cur "$1").console" 2>/dev/null; }
 
-# pids_agree N PID: vm.sh's pid is Firecracker's: its comm, the jailer's
-# pid file, and in the cgroup. The cgroup's only other process may be
-# Firecracker's kvm-pit thread, which vm.sh moves there (#164).
+# pids_agree N PID: vm.sh's pid is Firecracker's: its comm, and in the
+# cgroup. The cgroup's only other process may be Firecracker's kvm-pit
+# thread, which vm.sh moves there (#164). The jailer's pid file is not
+# read here: it lies in the jail, which the VM's uid controls once the
+# guest has run; vm.sh start checks it before InstanceStart.
 pids_agree() {
 	[ -n "$2" ] &&
 		[ "$(cat "/proc/$2/comm" 2>/dev/null)" = firecracker ] &&
-		[ "$(cat "$base/vm-$1/root/firecracker.pid" 2>/dev/null)" = "$2" ] &&
 		grep -qx "$2" "$cgroups/vm-$1/cgroup.procs" || return 1
 	while read -r p; do
 		[ "$p" = "$2" ] || [ "$(cat "/proc/$p/comm" 2>/dev/null)" = "kvm-pit/$2" ] || return 1

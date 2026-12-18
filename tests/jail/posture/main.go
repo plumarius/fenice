@@ -178,16 +178,33 @@ func (d devIno) String() string { return fmt.Sprintf("%d:%d", d.dev, d.ino) }
 // The anonymous inodes a jailed Firecracker holds: the VM, one per vCPU,
 // and the event, timer and epoll fds of its event loop. The vCPU's name
 // ends in its index (virt/kvm/kvm_main.c, create_vcpu_fd).
+// The file types of stat's st_mode (S_IFMT bits), the same on Linux and
+// macOS, so the rule's tests run on the Mac too.
+const (
+	sIFMT   = 0o170000
+	sIFSOCK = 0o140000
+	sIFREG  = 0o100000
+	sIFIFO  = 0o010000
+)
+
 var allowedAnon = regexp.MustCompile(`^anon_inode:(kvm-vm|kvm-vcpu:[0-9]+|\[eventfd\]|\[timerfd\]|\[eventpoll\])$`)
 
 // classifyFD returns the rule an open fd of Firecracker matches, and false
-// when it matches none. link is the text of /proc/PID/fd/NUM, isSock
-// whether stat of it gives a socket, and inJail whether its device and
-// inode are those of a file in the jail.
-func classifyFD(num int, link string, isSock bool, inJail bool) (string, bool) {
+// when it matches none. link is the text of /proc/PID/fd/NUM, mode the
+// file type bits of stat of it (S_IFMT), oPath whether it was opened with
+// O_PATH, and inJail whether its device and inode are those of a file in
+// the jail. Fds 0 to 2 come from whoever started the jailer, outside the
+// jail: they may be /dev/null, a regular file, a pipe or a socket, never a
+// folder, a terminal or an O_PATH fd, which would each give Firecracker a
+// way out of its root.
+func classifyFD(num int, link string, mode uint32, oPath bool, inJail bool) (string, bool) {
+	isSock := mode == sIFSOCK
 	switch {
 	case num >= 0 && num <= 2:
-		return "fd 0, 1 or 2", true
+		if !oPath && (link == "/dev/null" || mode == sIFREG || mode == sIFIFO || isSock) {
+			return "fd 0, 1 or 2: /dev/null, a file, a pipe or a socket", true
+		}
+		return "", false
 	case inJail:
 		return "a file in the jail", true
 	case allowedAnon.MatchString(link):

@@ -27,24 +27,35 @@ func TestRunRefusesBadUsage(t *testing.T) {
 	}
 }
 
+// File types that only the tests use.
+const (
+	sIFCHR = 0o020000
+	sIFDIR = 0o040000
+)
+
+const fdStd = "fd 0, 1 or 2: /dev/null, a file, a pipe or a socket"
+
 func TestClassifyFDAllows(t *testing.T) {
 	for _, c := range []struct {
 		num    int
 		link   string
-		isSock bool
+		mode   uint32
 		inJail bool
 		want   string
 	}{
-		{0, "/dev/null", false, false, "fd 0, 1 or 2"},
-		{3, "/dev/kvm", false, true, "a file in the jail"},
-		{10, "anon_inode:kvm-vm", false, false, "an allowed anonymous inode"},
-		{11, "anon_inode:kvm-vcpu:0", false, false, "an allowed anonymous inode"},
-		{13, "anon_inode:[eventfd]", false, false, "an allowed anonymous inode"},
-		{14, "anon_inode:[timerfd]", false, false, "an allowed anonymous inode"},
-		{15, "anon_inode:[eventpoll]", false, false, "an allowed anonymous inode"},
-		{16, "socket:[56789]", true, false, "a socket"},
+		{0, "/dev/null", sIFCHR, false, fdStd},
+		{1, "/mnt/stage/logs/vm-1.649.console", sIFREG, false, fdStd},
+		{2, "pipe:[1234]", sIFIFO, false, fdStd},
+		{2, "socket:[1235]", sIFSOCK, false, fdStd},
+		{3, "/dev/kvm", sIFCHR, true, "a file in the jail"},
+		{10, "anon_inode:kvm-vm", 0, false, "an allowed anonymous inode"},
+		{11, "anon_inode:kvm-vcpu:0", 0, false, "an allowed anonymous inode"},
+		{13, "anon_inode:[eventfd]", 0, false, "an allowed anonymous inode"},
+		{14, "anon_inode:[timerfd]", 0, false, "an allowed anonymous inode"},
+		{15, "anon_inode:[eventpoll]", 0, false, "an allowed anonymous inode"},
+		{16, "socket:[56789]", sIFSOCK, false, "a socket"},
 	} {
-		got, ok := classifyFD(c.num, c.link, c.isSock, c.inJail)
+		got, ok := classifyFD(c.num, c.link, c.mode, false, c.inJail)
 		if !ok || got != c.want {
 			t.Errorf("fd %d %q: got %q, %v; want %q", c.num, c.link, got, ok, c.want)
 		}
@@ -52,19 +63,29 @@ func TestClassifyFDAllows(t *testing.T) {
 }
 
 func TestClassifyFDRefuses(t *testing.T) {
-	for _, link := range []string{
-		"/etc/passwd",
-		"anon_inode:[io_uring]",
-		"anon_inode:[userfaultfd]",
-		"/memfd:x (deleted)",
-		"anon_inode:kvm-vm2",
-		"anon_inode:kvm-vcpu:",
-		"anon_inode:kvm-vcpu:0x",
-		"anon_inode:[eventfd]x",
-		"socket:[56789]",
+	for _, c := range []struct {
+		num   int
+		link  string
+		mode  uint32
+		oPath bool
+	}{
+		{5, "/etc/passwd", sIFREG, false},
+		{5, "anon_inode:[io_uring]", 0, false},
+		{5, "anon_inode:[userfaultfd]", 0, false},
+		{5, "/memfd:x (deleted)", sIFREG, false},
+		{5, "anon_inode:kvm-vm2", 0, false},
+		{5, "anon_inode:kvm-vcpu:", 0, false},
+		{5, "anon_inode:kvm-vcpu:0x", 0, false},
+		{5, "anon_inode:[eventfd]x", 0, false},
+		{5, "socket:[56789]", 0, false},
+		// Fds 0 to 2 that would lead out of the jail.
+		{1, "/", sIFDIR, false},
+		{2, "/dev/pts/0", sIFCHR, false},
+		{1, "/etc/shadow", sIFREG, true},
+		{0, "/dev/null", sIFCHR, true},
 	} {
-		if rule, ok := classifyFD(5, link, false, false); ok {
-			t.Errorf("%q: allowed as %q", link, rule)
+		if rule, ok := classifyFD(c.num, c.link, c.mode, c.oPath, false); ok {
+			t.Errorf("fd %d %q: allowed as %q", c.num, c.link, rule)
 		}
 	}
 }

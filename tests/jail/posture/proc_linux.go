@@ -109,8 +109,7 @@ func checkFDs(r *report, pid int, dir string) {
 			continue
 		}
 		n++
-		isSock := st.Mode&syscall.S_IFMT == syscall.S_IFSOCK
-		rule, ok := classifyFD(fd, link, isSock, jail[devInoOf(&st)])
+		rule, ok := classifyFD(fd, link, st.Mode&sIFMT, isOPath(pid, fd), jail[devInoOf(&st)])
 		if !ok {
 			rule = "no rule"
 			bad = append(bad, fmt.Sprintf("%d (%s)", fd, link))
@@ -122,6 +121,19 @@ func checkFDs(r *report, pid int, dir string) {
 		return
 	}
 	r.pass("pid %d: each of its %d fds is 0 to 2, a file in the jail, an allowed anonymous inode or a socket", pid, n)
+}
+
+// isOPath reports whether fd of pid was opened with O_PATH, from the flags
+// line of /proc/PID/fdinfo/FD, in octal. O_PATH is 010000000 on x86_64.
+func isOPath(pid, fd int) bool {
+	b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/fdinfo/%d", pid, fd))
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, "flags:"); ok {
+			flags, _ := strconv.ParseUint(strings.TrimSpace(v), 8, 64)
+			return flags&0o10000000 != 0
+		}
+	}
+	return false
 }
 
 // The arguments of PR_SCHED_CORE_GET (include/uapi/linux/prctl.h,

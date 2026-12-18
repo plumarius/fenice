@@ -633,6 +633,22 @@ EOF
 		sleep 0.01
 	done
 	pid=$(current)
+	# The jailer writes firecracker.pid just before it execs Firecracker
+	# (jailer.md section 1.1, step 17b), so wait for both. Only here,
+	# before InstanceStart: the jail's / belongs to the VM's uid, so once
+	# the guest has run, a Firecracker that got out of seccomp could put a
+	# FIFO or a symlink there, and a read by root would block or follow it.
+	i=0
+	until [ "$(cat "$jail/root/firecracker.pid" 2>/dev/null)" = "$pid" ] &&
+		[ "$(cat "/proc/$pid/comm" 2>/dev/null)" = firecracker ]; do
+		if [ -f "$logs/$id.$pid.exit" ]; then
+			result "$pid" "$(cat "$logs/$id.$pid.exit")" >&2
+			die "$id: the jailer or Firecracker ended during the start"
+		fi
+		i=$((i + 1))
+		[ "$i" -le 500 ] || die "$id: Firecracker (pid $pid) did not start within 5 s"
+		sleep 0.01
+	done
 	if [ -n "$config" ]; then
 		# Configure the microVM and send InstanceStart over the API socket,
 		# so we get an exact CLOCK_MONOTONIC timestamp for InstanceStart
@@ -652,19 +668,6 @@ jailer_started_ns=$t3
 instance_start_ns=$t4
 EOF
 	fi
-	# The jailer writes firecracker.pid just before it execs Firecracker
-	# (jailer.md section 1.1, step 17b), so wait for both.
-	i=0
-	until [ "$(cat "$jail/root/firecracker.pid" 2>/dev/null)" = "$pid" ] &&
-		[ "$(cat "/proc/$pid/comm" 2>/dev/null)" = firecracker ]; do
-		if [ -f "$logs/$id.$pid.exit" ]; then
-			result "$pid" "$(cat "$logs/$id.$pid.exit")" >&2
-			die "$id: the jailer or Firecracker ended during the start"
-		fi
-		i=$((i + 1))
-		[ "$i" -le 500 ] || die "$id: Firecracker (pid $pid) did not start within 5 s"
-		sleep 0.01
-	done
 	procs=$(cat "$cg/cgroup.procs")
 	[ "$procs" = "$pid" ] || die "$id: cgroup.procs is \"$procs\", not Firecracker's pid $pid"
 	[ -z "$config" ] || pit_move "$pid"
