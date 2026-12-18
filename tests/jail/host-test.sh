@@ -1,8 +1,9 @@
 #!/bin/sh
-# The Host tests of tests/jail/vm.sh: the jail (#225) and each VM's
-# network (#315, section 9). Runs on the debug build, as root, from the
-# staging disk that tests/jail/stage builds (its header says how to attach
-# and mount it). Needs KVM, the root sysctls of #403, and an uplink with a
+# The Host tests of tests/jail/vm.sh: the jail (#225), each VM's network
+# (#315, section 9), and the posture of a jailed Firecracker and its
+# seccomp filter (#237, sections 1 and 12). Runs on the debug build, as
+# root, from the staging disk that tests/jail/stage builds (its header says
+# how to attach and mount it). Needs KVM, the root sysctls of #403, and an uplink with a
 # default route to the internet. Prints one PASS, FAIL or INFO line per
 # check, and exits 1 when a check failed.
 # Usage: sh host-test.sh
@@ -30,13 +31,32 @@ populated0() { grep -q '^populated 0$' "$cgroups/vm-$1/cgroup.events"; }
 exit_is() { [ "$(cat "$logs/vm-$1.$2.exit" 2>/dev/null)" = "$3" ]; }
 has_exit() { [ -f "$logs/vm-$1.$2.exit" ]; }
 
-# ids N PID: every uid and gid of the process is 100000 + N, and it has no
-# supplementary groups.
+# ids N DIR: every uid and gid of the process or thread DIR (/proc/PID or
+# /proc/PID/task/TID) is 100000 + N, and it has no supplementary groups.
 ids() {
 	awk -v want=$((100000 + $1)) '
 		/^Uid:/ || /^Gid:/ { for (i = 2; i <= 5; i++) if ($i != want) bad = 1; seen++ }
 		/^Groups:/ { if (NF != 1) bad = 1; seen++ }
-		END { exit !(seen == 3 && !bad) }' "/proc/$2/status"
+		END { exit !(seen == 3 && !bad) }' "$2/status"
+}
+
+# thread_seccomp TASKDIR: the thread (/proc/PID/task/TID) runs under one
+# seccomp filter, and with no_new_privs.
+thread_seccomp() {
+	awk '
+		$1 == "Seccomp:" { s = $2 }
+		$1 == "Seccomp_filters:" { f = $2 }
+		$1 == "NoNewPrivs:" { n = $2 }
+		END { exit !(s == "2" && f == "1" && n == "1") }' "$1/status"
+}
+
+# thread_creds N TASKDIR: every uid and gid of the thread is 100000 + N, it
+# has no supplementary groups, and its inheritable, permitted, effective and
+# ambient capability sets are empty.
+thread_creds() {
+	ids "$1" "$2" && awk '
+		/^Cap(Inh|Prm|Eff|Amb):/ { if ($2 != "0000000000000000") bad = 1; seen++ }
+		END { exit !(seen == 4 && !bad) }' "$2/status"
 }
 
 # mount_opts FILE MOUNTPOINT: prints "MOUNT-OPTIONS FSTYPE SOURCE
@@ -57,11 +77,43 @@ has_all() {
 	done
 }
 
-# posture N PID: the checks of the issue's first Done-when bullet.
+# posture N PID: the checks of the jail (#225) and of the posture of a
+# jailed Firecracker after InstanceStart (#237).
 posture() {
 	pn=$1
 	pp=$2
-	check "vm-$pn: Uid and Gid are $((100000 + pn)), Groups is empty" ids "$pn" "$pp"
+	# Every thread, not only the main one: each installs its own filter,
+	# the main thread only after InstanceStart, and /proc/PID/status shows
+	# only the main thread. The list also holds KVM's
+	# kvm-nx-lpage-recovery thread (comm kvm-nx-lpage-re), with the main
+	# thread's filter and uid (lab-verification.md section 4), so it is
+	# not an exact list. The main thread loads its filter just after it
+	# answers InstanceStart, so the seccomp check waits up to 2 s for it.
+	info "vm-$pn: threads $(threads "$pp")"
+	set -- "/proc/$pp/task"/*
+	check "vm-$pn: at least 3 threads (main, fc_api and a vCPU): $#" [ "$#" -ge 3 ]
+	for t; do
+		tl="thread ${t##*/} ($(cat "$t/comm" 2>/dev/null))"
+		check "vm-$pn: $tl: Seccomp 2, Seccomp_filters 1, NoNewPrivs 1" within 2 thread_seccomp "$t"
+		check "vm-$pn: $tl: Uid and Gid are $((100000 + pn)), Groups is empty, CapInh, CapPrm, CapEff and CapAmb are 0" \
+			thread_creds "$pn" "$t"
+		# The jailer never drops the bounding set.
+		info "vm-$pn: $tl: $(grep '^CapBnd:' "$t/status" | tr '\t' ' ')"
+		check "vm-$pn: $tl: its cgroup is 0::/fenice/vms/vm-$pn" \
+			[ "$(cat "$t/cgroup" 2>/dev/null)" = "0::/fenice/vms/vm-$pn" ]
+	done
+	# posture prints its own PASS, FAIL and INFO lines; check adds the verdict.
+	check "vm-$pn: the root is the jail" "$posture" root "$pp" "$base/vm-$pn/root" 2>&1
+	# The root and credential checks can fail: the jail folder's parent is
+	# not the root, and the main thread's ids are not another VM's.
+	! "$posture" root "$pp" "$base/vm-$pn" >/dev/null 2>&1
+	verdict "vm-$pn: control: posture root fails for $base/vm-$pn, the jail folder's parent"
+	! thread_creds $((pn + 1)) "/proc/$pp/task/$pp"
+	verdict "vm-$pn: control: the main thread's credential check fails for VM $((pn + 1))'s ids"
+	check "vm-$pn: every fd is 0 to 2, in the jail, an allowed anonymous inode or a socket" \
+		"$posture" fds "$pp" "$base/vm-$pn/root" 2>&1
+	# Nothing in milestone 2 sets a cookie; #78 sets it and proves it.
+	"$posture" cookie "$pp" 2>&1
 	online=$(cat /sys/devices/system/cpu/online)
 	check "vm-$pn: cpuset.cpus is the online CPUs ($online)" \
 		[ "$(cat "$cgroups/vm-$pn/cpuset.cpus")" = "$online" ]
@@ -126,7 +178,7 @@ vm setup-cgroup
 [ -d "$cgroups" ] && [ -d "$base" ]
 verdict "setup-cgroup made $cgroups and $base"
 tools_up
-verdict "fcapi, nftgen, tapframe, netprobe and sshprobe copied to their own tmpfs, $bin"
+verdict "fcapi, nftgen, tapframe, netprobe, sshprobe and posture copied to their own tmpfs, $bin"
 mkdir -p "$logs"
 out=$(vm net-init 2>&1)
 r=$?
@@ -137,8 +189,24 @@ for n in 1 2; do vm clean "$n" --force; done
 
 echo "== 1. Boot"
 p1=$(vm start 1)
-check "vm-1: start printed Firecracker's pid ($p1): comm, cgroup.procs and firecracker.pid agree" pids_agree 1 "$p1"
+check "vm-1: start printed Firecracker's pid ($p1): comm and cgroup.procs agree" pids_agree 1 "$p1"
 posture 1 "$p1"
+# After the guest has run, the jail's / belongs to the VM's uid, and a
+# Firecracker that got out of seccomp could put a FIFO in place of
+# firecracker.pid (root plants it here, in its place). pids_agree must not
+# read it: a read would block until a writer comes.
+rm "$base/vm-1/root/firecracker.pid" && mkfifo "$base/vm-1/root/firecracker.pid"
+verdict "vm-1: firecracker.pid replaced by a FIFO"
+# A blocked check would never write its exit code to the file.
+rm -f "$logs/pids_agree.rc"
+(
+	pids_agree 1 "$p1"
+	echo $? >"$logs/pids_agree.rc"
+) &
+pa=$!
+within 5 [ -s "$logs/pids_agree.rc" ] && [ "$(cat "$logs/pids_agree.rc")" = 0 ]
+verdict "vm-1: pids_agree returns, and passes, within 5 s with a FIFO as firecracker.pid"
+kill "$pa" 2>/dev/null
 check "vm-1: the console shows login: within 60 s" within 60 console_has 1 'login:'
 within 60 console_has 1 'fenice-check:'
 line=$(grep -a 'fenice-check:' "$logs/vm-1.$p1.console" | tr -d '\r' | tail -n 1)
@@ -201,7 +269,7 @@ verdict "vm-21: stop, nothing left"
 echo "== 2. Two VMs at once"
 p2=$(vm start 2)
 check "vm-2: started, pids agree ($p2)" pids_agree 2 "$p2"
-check "vm-2: Uid and Gid are 100002, Groups is empty" ids 2 "$p2"
+check "vm-2: Uid and Gid are 100002, Groups is empty" ids 2 "/proc/$p2"
 check "vm-1 and vm-2 run as different uids" \
 	[ "$(awk '/^Uid:/ { print $2 }' "/proc/$p1/status")" != "$(awk '/^Uid:/ { print $2 }' "/proc/$p2/status")" ]
 check "vm-2: the console shows login: within 60 s" within 60 console_has 2 'login:'
@@ -547,6 +615,35 @@ info "11. vm-1: idle cgroup memory.current=$mem_cur bytes"
 verdict "11. vm-1: idle Firecracker Pss from smaps_rollup ($pss KiB) and cgroup memory.current ($mem_cur bytes) are positive"
 vm stop 1 && gone 1
 verdict "11. vm-1: stop after measure, nothing left"
+
+echo "== 12. The seccomp filter (#237)"
+# Firecracker's filters, vmm.bpf, api.bpf and vcpu.bpf, made from the JSON of
+# the release the Host's firecracker comes from (tests/jail/stage). Each
+# try runs in a child of posture, as uid and gid 100050, which no VM here
+# uses: under its filter it must die by SIGSYS, and with no filter it must
+# return, so the check can fail. A jailed Firecracker would exit with 148
+# instead, from its own SIGSYS handler (lab-verification.md section 5).
+check "12. each try dies by SIGSYS under its filter and returns with none, and each control returns" \
+	"$posture" seccomp -uid 100050 -gid 100050 "$here/seccomp" 2>&1
+# The thread check of section 1 can fail: Firecracker with --no-seccomp
+# installs no filter on any thread.
+p12=$(VMSH_FC_ARGS=--no-seccomp vm start 1)
+check "12. vm-1 with --no-seccomp: started, pids agree ($p12)" pids_agree 1 "$p12"
+info "12. vm-1 with --no-seccomp: threads $(threads "$p12")"
+ok=1
+nt=0
+for t in "/proc/$p12/task"/*; do
+	# An empty or wrong pid leaves the glob as it is: count only real
+	# threads, so the verdict below cannot pass on none.
+	[ -r "$t/status" ] || continue
+	nt=$((nt + 1))
+	info "12. vm-1 with --no-seccomp: thread ${t##*/} ($(cat "$t/comm" 2>/dev/null)): $(grep -E '^(Seccomp|Seccomp_filters|NoNewPrivs):' "$t/status" | tr '\t\n' '  ')"
+	thread_seccomp "$t" && ok=
+done
+[ "$nt" -ge 3 ] && [ -n "$ok" ]
+verdict "12. vm-1 with --no-seccomp: $nt threads, and no thread passes the check of section 1, so that check can fail"
+vm stop 1 && gone 1
+verdict "12. vm-1: stop, nothing left"
 
 echo "== End"
 [ -z "$(ls "$base")" ] && [ -z "$(ls -d "$cgroups"/*/ 2>/dev/null)" ]

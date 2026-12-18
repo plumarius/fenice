@@ -1,5 +1,5 @@
 // Package pkt builds the IPv4 and UDP headers that netprobe and tapframe
-// write by hand, and names the errnos they print. It is test code: nothing
+// write by hand, and names the errnos that they and posture print. It is test code: nothing
 // of tests/jail is in a Host image.
 package pkt
 
@@ -105,9 +105,12 @@ func Fold(acc uint32) uint16 {
 var errnoNames = map[syscall.Errno]string{
 	syscall.EPERM:           "EPERM",
 	syscall.ENOENT:          "ENOENT",
+	syscall.ESRCH:           "ESRCH",
 	syscall.EINTR:           "EINTR",
 	syscall.EIO:             "EIO",
+	syscall.EBADF:           "EBADF",
 	syscall.EACCES:          "EACCES",
+	syscall.EFAULT:          "EFAULT",
 	syscall.EAGAIN:          "EAGAIN",
 	syscall.ENOMEM:          "ENOMEM",
 	syscall.EBUSY:           "EBUSY",
@@ -117,6 +120,7 @@ var errnoNames = map[syscall.Errno]string{
 	syscall.ENFILE:          "ENFILE",
 	syscall.EMFILE:          "EMFILE",
 	syscall.EPIPE:           "EPIPE",
+	syscall.ENOSYS:          "ENOSYS",
 	syscall.EMSGSIZE:        "EMSGSIZE",
 	syscall.ENOPROTOOPT:     "ENOPROTOOPT",
 	syscall.EPROTONOSUPPORT: "EPROTONOSUPPORT",

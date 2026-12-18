@@ -1,0 +1,316 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"unsafe"
+
+	"github.com/plumarius/fenice/tests/jail/internal/creds"
+	"github.com/plumarius/fenice/tests/jail/internal/pkt"
+)
+
+// devInoOf is the device and inode of a stat result.
+func devInoOf(st *syscall.Stat_t) devIno { return devIno{dev: st.Dev, ino: st.Ino} }
+
+// statDevIno is stat, following links, as device and inode.
+func statDevIno(path string) (devIno, error) {
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		return devIno{}, fmt.Errorf("stat %s: %w", path, err)
+	}
+	return devInoOf(&st), nil
+}
+
+// checkRoot reports whether /proc/PID/root/ is dir, by device and inode, and
+// prints the line that says so. A readlink compare would only compare
+// names.
+func checkRoot(r *report, pid int, dir string) bool {
+	root := fmt.Sprintf("/proc/%d/root/", pid)
+	a, err := statDevIno(root)
+	if err != nil {
+		r.fail("pid %d: %v", pid, err)
+		return false
+	}
+	b, err := statDevIno(dir)
+	if err != nil {
+		r.fail("pid %d: %v", pid, err)
+		return false
+	}
+	if a != b {
+		r.fail("pid %d: %s is dev:ino %s, but %s is %s", pid, root, a, dir, b)
+		return false
+	}
+	r.pass("pid %d: %s is %s, dev:ino %s on both", pid, root, dir, a)
+	return true
+}
+
+func checkFDs(r *report, pid int, dir string) {
+	// The guard of the walk below: with any other root, every fd under
+	// that root would count as in the jail. The root check of its own
+	// prints the PASS line, so this one stays quiet when the root is right.
+	if !checkRoot(&report{w: io.Discard}, pid, dir) {
+		r.fail("pid %d: the fds are not checked: the root is not the jail (see posture root)", pid)
+		return
+	}
+	// Every entry of Firecracker's own view of the jail, with lstat: a
+	// symlink in the jail counts as itself, never as what it names.
+	root := fmt.Sprintf("/proc/%d/root/", pid)
+	jail := map[devIno]bool{}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		jail[devInoOf(fi.Sys().(*syscall.Stat_t))] = true
+		return nil
+	})
+	if err != nil {
+		r.fail("pid %d: reading the jail: %v", pid, err)
+		return
+	}
+	r.info("pid %d: %d files in the jail, as Firecracker sees it", pid, len(jail))
+
+	fdDir := fmt.Sprintf("/proc/%d/fd", pid)
+	ents, err := os.ReadDir(fdDir)
+	if err != nil {
+		r.fail("pid %d: %v", pid, err)
+		return
+	}
+	var bad []string
+	n := 0
+	for _, e := range ents {
+		fd, _ := strconv.Atoi(e.Name())
+		p := filepath.Join(fdDir, e.Name())
+		link, err := os.Readlink(p)
+		var st syscall.Stat_t
+		if err == nil {
+			err = syscall.Stat(p, &st)
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			r.info("pid %d: fd %d closed while it was read: skipped", pid, fd)
+			continue
+		}
+		if err != nil {
+			r.info("pid %d: fd %d: %v", pid, fd, err)
+			bad = append(bad, fmt.Sprintf("%d (%v)", fd, err))
+			continue
+		}
+		n++
+		rule, ok := classifyFD(fd, link, st.Mode&sIFMT, isOPath(pid, fd), jail[devInoOf(&st)])
+		if !ok {
+			rule = "no rule"
+			bad = append(bad, fmt.Sprintf("%d (%s)", fd, link))
+		}
+		r.info("pid %d: fd %d %s: %s", pid, fd, link, rule)
+	}
+	if len(bad) > 0 {
+		r.fail("pid %d: fds that match no rule: %s", pid, strings.Join(bad, ", "))
+		return
+	}
+	r.pass("pid %d: each of its %d fds is 0 to 2, a file in the jail, an allowed anonymous inode or a socket", pid, n)
+}
+
+// isOPath reports whether fd of pid was opened with O_PATH, from the flags
+// line of /proc/PID/fdinfo/FD, in octal. O_PATH is 010000000 on x86_64.
+func isOPath(pid, fd int) bool {
+	b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/fdinfo/%d", pid, fd))
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, "flags:"); ok {
+			flags, _ := strconv.ParseUint(strings.TrimSpace(v), 8, 64)
+			return flags&0o10000000 != 0
+		}
+	}
+	return false
+}
+
+// The arguments of PR_SCHED_CORE_GET (include/uapi/linux/prctl.h,
+// include/linux/pid.h).
+const (
+	prSchedCore    = 62
+	prSchedCoreGet = 0
+	pidtypePID     = 0
+)
+
+func printCookies(r *report, pid int) {
+	task := fmt.Sprintf("/proc/%d/task", pid)
+	ents, err := os.ReadDir(task)
+	if err != nil {
+		r.info("pid %d: no threads to read: %v", pid, err)
+		return
+	}
+	for _, e := range ents {
+		tid, _ := strconv.Atoi(e.Name())
+		comm, _ := os.ReadFile(filepath.Join(task, e.Name(), "comm"))
+		var cookie uint64
+		_, _, errno := syscall.Syscall6(sysPrctl, prSchedCore, prSchedCoreGet, uintptr(tid),
+			pidtypePID, uintptr(unsafe.Pointer(&cookie)), 0)
+		text := fmt.Sprintf("core scheduling cookie %#x", cookie)
+		if errno != 0 {
+			// ENODEV: the Host has no SMT, or has it turned off
+			// (lab-verification.md section 7).
+			text = "PR_SCHED_CORE_GET: " + pkt.ErrnoName(errno)
+		}
+		r.info("pid %d: thread %d (%s): %s", pid, tid, strings.TrimSpace(string(comm)), text)
+	}
+}
+
+func checkSeccomp(r *report, uid, gid int, dir string) {
+	for _, c := range calls {
+		for _, f := range []string{c.filter, "none"} {
+			file := "none"
+			if f != "none" {
+				file = filepath.Join(dir, f+".bpf")
+			}
+			line, ok := judge(c, f, runChild(uid, gid, file, c.name))
+			if ok {
+				r.pass("%s", line)
+			} else {
+				r.fail("%s", line)
+			}
+		}
+	}
+}
+
+// runChild runs "posture try" for one call and filter, and says how it
+// ended. The child starts as root, because the tools tmpfs and the binary
+// are root's and mode 0700 (tests/jail/lib.sh), and drops its ids itself.
+// GODEBUG=asyncpreemptoff=1: no preemption signal may reach the child's
+// thread once its filter is loaded, since the Go runtime's handler would
+// run under the filter.
+func runChild(uid, gid int, file, name string) childResult {
+	cmd := exec.Command("/proc/self/exe", "try", "-uid", strconv.Itoa(uid), "-gid", strconv.Itoa(gid), file, name)
+	cmd.Args[0] = "posture"
+	cmd.Env = []string{"GODEBUG=asyncpreemptoff=1"}
+	cmd.Dir = "/"
+	var out, errOut bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errOut
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if err != nil && !errors.As(err, &ee) {
+		return childResult{stderr: err.Error()}
+	}
+	res := childResult{stderr: errOut.String()}
+	for _, l := range strings.Split(out.String(), "\n") {
+		if l == "armed" {
+			res.armed = true
+		}
+	}
+	ws := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	switch {
+	case ws.Signaled():
+		res.signal = int(ws.Signal())
+	default:
+		res.code = ws.ExitStatus()
+	}
+	return res
+}
+
+// The child's filter, in global variables: the kernel reads them when the
+// filter is loaded, and the strings of the call must stay where they are
+// until the call. Package variables are never moved or freed.
+var (
+	filter []sockFilter
+	prog   sockFprog
+	keep   [][]byte
+)
+
+// sockFprog is struct sock_fprog on amd64.
+type sockFprog struct {
+	len    uint16
+	_      [6]byte
+	filter *sockFilter
+}
+
+// kernelSigaction is the kernel's struct sigaction on amd64, for
+// rt_sigaction. All zero is SIG_DFL with no flags and an empty mask.
+type kernelSigaction struct {
+	handler  uintptr
+	flags    uint64
+	restorer uintptr
+	mask     uint64
+}
+
+const (
+	prSetNoNewPrivs      = 38
+	seccompSetModeFilter = 1
+)
+
+// try is the child of seccomp. It returns only when a step before the
+// filter failed; otherwise armed ends the process.
+func try(uid, gid int, file string, c call, stdout, stderr io.Writer) int {
+	// The filter is loaded on this thread only, so every step from here
+	// to the end must run on it.
+	runtime.LockOSThread()
+	if file == "none" {
+		filter = []sockFilter{{code: bpfRetK, k: seccompRetAllow}}
+	} else {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			say(stderr, "posture: %v\n", err)
+			return 1
+		}
+		filter = parseFilter(b)
+	}
+	prog = sockFprog{len: uint16(len(filter)), filter: &filter[0]}
+
+	if err := creds.Drop(uid, gid); err != nil {
+		say(stderr, "posture: %v\n", err)
+		return 1
+	}
+
+	var a [6]uintptr
+	for i, x := range c.args {
+		switch {
+		case x.str != "":
+			b := append([]byte(x.str), 0)
+			keep = append(keep, b)
+			a[i] = uintptr(unsafe.Pointer(&b[0]))
+		case x.self == selfPID:
+			a[i] = uintptr(syscall.Getpid())
+		case x.self == selfTID:
+			a[i] = uintptr(syscall.Gettid())
+		default:
+			a[i] = x.n
+		}
+	}
+
+	// The Go runtime has its own SIGSYS handler, which would turn the
+	// signal into exit status 2 and a stack trace on stderr. With SIG_DFL
+	// the kernel kills the child by SIGSYS, which the parent sees.
+	var dfl kernelSigaction
+	_, _, _ = syscall.RawSyscall6(syscall.SYS_RT_SIGACTION, sigSYS, uintptr(unsafe.Pointer(&dfl)), 0, 8, 0, 0)
+	say(stdout, "armed\n")
+	armed(c.nr, a)
+	return 1
+}
+
+// armed loads the filter on this thread and makes the call, with raw
+// system calls only: no Go runtime code may run under the filter. It ends
+// the process with exit_group(errno), 0 when the call returned no error.
+// A prctl or seccomp that fails leaves the call unfiltered, and the try
+// then returns, which the parent reports as a failure.
+// No TSYNC: the filter is this thread's only, so the runtime's other
+// threads keep working. nosplit, and so is syscall.RawSyscall6: no stack
+// check, which could call into the runtime, runs after the filter.
+//
+//go:nosplit
+func armed(nr uintptr, a [6]uintptr) {
+	_, _, _ = syscall.RawSyscall6(sysPrctl, prSetNoNewPrivs, 1, 0, 0, 0, 0)
+	_, _, _ = syscall.RawSyscall(sysSeccomp, seccompSetModeFilter, 0, uintptr(unsafe.Pointer(&prog)))
+	_, _, e := syscall.RawSyscall6(nr, a[0], a[1], a[2], a[3], a[4], a[5])
+	_, _, _ = syscall.RawSyscall(syscall.SYS_EXIT_GROUP, uintptr(e), 0, 0)
+}

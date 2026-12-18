@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"syscall"
 	"unsafe"
+
+	"github.com/plumarius/fenice/tests/jail/internal/creds"
 )
 
 // tap is an open file of a TAP device, attached as Firecracker attaches.
@@ -32,7 +34,7 @@ func attach(dev string, uid, gid int) (*tap, error) {
 	}
 	t := &tap{fd: fd, dev: dev}
 	if uid >= 0 {
-		if err := drop(uid, gid); err != nil {
+		if err := creds.Drop(uid, gid); err != nil {
 			t.close()
 			return nil, err
 		}
@@ -55,22 +57,6 @@ func attach(dev string, uid, gid int) (*tap, error) {
 		return nil, fmt.Errorf("TUNSETVNETHDRSZ %d: %w", size, err)
 	}
 	return t, nil
-}
-
-// drop sets every uid and gid of the process to uid and gid, with no
-// supplementary groups, as the jailer does for Firecracker. Go's syscall
-// package makes each call on every thread of the process on Linux.
-func drop(uid, gid int) error {
-	if err := syscall.Setgroups(nil); err != nil {
-		return fmt.Errorf("setgroups: %w", err)
-	}
-	if err := syscall.Setresgid(gid, gid, gid); err != nil {
-		return fmt.Errorf("setresgid %d: %w", gid, err)
-	}
-	if err := syscall.Setresuid(uid, uid, uid); err != nil {
-		return fmt.Errorf("setresuid %d: %w", uid, err)
-	}
-	return nil
 }
 
 // addrs returns the MAC address and the IPv4 address of the device.

@@ -123,14 +123,16 @@ agent:
 # The tools of tests/jail/stage that the Host tests use: fcapi, the
 # Firecracker API client; nftgen, the nftables text of internal/network;
 # tapframe, the stand-in for a hostile guest's frames; netprobe, the guest
-# agent and probes of net-test.sh; and sshprobe, which times TCP port 22
-# accept and the SSH banner read.
+# agent and probes of net-test.sh; sshprobe, which times TCP port 22
+# accept and the SSH banner read; and posture, which checks a jailed
+# Firecracker from the Host and tries its seccomp filters.
 jail-tools:
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/fcapi-linux-amd64 ./tests/jail/fcapi
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/nftgen-linux-amd64 ./tests/jail/nftgen
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/tapframe-linux-amd64 ./tests/jail/tapframe
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/netprobe-linux-amd64 ./tests/jail/netprobe
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/sshprobe-linux-amd64 ./tests/jail/sshprobe
+	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/posture-linux-amd64 ./tests/jail/posture
 
 generate:
 	$(BUF) generate
