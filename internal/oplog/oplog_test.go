@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/slogtest"
@@ -373,6 +374,18 @@ func TestUptimeAndUTCTime(t *testing.T) {
 	ts, _ := m["time"].(string)
 	if !strings.HasSuffix(ts, "Z") {
 		t.Errorf("time = %q, want UTC with a Z suffix", ts)
+	}
+}
+
+// The first boot on the test VM printed "up":1.6800000000000002.
+func TestUptimePrintsShort(t *testing.T) {
+	for _, d := range []time.Duration{1680 * time.Millisecond, 1699 * time.Millisecond, 1684 * time.Millisecond} {
+		var buf bytes.Buffer
+		slog.New(NewHandler(&buf, &Options{Uptime: func() time.Duration { return d }})).Info("x")
+		want := fmt.Sprintf(`"up":%s}`, strconv.FormatFloat(float64(d.Milliseconds())/1000, 'f', -1, 64))
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("%v: got %s, want %s", d, buf.String(), want)
+		}
 	}
 }
 

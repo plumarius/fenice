@@ -201,7 +201,10 @@ type uptimeHandler struct {
 }
 
 func (h uptimeHandler) Handle(ctx context.Context, r slog.Record) error {
-	r.AddAttrs(slog.Float64("up", h.uptime().Round(time.Millisecond).Seconds()))
+	// Whole milliseconds divided once, so the float prints short: 1.68,
+	// not the 1.6800000000000002 that Duration.Seconds gives.
+	ms := h.uptime().Round(time.Millisecond).Milliseconds()
+	r.AddAttrs(slog.Float64("up", float64(ms)/1000))
 	return h.Handler.Handle(ctx, r)
 }
 
