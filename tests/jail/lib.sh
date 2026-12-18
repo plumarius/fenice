@@ -114,10 +114,11 @@ ssh_open() {
 
 # tools_up: copies the tools to their own tmpfs, nosuid and nodev, and
 # runs them from there: the staging disk is mounted noexec. vm.sh runs
-# nftgen from there too ($JAIL_TOOLS, by default this folder).
+# fcapi, nftgen and sshprobe from there too ($JAIL_TOOLS, by default this
+# folder).
 tools_up() {
 	mkdir -p "$bin" && mount -t tmpfs -o size=48m,mode=0700,nosuid,nodev fenice-test "$bin" &&
-		for t in fcapi nftgen tapframe netprobe; do
+		for t in fcapi nftgen tapframe netprobe sshprobe; do
 			cp "$here/$t" "$bin/" && chmod 0700 "$bin/$t" || return 1
 		done
 }

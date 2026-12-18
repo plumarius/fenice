@@ -134,6 +134,60 @@ if [ -e "$dir/logs/vm-7.$pid.stopped" ]; then
 	failed=1
 fi
 
+# supervise records t3 (CLOCK_MONOTONIC ns) when $JAIL_TOOLS/fcapi exists.
+mkdir -p "$dir/tools"
+cat >"$dir/tools/fcapi" <<'EOF'
+#!/bin/sh
+[ "$1" = -now ] && echo 123456789000
+EOF
+chmod +x "$dir/tools/fcapi"
+export JAIL_TOOLS="$dir/tools"
+fake 'exit 0'
+args='supervise 7 --id vm-7'
+expect 0 'supervise with fcapi records t3' 'exited with code 0'
+pid=$(cat "$dir/logs/vm-7.current" 2>/dev/null)
+if [ "$(cat "$dir/logs/vm-7.$pid.t3" 2>/dev/null)" != 123456789000 ]; then
+	echo "FAIL: supervise did not write t3 for pid $pid" >&2
+	failed=1
+fi
+
+# check-chain accepts a clean critical-chain ssh.service and rejects empty,
+# unrelated, chrony-wait.service or e2scrub_reap.service chains (#162).
+cat >"$dir/chain-ok.txt" <<'EOF'
+ssh.service +290ms
+'-basic.target @1.626s
+  '-sysinit.target @1.622s
+EOF
+args="check-chain $dir/chain-ok.txt"
+expect 0 'check-chain clean'
+
+cat >"$dir/chain-chrony.txt" <<'EOF'
+ssh.service +290ms
+'-chrony-wait.service @8.000s
+EOF
+args="check-chain $dir/chain-chrony.txt"
+expect 1 'check-chain rejects chrony-wait.service' 'chrony-wait.service is on the path to ssh.service'
+
+cat >"$dir/chain-scrub.txt" <<'EOF'
+ssh.service +290ms
+'-e2scrub_reap.service @1.200s
+EOF
+args="check-chain $dir/chain-scrub.txt"
+expect 1 'check-chain rejects e2scrub_reap.service' 'e2scrub_reap.service is on the path to ssh.service'
+
+: >"$dir/chain-empty.txt"
+args="check-chain $dir/chain-empty.txt"
+expect 1 'check-chain rejects empty file' 'missing or empty'
+
+echo "basic.target @1.0s" >"$dir/chain-nossh.txt"
+args="check-chain $dir/chain-nossh.txt"
+expect 1 'check-chain rejects missing ssh.service' 'has no line for ssh.service'
+
+# An error of systemd-analyze names ssh.service, but has no chain in it.
+echo 'Failed to get ID for unit ssh.service: Unit ssh.service not loaded.' >"$dir/chain-err.txt"
+args="check-chain $dir/chain-err.txt"
+expect 1 'check-chain rejects an error of systemd-analyze' 'has no line for ssh.service'
+
 if [ "$failed" -ne 0 ]; then
 	exit 1
 fi

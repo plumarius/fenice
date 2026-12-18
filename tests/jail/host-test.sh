@@ -126,7 +126,7 @@ vm setup-cgroup
 [ -d "$cgroups" ] && [ -d "$base" ]
 verdict "setup-cgroup made $cgroups and $base"
 tools_up
-verdict "fcapi, nftgen, tapframe and netprobe copied to their own tmpfs, $bin"
+verdict "fcapi, nftgen, tapframe, netprobe and sshprobe copied to their own tmpfs, $bin"
 mkdir -p "$logs"
 out=$(vm net-init 2>&1)
 r=$?
@@ -504,6 +504,49 @@ for mode in periodic oneshot; do
 	vm stop 1 && gone 1
 	verdict "$mode: vm-1: stop, nothing left"
 done
+
+echo "== 11. Boot timings and guest analysis (#162)"
+out=$(vm measure 1 2>&1)
+r=$?
+printf '%s\n' "$out" | sed 's/^/INFO: /'
+[ "$r" -eq 0 ]
+verdict "11. vm-1: vm.sh measure 1 exits 0"
+p11=$(cur 1)
+check "11. vm-1: pids agree ($p11)" pids_agree 1 "$p11"
+for label in 'jailer started:' 'InstanceStart returned:' 'TCP port 22 accepts:' 'SSH banner read:' 'SSH-2.0-'; do
+	case $out in
+	*"$label"*) pass "11. vm-1: measure output contains \"$label\"" ;;
+	*) fail "11. vm-1: measure output is missing \"$label\"" ;;
+	esac
+done
+tf=$logs/vm-1.$p11.timings
+t3=$(sed -n 's/^jailer_started_ns=//p' "$tf" 2>/dev/null)
+t4=$(sed -n 's/^instance_start_ns=//p' "$tf" 2>/dev/null)
+t5=$(sed -n 's/^tcp_ns=//p' "$tf" 2>/dev/null)
+t6=$(sed -n 's/^banner_ns=//p' "$tf" 2>/dev/null)
+[ -n "$t3" ] && [ -n "$t4" ] && [ -n "$t5" ] && [ -n "$t6" ] &&
+	[ "$t3" -gt 0 ] && [ "$t4" -ge "$t3" ] && [ "$t5" -ge "$t4" ] && [ "$t6" -ge "$t5" ]
+verdict "11. vm-1: recorded monotonic timestamps are ordered (t3=$t3 <= t4=$t4 <= t5=$t5 <= t6=$t6)"
+f_sum=$logs/vm-1.$p11.systemd-analyze.txt
+f_blame=$logs/vm-1.$p11.systemd-analyze-blame.txt
+f_chain=$logs/vm-1.$p11.systemd-analyze-critical-chain.txt
+check "11. vm-1: saved systemd-analyze is non-empty and reports Startup finished" grep -q 'Startup finished in' "$f_sum"
+check "11. vm-1: saved systemd-analyze blame is non-empty" [ -s "$f_blame" ]
+check "11. vm-1: saved critical-chain ssh.service passes check-chain" vm check-chain "$f_chain"
+info "11. vm-1: systemd-analyze:"
+sed 's/^/INFO:   /' "$f_sum"
+info "11. vm-1: systemd-analyze critical-chain ssh.service:"
+sed 's/^/INFO:   /' "$f_chain"
+info "11. vm-1: systemd-analyze blame (top 20):"
+head -n 20 "$f_blame" | sed 's/^/INFO:   /'
+pss=$(awk '/^Pss:/ { print $2 }' "/proc/$p11/smaps_rollup" 2>/dev/null)
+mem_cur=$(cat "$cgroups/vm-1/memory.current" 2>/dev/null)
+info "11. vm-1: idle smaps_rollup: $(grep -E '^(Rss|Pss|Pss_Anon|Pss_File|Pss_Shmem):' "/proc/$p11/smaps_rollup" | tr '\n' ' ')"
+info "11. vm-1: idle cgroup memory.current=$mem_cur bytes"
+[ "${pss:-0}" -gt 0 ] && [ "${mem_cur:-0}" -gt 0 ]
+verdict "11. vm-1: idle Firecracker Pss from smaps_rollup ($pss KiB) and cgroup memory.current ($mem_cur bytes) are positive"
+vm stop 1 && gone 1
+verdict "11. vm-1: stop after measure, nothing left"
 
 echo "== End"
 [ -z "$(ls "$base")" ] && [ -z "$(ls -d "$cgroups"/*/ 2>/dev/null)" ]

@@ -15,10 +15,20 @@
 #                       after the table was deleted)
 #   start N [--no-config] [--force]
 #                       clean up, make the VM's network, set up the jail,
-#                       start Firecracker under the jailer, and print
-#                       Firecracker's pid. With --no-config Firecracker waits
-#                       on its API, never boots the guest and never opens
-#                       tap0, so tapframe can.
+#                       start Firecracker under the jailer, configure it and
+#                       send InstanceStart via fcapi, and print Firecracker's
+#                       pid. With --no-config Firecracker waits on its API,
+#                       never boots the guest and never opens tap0, so
+#                       tapframe can.
+#   measure N [--force] start VM N, wait for TCP port 22 and the SSH banner,
+#                       print the four boot timestamps (jailer started,
+#                       InstanceStart returned, TCP port 22 accepts, SSH
+#                       banner read), save systemd-analyze / blame /
+#                       critical-chain ssh.service from the guest, check that
+#                       chrony-wait.service and e2scrub_reap.service are not
+#                       on the path to ssh.service, and print idle memory.
+#   check-chain FILE    check a saved systemd-analyze critical-chain
+#                       ssh.service file for forbidden units
 #   status N            the latest run's jailer stderr, the end of its
 #                       console, and its exit code; exits 1 for a failed run
 #   clean N [--force]   kill the VM, unmount and remove its jail and cgroup
@@ -60,12 +70,15 @@
 # Firecracker's pid, so a late writer of an old run never mixes with a new
 # one: vm-N.PID.console (Firecracker's stdout: the guest's serial console and
 # Firecracker's own log), vm-N.PID.jailer.log (stderr of the jailer and of
-# Firecracker), vm-N.PID.exit, and vm-N.PID.supervisor (the pid of the shell
-# that waits for it). vm-N.current holds the pid of the latest run. The
-# nftables files that vm.sh loads go there too: fenice.nft (the root
-# table), vm-N.ns.nft, vm-N.add.nft and vm-N.del.nft. nftgen
-# (tests/jail/nftgen) renders them; it runs from $JAIL_TOOLS (default
-# /run/fenice-test), because the staging disk is mounted noexec.
+# Firecracker), vm-N.PID.exit, vm-N.PID.supervisor (the pid of the shell
+# that waits for it), vm-N.PID.t3 (CLOCK_MONOTONIC ns when jailer started),
+# vm-N.PID.timings, and (from measure) vm-N.PID.systemd-analyze.txt,
+# vm-N.PID.systemd-analyze-blame.txt and
+# vm-N.PID.systemd-analyze-critical-chain.txt. vm-N.current holds the pid of
+# the latest run. The nftables files that vm.sh loads go there too:
+# fenice.nft (the root table), vm-N.ns.nft, vm-N.add.nft and vm-N.del.nft.
+# fcapi, nftgen and sshprobe run from $JAIL_TOOLS (default /run/fenice-test),
+# because the staging disk is mounted noexec.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -111,7 +124,7 @@ die() {
 }
 
 usage() {
-	die "usage: vm.sh setup-cgroup | net-init | start N [--no-config] [--force] | status N | clean N [--force] | stop N [--force] | supervise N ARGS"
+	die "usage: vm.sh setup-cgroup | net-init | start N [--no-config] [--force] | measure N [--force] | check-chain FILE | status N | clean N [--force] | stop N [--force] | supervise N ARGS"
 }
 
 # vm N: checks the short id and sets the names of the VM's parts.
@@ -184,13 +197,20 @@ result() {
 # --new-pid-ns), so $! is Firecracker's pid, and wait gets its exit code.
 supervise() {
 	mkdir -p "$logs" || exit 1
+	t3=
+	if [ -x "$tools/fcapi" ]; then
+		t3=$("$tools/fcapi" -now 2>/dev/null) || t3=
+	fi
 	"$JAILER" "$@" </dev/null >"$logs/$id.sv$$.console" 2>"$logs/$id.sv$$.jailer.log" &
 	pid=$!
 	# Pids repeat after a reboot, and the logs live on the staging disk:
 	# files of an older run with this pid must not count for this one.
-	rm -f "$logs/$id.$pid.exit" "$logs/$id.$pid.stopped"
+	rm -f "$logs/$id.$pid.exit" "$logs/$id.$pid.stopped" "$logs/$id.$pid.t3" "$logs/$id.$pid.timings"
 	mv "$logs/$id.sv$$.console" "$logs/$id.$pid.console"
 	mv "$logs/$id.sv$$.jailer.log" "$logs/$id.$pid.jailer.log"
+	if [ -n "$t3" ]; then
+		echo "$t3" >"$logs/$id.$pid.t3.new" && mv -f "$logs/$id.$pid.t3.new" "$logs/$id.$pid.t3"
+	fi
 	echo $$ >"$logs/$id.$pid.supervisor"
 	echo "$pid" >"$logs/$id.current.new" && mv -f "$logs/$id.current.new" "$logs/$id.current"
 	wait "$pid"
@@ -221,6 +241,23 @@ nftgen() {
 		return 1
 	fi
 	"$tools/nftgen" "$@"
+}
+
+# fcapi ARGS: runs fcapi from $tools, or fails with a message.
+fcapi() {
+	if [ ! -x "$tools/fcapi" ]; then
+		echo "vm.sh: no $tools/fcapi: copy fcapi to a tmpfs and set JAIL_TOOLS to it (host-test.sh does this in its section 0)" >&2
+		return 1
+	fi
+	"$tools/fcapi" "$@"
+}
+
+# require_sshprobe: fails with a message unless sshprobe is executable in $tools.
+require_sshprobe() {
+	if [ ! -x "$tools/sshprobe" ]; then
+		echo "vm.sh: no $tools/sshprobe: copy sshprobe to a tmpfs and set JAIL_TOOLS to it (host-test.sh does this in its section 0)" >&2
+		return 1
+	fi
 }
 
 # load FILE ARGS: renders "nftgen ARGS" into FILE and loads it in the root
@@ -555,10 +592,6 @@ start() {
 	chmod 0600 "$disk" || die "$id: chmod of $disk failed"
 	mount --bind "$disk" "$jail/root/rootfs.ext4" || die "$id: binding the disk failed"
 
-	# Firecracker reads the config as its own uid after the jailer's
-	# pivot_root, and panics when it cannot (main.rs lines 387 to 390). So
-	# the VM's gid may read it, and only read it.
-	set --
 	# ip= (Documentation/admin-guide/nfs/nfsroot.rst): the guest's
 	# address, no server, the gateway, the /30 mask, the hostname, the
 	# device, no autoconfiguration, and the DNS server. The guest image
@@ -566,7 +599,7 @@ start() {
 	# customize.sh).
 	ip_arg="ip=$guest::$gateway:255.255.255.252:$id:eth0:off:$gateway"
 	if [ -n "$config" ]; then
-		cat >"$jail/root/vm.json" <<EOF || die "$id: writing the config failed"
+		cat >"$logs/$id.config.json" <<EOF || die "$id: writing the config failed"
 {
   "boot-source": {"kernel_image_path": "/vmlinux", "boot_args": "$boot_args $ip_arg$extra"},
   "drives": [{"drive_id": "rootfs", "path_on_host": "/rootfs.ext4", "is_root_device": true, "is_read_only": false}],
@@ -574,9 +607,6 @@ start() {
   "machine-config": {"vcpu_count": $vcpus, "mem_size_mib": $guest_mib}
 }
 EOF
-		chown "root:$uid" "$jail/root/vm.json" || die "$id: chown of the config failed"
-		chmod 0440 "$jail/root/vm.json" || die "$id: chmod of the config failed"
-		set -- --config-file /vm.json
 	fi
 
 	# The flags of ADR 0015. fsize: the guest writes up to the end of its
@@ -589,7 +619,7 @@ EOF
 		--chroot-base-dir "$base" --netns "$netns" --cgroup-version 2 --parent-cgroup fenice/vms \
 		--cgroup "cpuset.cpus=$cpus" --cgroup "memory.max=$mem" --cgroup "pids.max=$pids_max" \
 		--resource-limit "fsize=$size" \
-		-- --api-sock /run/firecracker.socket "$@" \
+		-- --api-sock /run/firecracker.socket \
 		</dev/null >>"$logs/$id.supervise.log" 2>&1 &
 
 	i=0
@@ -599,6 +629,25 @@ EOF
 		sleep 0.01
 	done
 	pid=$(current)
+	if [ -n "$config" ]; then
+		# Configure the microVM and send InstanceStart over the API socket,
+		# so we get an exact CLOCK_MONOTONIC timestamp for InstanceStart
+		# returned (#162). fcapi polls the socket every 1 ms.
+		boot_out=$(fcapi -boot "$logs/$id.config.json" -within 5s \
+			-exit-file "$logs/$id.$pid.exit" "$jail/root/run/firecracker.socket") || {
+			if [ -f "$logs/$id.$pid.exit" ]; then
+				result "$pid" "$(cat "$logs/$id.$pid.exit")" >&2
+			fi
+			die "$id: configuring or starting Firecracker (pid $pid) failed"
+		}
+		t3=$(cat "$logs/$id.$pid.t3" 2>/dev/null)
+		t4=$(printf '%s\n' "$boot_out" | sed -n 's/^instance_start_ns=//p')
+		[ -n "$t3" ] && [ -n "$t4" ] || die "$id: missing boot timestamps (t3=\"$t3\" t4=\"$t4\")"
+		cat >"$logs/$id.$pid.timings" <<EOF
+jailer_started_ns=$t3
+instance_start_ns=$t4
+EOF
+	fi
 	# The jailer writes firecracker.pid just before it execs Firecracker
 	# (jailer.md section 1.1, step 17b), so wait for both.
 	i=0
@@ -617,6 +666,152 @@ EOF
 	[ -z "$config" ] || pit_move "$pid"
 	undo=
 	echo "$pid"
+}
+
+# check_chain FILE: fails unless FILE is non-empty, names ssh.service, and
+# does not list chrony-wait.service or e2scrub_reap.service (#162).
+check_chain() {
+	f=$1
+	[ -s "$f" ] || {
+		echo "vm.sh: critical-chain file is missing or empty: $f" >&2
+		return 1
+	}
+	# A line that starts with ssh.service: an error of systemd-analyze,
+	# such as "Failed to get ID for unit ssh.service", only mentions it.
+	grep -q '^ssh\.service\( \|$\)' "$f" || {
+		echo "vm.sh: critical-chain has no line for ssh.service: $f" >&2
+		return 1
+	}
+	bad=0
+	for u in chrony-wait.service e2scrub_reap.service; do
+		if grep -qF "$u" "$f"; then
+			echo "vm.sh: $u is on the path to ssh.service ($f)" >&2
+			bad=1
+		fi
+	done
+	return "$bad"
+}
+
+# extract_prefixed FILE PREFIX: strips NUL and CR from FILE and prints the
+# text after PREFIX from the last fenice-analyze:begin block (if any), so a
+# retry after serial-getty's vhangup() never duplicates lines.
+extract_prefixed() {
+	tr -d '\000\r' <"$1" | awk -v p="$2" '{
+		if (index($0, "fenice-analyze:begin") > 0) {
+			n = 0
+			next
+		}
+		i = index($0, p)
+		if (i > 0) {
+			lines[++n] = substr($0, i + length(p))
+		}
+	}
+	END {
+		for (k = 1; k <= n; k++) print lines[k]
+	}'
+}
+
+# measure [--force]: starts VM N, times jailer started -> InstanceStart ->
+# TCP port 22 accept -> SSH banner read, saves systemd-analyze / blame /
+# critical-chain ssh.service from the guest, checks the critical chain, and
+# prints idle memory (#162).
+measure() {
+	for a; do
+		case $a in
+		--force) ;;
+		*) usage ;;
+		esac
+	done
+	require_sshprobe || exit 1
+	pid=$(start "$@") || exit 1
+	timings=$logs/$id.$pid.timings
+	t3=$(sed -n 's/^jailer_started_ns=//p' "$timings")
+	t4=$(sed -n 's/^instance_start_ns=//p' "$timings")
+	[ -n "$t3" ] && [ -n "$t4" ] || die "$id: missing t3/t4 in $timings"
+
+	# -v: why each attempt failed, and when, goes to vm-N.PID.sshprobe.log.
+	probe_log=$logs/$id.$pid.sshprobe.log
+	probe_out=$(in_ns "$tools/sshprobe" -v -local "$gateway" -ports "$forward_ports" -within 60s "$guest:22" 2>"$probe_log") ||
+		die "$id: sshprobe failed: $(tail -n 1 "$probe_log")"
+	t5=$(printf '%s\n' "$probe_out" | sed -n 's/^tcp_ns=//p')
+	t6=$(printf '%s\n' "$probe_out" | sed -n 's/^banner_ns=//p')
+	banner=$(printf '%s\n' "$probe_out" | sed -n 's/^banner=//p')
+	[ -n "$t5" ] && [ -n "$t6" ] && [ -n "$banner" ] || die "$id: bad sshprobe output: $probe_out"
+	cat >>"$timings" <<EOF
+tcp_ns=$t5
+banner_ns=$t6
+banner=$banner
+EOF
+
+	# Subtract in 64-bit integer arithmetic before formatting in awk so
+	# large CLOCK_MONOTONIC values never lose precision in float64.
+	d4=$((t4 - t3))
+	d5=$((t5 - t3))
+	d6=$((t6 - t3))
+	s5=$((t5 - t4))
+	s6=$((t6 - t5))
+	awk -v id="$id" -v pid="$pid" -v d4="$d4" -v d5="$d5" -v d6="$d6" \
+		-v s5="$s5" -v s6="$s6" -v banner="$banner" 'BEGIN {
+		printf "%s (pid %s): boot timings (from jailer started):\n", id, pid
+		printf "  jailer started:          0.0 ms\n"
+		printf "  InstanceStart returned:  %.1f ms (+%.1f ms)\n", d4 / 1e6, d4 / 1e6
+		printf "  TCP port 22 accepts:     %.1f ms (+%.1f ms)\n", d5 / 1e6, s5 / 1e6
+		printf "  SSH banner read:         %.1f ms (+%.1f ms) [%s]\n", d6 / 1e6, s6 / 1e6, banner
+	}'
+
+	console=$logs/$id.$pid.console
+	i=0
+	until grep -a -q 'fenice-analyze:done' "$console" 2>/dev/null; do
+		if grep -a -q 'fenice-analyze:error:' "$console" 2>/dev/null; then
+			err_line=$(extract_prefixed "$console" 'fenice-analyze:error:' | tail -n 1)
+			die "$id: guest boot analysis failed: $err_line"
+		fi
+		if [ -f "$logs/$id.$pid.exit" ]; then
+			die "$id: Firecracker (pid $pid) exited before fenice-analyze finished"
+		fi
+		i=$((i + 1))
+		[ "$i" -le 600 ] || die "$id: guest fenice-analyze did not finish within 60 s"
+		sleep 0.1
+	done
+
+	f_summary=$logs/$id.$pid.systemd-analyze.txt
+	f_blame=$logs/$id.$pid.systemd-analyze-blame.txt
+	f_chain=$logs/$id.$pid.systemd-analyze-critical-chain.txt
+	extract_prefixed "$console" 'fenice-analyze:summary:' >"$f_summary"
+	extract_prefixed "$console" 'fenice-analyze:blame:' >"$f_blame"
+	extract_prefixed "$console" 'fenice-analyze:chain:' >"$f_chain"
+	[ -s "$f_summary" ] || die "$id: empty systemd-analyze output in $f_summary"
+	[ -s "$f_blame" ] || die "$id: empty systemd-analyze blame output in $f_blame"
+	check_chain "$f_chain" || exit 1
+	echo "$id: saved systemd-analyze to $f_summary"
+	echo "$id: saved systemd-analyze blame to $f_blame"
+	echo "$id: saved systemd-analyze critical-chain ssh.service to $f_chain"
+	echo "$id: critical-chain check ok (chrony-wait.service and e2scrub_reap.service not on path to ssh.service)"
+
+	# The guest's CLOCK_MONOTONIC misses about 1 s of real time on the test
+	# VM: it starts late, and early in boot it runs on the jiffies clock
+	# source while the kernel writes its buffered log to ttyS0 with
+	# interrupts off ("sched_clock: Marking stable" in the console shows
+	# the difference). So systemd-analyze's kernel time is too short, and
+	# the boot times to compare are the Host's t4 to t6. Both lines are
+	# printed so that the difference stays visible.
+	ssh_us=$(extract_prefixed "$console" 'fenice-analyze:ssh-active-us:' | tail -n 1)
+	case $ssh_us in
+	'' | *[!0-9]*) die "$id: bad ssh.service ActiveEnterTimestampMonotonic: \"$ssh_us\"" ;;
+	esac
+	echo "guest_ssh_active_us=$ssh_us" >>"$timings"
+	awk -v ssh="$ssh_us" -v s5="$((t5 - t4))" 'BEGIN {
+		printf "  guest: ssh.service active at %.1f ms of the guest clock\n", ssh / 1e3
+		printf "  host:  TCP port 22 accepts %.1f ms after InstanceStart returned\n", s5 / 1e6
+	}'
+	echo "$id: sshprobe attempts (why each failed) are in $probe_log:"
+	awk -v t4="$t4" '$1 == "sshprobe:" {
+		printf "  +%.1f ms after InstanceStart: %s\n", ($2 - t4) / 1e6, substr($0, index($0, "attempt"))
+	}' "$probe_log"
+
+	pss=$(awk '/^Pss:/ { print $2, $3 }' "/proc/$pid/smaps_rollup" 2>/dev/null)
+	mem_cur=$(cat "$cg/memory.current" 2>/dev/null)
+	echo "$id: idle memory: firecracker Pss=${pss:-unknown}, cgroup memory.current=${mem_cur:-unknown} bytes"
 }
 
 status() {
@@ -642,12 +837,18 @@ if [ "$cmd" = net-init ]; then
 	net_init
 	exit 0
 fi
+if [ "$cmd" = check-chain ]; then
+	[ $# -eq 1 ] || usage
+	check_chain "$1" || exit 1
+	exit 0
+fi
 [ $# -ge 1 ] || usage
 vm "$1"
 shift
 force=
 case $cmd in
 start) start "$@" ;;
+measure) measure "$@" ;;
 status) status ;;
 clean | stop)
 	for a; do

@@ -1,16 +1,18 @@
 #!/bin/sh
 # Builds the staging disk for the Host tests of the jail script (#225), of
-# the VMs' network (#315) and of the ruleset (#316): an ext4 file system
-# image that holds vm.sh, lib.sh, host-test.sh, net-test.sh, four tools
-# built for linux/amd64 (fcapi, a client for Firecracker's API,
-# tests/jail/fcapi; nftgen, the nftables text of internal/network,
-# tests/jail/nftgen; tapframe, which writes a hostile guest's frames into
-# a tap, tests/jail/tapframe; and netprobe, the guest agent, servers and
-# probes of net-test.sh, tests/jail/netprobe), a copy of the Base image
-# for VM 1 and for VM 2, 21 small placeholder disks (VM 3 and VMs 21 to 40) and an
-# empty logs folder. Run it in the build machine; it prints the
-# image's path. None of it is in a Host image: the debug build only gets it
-# as a second disk of the Proxmox test VM, for one test run.
+# the VMs' network (#315), of the ruleset (#316) and of boot timing (#162):
+# an ext4 file system image that holds vm.sh, lib.sh, host-test.sh,
+# net-test.sh, five tools built for linux/amd64 (fcapi, a client for
+# Firecracker's API, tests/jail/fcapi; nftgen, the nftables text of
+# internal/network, tests/jail/nftgen; tapframe, which writes a hostile
+# guest's frames into a tap, tests/jail/tapframe; netprobe, the guest agent,
+# servers and probes of net-test.sh, tests/jail/netprobe; and sshprobe,
+# which times TCP port 22 accept and the SSH banner read,
+# tests/jail/sshprobe), a copy of the Base image for VM 1 and for VM 2, 21
+# small placeholder disks (VM 3 and VMs 21 to 40) and an empty logs folder.
+# Run it in the build machine; it prints the image's path. None of it is in
+# a Host image: the debug build only gets it as a second disk of the Proxmox
+# test VM, for one test run.
 #
 # VM 1's copy gets a oneshot unit, fenice-check.service, written with
 # debugfs before any guest has used the disk. It runs after chrony.service
@@ -24,6 +26,11 @@
 # it programs channel 0 of the PIT through /dev/port in a loop, with the
 # perl of the Base image (perl-base is Essential in Debian), so the Host's
 # kvm-pit thread of that VM has work to do.
+#
+# Both copies also get fenice-analyze.service (Type=simple, After=ssh.service)
+# for #162: it waits until systemd marks boot finished, then writes
+# systemd-analyze, systemd-analyze blame and systemd-analyze critical-chain
+# ssh.service to /dev/ttyS0 with line prefixes so vm.sh measure can save them.
 #
 # Both copies get an SSH host key, test only: the Base image has none, and
 # sshd does not start without one. host-test.sh checks that each guest
@@ -81,7 +88,7 @@ bin=$repo/bin
 	echo "stage: no Base image $image: run make guest-image" >&2
 	exit 1
 }
-for t in fcapi nftgen tapframe netprobe; do
+for t in fcapi nftgen tapframe netprobe sshprobe; do
 	[ -x "$bin/$t-linux-amd64" ] || {
 		echo "stage: no $bin/$t-linux-amd64: run make jail-tools on the Mac first" >&2
 		exit 1
@@ -92,7 +99,7 @@ mkdir -p "$tree/disks" "$tree/logs"
 cp "$src/vm.sh" "$src/lib.sh" "$src/host-test.sh" "$src/net-test.sh" "$tree/"
 # Built on the Mac by make jail-tools, with the project's Go and no cgo
 # (ADR 0004), so they are static and run on the Host as they are.
-for t in fcapi nftgen tapframe netprobe; do
+for t in fcapi nftgen tapframe netprobe sshprobe; do
 	cp "$bin/$t-linux-amd64" "$tree/$t"
 done
 # GNU cp keeps the holes of a sparse file by default.
@@ -212,6 +219,70 @@ EOF
 put "$tree/disks/vm-1.ext4" "$out/fenice-pit" /usr/local/sbin/fenice-pit 0755
 put "$tree/disks/vm-1.ext4" "$out/fenice-pit.service" /etc/systemd/system/fenice-pit.service 0644
 enable_unit "$tree/disks/vm-1.ext4" fenice-pit.service
+
+# Both guests get fenice-analyze.service (test only, #162). Type=simple
+# completes its start job at fork so systemd can record boot completion
+# while the script waits for systemd-analyze to succeed, and After=ssh.service
+# keeps it off the path to sshd and keeps the serial port quiet until sshd
+# is already up.
+cat >"$out/fenice-analyze" <<'EOF'
+#!/bin/sh
+# Test only (#162, tests/jail/stage): waits for boot completion and writes
+# systemd-analyze outputs to /dev/ttyS0 with line prefixes.
+# serial-getty@ttyS0 calls vhangup() on /dev/ttyS0, which sends SIGHUP and
+# revokes any open ttyS0 fd. Ignore HUP, collect the output into /run first,
+# and retry the write if vhangup() hits in the middle.
+trap '' HUP
+export LC_ALL=C SYSTEMD_COLORS=0 SYSTEMD_PAGER=
+i=0
+summary=
+while [ "$i" -lt 600 ]; do
+	if summary=$(systemd-analyze --no-pager 2>/dev/null); then
+		break
+	fi
+	summary=
+	i=$((i + 1))
+	sleep 0.1
+done
+if [ -z "$summary" ]; then
+	printf '\nfenice-analyze:error:systemd-analyze did not finish within 60 s\n' >/dev/ttyS0
+	exit 1
+fi
+tmp=/run/fenice-analyze.out
+{
+	printf '\nfenice-analyze:begin\n'
+	printf '%s\n' "$summary" | sed 's/^/fenice-analyze:summary:/'
+	systemd-analyze blame --no-pager 2>&1 | sed 's/^/fenice-analyze:blame:/'
+	systemd-analyze critical-chain --no-pager ssh.service 2>&1 | sed 's/^/fenice-analyze:chain:/'
+	# When ssh.service became active, in microseconds of the guest's
+	# CLOCK_MONOTONIC: vm.sh measure prints it next to the Host's t5 - t4.
+	printf 'fenice-analyze:ssh-active-us:%s\n' \
+		"$(systemctl show --value -p ActiveEnterTimestampMonotonic ssh.service)"
+	echo "fenice-analyze:done"
+} >"$tmp"
+for _ in 1 2 3 4 5; do
+	cat "$tmp" >/dev/ttyS0 2>/dev/null && break
+	sleep 0.1
+done
+rm -f "$tmp"
+EOF
+cat >"$out/fenice-analyze.service" <<'EOF'
+[Unit]
+Description=fenice boot analysis (test only, #162)
+After=ssh.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/fenice-analyze
+
+[Install]
+WantedBy=multi-user.target
+EOF
+for n in 1 2; do
+	put "$tree/disks/vm-$n.ext4" "$out/fenice-analyze" /usr/local/sbin/fenice-analyze 0755
+	put "$tree/disks/vm-$n.ext4" "$out/fenice-analyze.service" /etc/systemd/system/fenice-analyze.service 0644
+	enable_unit "$tree/disks/vm-$n.ext4" fenice-analyze.service
+done
 
 # The SSH host key of both guests (test only, #170 replaces it), root's,
 # with the modes ssh-keygen gives. The guest image masks
