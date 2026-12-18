@@ -96,7 +96,10 @@ vm)
 	echo "nft: VM namespace table loaded"
 	;;
 *)
-	[ $# -eq 1 ] && [ -d "$1" ] || { echo "usage: sudo tests/nft/run.sh DIR" >&2; exit 2; }
+	if [ $# -ne 1 ] || [ ! -d "$1" ]; then
+		echo "usage: sudo tests/nft/run.sh DIR" >&2
+		exit 2
+	fi
 	[ "$(id -u)" = 0 ] || { echo "nft: run as root" >&2; exit 1; }
 	command -v nft >/dev/null || { echo "nft: nft is not installed" >&2; exit 1; }
 	nft --version
