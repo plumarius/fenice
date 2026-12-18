@@ -350,6 +350,13 @@ func TestRuleset(t *testing.T) {
 				`ct state new meta l4proto != \{ tcp, udp, icmp \} reject with icmp type prot-unreachable`,
 				`ct state new add @conns_3 .* accept`)
 		}},
+		{"9b a VM cannot open UDP 443 (QUIC) or TCP 853 (DoT), after the log and before the cap", func() error {
+			return inOrder(vmChain, false,
+				`ct state new log group 103 snaplen \d+`,
+				`ct state new udp dport 443 reject`,
+				`ct state new tcp dport 853 reject with tcp reset`,
+				`ct state new add @conns_3 .* accept`)
+		}},
 		{"10 masquerade fully-random to the uplink, to ports 1024 and up", func() error {
 			return inOrder(block(root, "chain postrouting"), false,
 				`oifname "eth0" ip saddr \{ 10\.122\.0\.0/16, 10\.123\.0\.0/16 \} meta l4proto \{ tcp, udp \} masquerade to :1024-65535 fully-random`,

@@ -464,24 +464,24 @@ table inet fenice_test {
 	counter to_other_port {}
 	chain postrouting {
 		type filter hook postrouting priority 110; policy accept;
-		oifname "$uplink" ip daddr 1.1.1.1 udp dport 443 counter name "to_dport"
-		oifname "$uplink" ip daddr 1.1.1.1 udp dport != 443 counter name "to_other_port"
+		oifname "$uplink" ip daddr 1.1.1.1 udp dport 4443 counter name "to_dport"
+		oifname "$uplink" ip daddr 1.1.1.1 udp dport != 4443 counter name "to_other_port"
 	}
 }
 EOF
 nft -f "$logs/fenice_test.nft"
 verdict "d. the test table inet fenice_test is loaded"
-out=$(frame 3 csum 10.122.3.2 1.1.1.1 443 2>&1)
+out=$(frame 3 csum 10.122.3.2 1.1.1.1 4443 2>&1)
 r=$?
 info "d. tapframe: $out"
 [ "$r" -eq 0 ]
 verdict "d. vm-3: tapframe wrote the checksum offload frame"
-ct443() {
-	conntrack -L -m 3 2>/dev/null | grep -q 'udp .* src=10\.122\.3\.2 dst=1\.1\.1\.1 sport=[0-9]* dport=443 '
+ct4443() {
+	conntrack -L -m 3 2>/dev/null | grep -q 'udp .* src=10\.122\.3\.2 dst=1\.1\.1\.1 sport=[0-9]* dport=4443 '
 }
-check "d. conntrack shows the flow with mark 3 and dport 443" within 2 ct443
+check "d. conntrack shows the flow with mark 3 and dport 4443" within 2 ct4443
 v="$(counter fenice_test to_dport) $(counter fenice_test to_other_port)"
-check "d. on the uplink: 1 packet to port 443 and 0 to any other port ($v)" [ "$v" = "1 0" ]
+check "d. on the uplink: 1 packet to port 4443 and 0 to any other port ($v)" [ "$v" = "1 0" ]
 nft delete table inet fenice_test
 verdict "d. the test table is deleted"
 
