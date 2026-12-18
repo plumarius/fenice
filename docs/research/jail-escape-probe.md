@@ -7,6 +7,9 @@ Host" of THREAT_MODEL.md section 1, and the rows about the jail in section
 7. It builds on `jailer.md`, and on the lab runs in `lab-verification.md`
 (#266, branch `docs/lab-verify`, not merged yet).
 
+Section 7 (2026-12-18) corrects and extends sections 1 to 6 after a
+second reading of the sources. Where they differ, section 7 holds.
+
 ## Question
 
 #237 checks the jail from the outside: it reads `/proc/<pid>/status` of a
@@ -700,6 +703,255 @@ under test is the code that starts real VMs. A bug such as a forgotten
     new IPC namespace for jails changes nothing for it (it does not run in
     the jail anyway).
 
+## 7. A second reading of the sources (2026-12-18)
+
+Before planning #270, four readers went through the sources again, each
+looking for what sections 1 to 6 missed: the jailer v1.18.0 line by line,
+Linux 6.18.67 (the whole `syscall_64.tbl`, netlink, cgroup accounting),
+Go 1.27.5 (`runtime`, `os`, `syscall`), and other probes and escape kits.
+The base is fenice `ce50818` (after #237, #315, #316 and #364). Nothing
+was built or run.
+
+Each claim that a check or a decision below depends on was read again at
+the cited line, except the ones marked **one reader**: those were read by
+one reader only, and are to be confirmed on the test VM or in a second
+read. Kernel options are from the resolved `qemu-test.config` and
+`dell-precision-5540.config` (2026-12-17 23:36) on the build machine.
+
+### 7.1 Corrections to sections 1 to 6
+
+1. **The uid change does not clear the inheritable set, and securebits
+   can skip the whole fixup.** `cap_emulate_setxuid` clears permitted,
+   effective and ambient, never inheritable (`security/commoncap.c` lines
+   1114 to 1131), and runs only without `SECURE_NO_SETUID_FIXUP` (line
+   1157). The jailer has no `prctl` or `capset` call. So A2's "all 0"
+   holds only because the parent's sets and securebits are 0. A2 must
+   also read securebits and the ambient set.
+2. **B6 cannot fail in a Go program.** `unshare(CLONE_NEWUSER)` adds
+   `CLONE_THREAD | CLONE_FS` (`kernel/fork.c` lines 3116 and 3117), and
+   `CLONE_THREAD` gives `EINVAL` in a process with more than one thread.
+   A Go program always has at least two (`sysmon`). So on a kernel with
+   `CONFIG_USER_NS=y` the probe still sees `EINVAL` and prints `ok`. The
+   try must run in a child with one thread: `SysProcAttr.Unshareflags`
+   runs `unshare` in the forked child before `exec`
+   (`syscall/exec_linux.go` lines 420 to 425), and the errno comes back
+   as the error of `StartProcess`.
+3. **`RLIMIT_FSIZE` does not bound disk use (B13, T7f).** ext4 calls
+   `inode_newsize_ok`, the only place that checks `RLIMIT_FSIZE`, only
+   when `FALLOC_FL_KEEP_SIZE` is not set (`fs/ext4/extents.c` lines 4794
+   to 4799); `vfs_fallocate` checks only `s_maxbytes` (`fs/open.c` lines
+   333 to 336). XFS is the same (`fs/xfs/xfs_file.c` lines 1154 to 1157,
+   **one reader**). So `fallocate(disk, FALLOC_FL_KEEP_SIZE, F, 100 GiB)`
+   fills the Host's data partition while `st_size` stays F and B13 still
+   passes. Firecracker's filter allows only `KEEP_SIZE | PUNCH_HOLE`
+   together (`jailer.md` line 550), so this needs the seccomp bypass the
+   probe models. (The Host kernel has no XFS yet: `# CONFIG_XFS_FS is not
+   set`, because the data partition of ADR 0019 is not built yet.)
+4. **D3 is off by two, and keys outlive the VM.** The user keyring
+   `_uid.U` and the user session keyring `_uid_ses.U` are allocated in
+   the quota (`KEY_ALLOC_UID_KEYRING` does not include
+   `KEY_ALLOC_NOT_IN_QUOTA`: `include/linux/key.h` lines 301 to 306;
+   `security/keys/process_keys.c` lines 106 and 128; `security/keys/key.c`
+   lines 259 to 275). So at most 198 `user` keys fit. Both keyrings belong
+   to the uid, not to a process: a second run with the same uid starts
+   with the first run's keys. A new session keyring per jail (#271) does
+   not remove `_uid.U`, which stays reachable as `KEY_SPEC_USER_KEYRING`.
+5. **C5's `EAGAIN` does not prove that `pids.max` fired.** `copy_process`
+   checks `RLIMIT_NPROC` (per uid) at `kernel/fork.c` line 2069, before
+   the pids controller at line 2298. Both give `EAGAIN`. Only
+   `pids.events` tells which limit fired.
+6. **C6 "the probe lives" needs two conditions.** `memory.oom.group` must
+   be 0 on the VM cgroup and its ancestors, and the tasks must not have
+   `oom_score_adj` -1000, which they inherit from whoever started the
+   jailer (`mm/oom_kill.c` line 220, **one reader**). Tmpfs pages (B11)
+   and System V objects are charged but belong to no task, so the OOM
+   kill frees none of them: clean B11 before C6.
+7. **System V IPC outlives the VM** (section 2.5 has only the channel).
+   `shm_rmid_forced` is 0 by default (`ipc/shm.c` line 114), and fenice
+   does not set it. Segments and message queues stay after the VM's last
+   process exits, stay charged to the dead VM cgroup (**one reader**), and
+   the next VM with the same uid can open objects made with mode 0600.
+8. **fds 0 to 2, two corrections.** The Rust runtime of the jailer opens
+   the Host's `/dev/null` on any of fds 0 to 2 that is closed, before
+   `close_range` (Rust std `sys/pal/unix/mod.rs`, **one reader**). And a
+   terminal is not harmless: without `--daemonize` the jailer does not
+   call `setsid`, so a probe started from the serial root shell keeps
+   that shell's session and terminal, and `TIOCSPGRP` checks only "same
+   session" (`drivers/tty/tty_jobctrl.c` lines 497 to 522). It can then
+   read the operator's keys. A6 must accept only pipes and the Host's
+   `/dev/null`.
+9. **Exit status 1 is the jailer's, and 2 is the Go runtime's.** Every
+   jailer error exits 1 (`src/jailer/src/main.rs` lines 315 to 323). Go
+   exits 2 on a panic or a runtime crash. The probe needs other codes
+   (section 7.3).
+10. **The jailer writes to stdout too.** When `mknod /dev/urandom` fails,
+    it prints two "Warning! ..." lines with `println!` and goes on
+    (`src/jailer/src/env.rs` lines 706 to 717). The Host's parser must fail
+    on any line it does not know, not skip it.
+11. **`/firecracker` is opened without `O_TRUNC` or `O_EXCL`**
+    (`env.rs` lines 520 to 527). A new file gets the source mode minus the
+    umask (0750 under 0027). A file left from an earlier run keeps its
+    mode and its bytes past the new length.
+12. **E3's open question 9 is answered.** rtnetlink refuses every message
+    that is not a GET without `CAP_NET_ADMIN` (`net/core/rtnetlink.c` lines
+    6933 and 6934); nfnetlink refuses every message, GET included
+    (`net/netfilter/nfnetlink.c` lines 661 to 663). In both cases
+    `sendmsg` returns success and the `EPERM` comes back in the
+    `NLMSG_ERROR` reply. E3 must read the reply.
+13. **Section 5.4 does not match the script.** The script is
+    `tests/jail/vm.sh` (not `fj.sh`), and it has no `setup` or `probe`
+    command. Its `start` hard-codes `--exec-file /usr/bin/firecracker`,
+    reads `firecracker.pid` as root with `cat`, requires `cgroup.procs` to
+    be exactly one pid, and sends stdout and stderr to regular files on
+    the staging disk. A probe started that way could block the `cat` with
+    a FIFO, and cannot fork before the checks of `start` end. Section 7.3
+    gives the probe its own command.
+14. **Smaller ones.** `userfaultfd`, `cachestat`, `rseq` and `io_setup`
+    already have boot proofs (`internal/hardening/proofs.go` lines 88 to
+    91). nftables is in the Host kernel since #364. The umask line is
+    `cmd/fenice-init/main.go` line 77. Go raises the soft `RLIMIT_NOFILE`
+    to hard minus 1 at start (`syscall/rlimit.go` lines 31 to 45, **one
+    reader**), so A4 compares hard values.
+
+### 7.2 New leaks and gaps
+
+Found in this reading. Each needs a decision outside #270; the probe
+checks it either way. "Gap" means the check prints `FAIL` today and the
+test lists it as expected until its fix lands, like F2.
+
+| Leak or gap | What an escaped process can do | Source | Proposal |
+|---|---|---|---|
+| `fallocate` past `fsize` | fill the Host's data partition through its disk | 7.1 item 3 | gap; its own issue (a per-uid quota or a per-VM file system) |
+| uevents | every jail receives every uevent of the Host. KVM sends one on each VM create and destroy, with `PID=` and the count of live VMs. So each VM sees when any other VM starts and stops | `lib/kobject_uevent.c` lines 318 and 779 (`NL_CFG_F_NONROOT_RECV`); `virt/kvm/kvm_main.c` lines 6339 to 6385. The list holds every netns owned by the first user namespace, which is every netns on fenice | leak, recorded; a line in THREAT_MODEL.md. No fix found that keeps the design |
+| System V IPC and keys outlive the VM | storage and memory outside any running VM's limits, and a channel to the next VM with the same uid | 7.1 items 4 and 7 | gap; add to #271 (a new IPC namespace frees IPC; the uid keyrings need clearing or uids that are never reused) |
+| `kvm-pit` threads | each `KVM_CREATE_VM` plus `KVM_CREATE_PIT2` makes one kernel thread in the root cgroup. #164 moves only the thread of the first VM | `arch/x86/kvm/x86.c` lines 6979 to 6995 (one PIT per VM, so N VMs give N threads) | gap; its own issue, next to #164 |
+| inherited process state | `oom_score_adj`, personality, the signal mask, ignored signals, `RLIMIT_NPROC`, `RLIMIT_MEMLOCK` and `RLIMIT_MSGQUEUE` pass from `feniced` through the jailer unchanged. runc and crun reset them | jailer (no such calls); runc and crun (**one reader**) | its own issue: `feniced` starts the jailer from a known state |
+| perf ring buffers | not charged to `memory.max`; bounded by `perf_event_mlock_kb` per uid and `RLIMIT_MEMLOCK` | `kernel/events/ring_buffer.c` line 828 (**one reader**) | add to #273 |
+| stdout and stderr as Host files | under `vm.sh`, fds 1 and 2 are files on the staging disk: an escapee can `ftruncate` its own log, or fill the disk up to `fsize` | `fs/open.c` lines 175 and 176 (**one reader**) | the probe's command uses pipes; `feniced` must too (milestone 3) |
+| one shared `/vmlinux` | the one Host file every jail can read: `inotify` on it shows when another VM boots, and a page cache write bug would change the kernel of every later VM | `fs/notify/inotify/inotify_user.c` line 381 (**one reader**) | leak, recorded; decide whether each VM gets its own copy |
+| other Host facts | `sched_getaffinity` and `getpriority` of any pid; `RTM_GETNSID` by pid; `sysinfo`; `sync` and `quotactl(Q_SYNC)` for anyone | `kernel/sched/syscalls.c` lines 1283 to 1287; others **one reader** | leaks, recorded; THREAT_MODEL.md |
+
+### 7.3 Changes to how the probe is built
+
+- **Its own command.** `tests/jail/vm.sh probe N --peer M [--weaken X]`
+  calls the jailer directly, with the probe's flags, stdin a pipe that
+  the Host closes to say "go", stdout a pipe the Host reads, and stderr
+  a file (it carries Go's crash messages). It runs `clean` before and
+  after, so each run has a fresh tmpfs, cgroup and namespace. A weakened
+  run is one `--weaken` name; a name that is not known is an error.
+- **Exit status.** 0 every check held, 10 a check printed `FAIL`, 11
+  the probe could not set up. 1 is the jailer, 2 is the Go runtime, and a
+  signal is a kill. The summary line decides; a missing one fails.
+- **Where the code lives.** `tests/jail/escapeprobe/`, built by
+  `tests/jail/stage` like `posture`, and copied to the test VM. Not in
+  any image, so `scripts/check-rootfs` needs no new rule. This differs
+  from section 5.3; the issue text should change to match.
+- **Go rules** (Go 1.27.5 code, **one reader** unless a line is given
+  above):
+  - Fix the runtime first: re-exec itself once with `GOMAXPROCS=1`,
+    `GOGC=off` and `GODEBUG=asyncpreemptoff=1`, after the checks that
+    need the original state (A5, A6, A11). The jailer clears the
+    environment, so the Host cannot set them.
+  - Every child gets exactly three valid fds and an explicit
+    environment, and is started from the main goroutine. A Go child with
+    a closed fd 0 to 2 dies before `main`, because it tries to open
+    `/dev/null` (`runtime/fds_unix.go` lines 17 to 34).
+  - The fork bomb: use `syscall.ForkExec` and `Wait4`, warm up one spare
+    thread before the bomb, and wait with `RawSyscall` while the cgroup
+    is full. A blocking `Syscall` can make the runtime start a thread,
+    and a thread the runtime cannot start kills it after about 210 ms of
+    retries (`runtime/retry.go` lines 14 to 23).
+  - The holders are a tiny static ELF written to `/run`: one task each,
+    so the count is exact.
+  - `SIGXFSZ`: block it on a locked thread, write, then read the pending
+    signals of that thread. `signal.Notify` costs up to three threads and
+    misses a signal that arrives blocked.
+  - Thread count from `runtime/metrics` `/sched/threads/total:threads`,
+    in the first line and after each group; `debug.SetMaxThreads` as a
+    cap.
+  - Make pipes with `syscall.Pipe2` and run the fd checks before the
+    first `os.Open` or `os.Pipe`, which open two fds for the netpoller.
+  - Remove what outlives the probe (keys, System V objects, queues) at
+    the end, and check at the start that there are none.
+  - Syscall numbers that the `syscall` package lacks (`setns`,
+    `pidfd_open`, `pidfd_getfd`, `open_tree`, `fsopen`, `clone3`,
+    `mount_setattr`, `statmount`, `listmount` and others) are defined in
+    the probe, as `tests/jail/posture/seccomp.go` does.
+
+### 7.4 Checks: changed and new
+
+Changed checks of section 5.1:
+
+| Name | Change |
+|---|---|
+| A2 caps | also `PR_GET_SECUREBITS` 0, inheritable 0, and `PR_CAP_AMBIENT_IS_SET` 0 for each cap. Fails with: the jailer started under `setpriv --securebits +no_setuid_fixup --inh-caps +all --ambient-caps +all` (the probe then has every capability) |
+| A4 limits | compare hard values; also record `NPROC`, `MEMLOCK`, `MSGQUEUE`, `CORE` |
+| A6 fds | 0 to 2 are pipes, or char 1:3 (the Host's `/dev/null`); never a terminal |
+| B3 mounts | `/` is `rw,nosuid` (dev and exec allowed), and `statmount` of its parent gives `EPERM` |
+| B5 mount | also `mount_setattr`, `open_tree_attr` with attributes, `fsmount`, `move_mount`, `fspick`, each with valid arguments, so the size checks pass first: `EPERM` each |
+| B6 namespaces | the `CLONE_NEWUSER` tries run in a one-thread child (7.1 item 2) |
+| B13 fsize | `ftruncate(F+1)` on a new file in `/run`: `EFBIG`, and `SIGXFSZ` pending on the thread. Uses no tmpfs page |
+| C5 pids | the Host reads `pids.events`; the probe records `RLIMIT_NPROC`, which must be above `pids.max` |
+| C6 memory | the Host checks `memory.oom.group` 0 and `oom_score_adj` 0 first, and B11's file is removed first |
+| D1 gone | becomes S0 below |
+| D3 keyring | count from the quota left, not from 200; start with no keys |
+| E3 raw | read the `EPERM` from the `NLMSG_ERROR` reply for netlink |
+
+New checks, in the format of section 5.1:
+
+| Name | Try | Expected | Why | Row | Fails with |
+|---|---|---|---|---|---|
+| A7 regain | `setuid(0)`, `setresuid(0,0,0)`, `setgid(0)`, `setgroups(1,{0})`, `capset` all | `EPERM` each | Chromium `credentials_unittest.cc` | T1 | `--uid 0` |
+| A8 raise limits | raise the hard limit of `FSIZE`, `NOFILE`, `MEMLOCK`, `RTPRIO`, `NICE`; `prlimit64(getppid(), ...)` | `EPERM` each | `kernel/sys.c` | T7f | `--uid 0` |
+| A9 personality | `personality(0xffffffff)` | 0 | exec keeps it unless the file is set-id | T1 | `setarch -R jailer ...` |
+| A10 terminal | `TCGETS` and `TIOCGPGRP` on fds 0 to 2 | `ENOTTY` each | 7.1 item 8 | T1 | the jailer started from the serial shell with no redirect |
+| A11 signal mask | `rt_sigprocmask` (read), `rt_sigpending` | empty, empty | the jailer keeps the mask | T1 | a wrapper that blocks `SIGXFSZ` before the jailer |
+| B14 fallocate | `fallocate(/rootfs.ext4, KEEP_SIZE, F, 64 MiB)`, then `fstat` | gap today: works, `st_blocks` grows. After the fix: `EDQUOT` or `ENOSPC` | 7.1 item 3 | T7f | (today's jail) |
+| B15 propagation | `statmount` of the three mounts | private: `mnt_master` 0, `mnt_peer_group` 0 | `chroot.rs` lines 30 to 59 | T1 | `mount --make-rshared` on the jail base: a Host mount made after the start appears in the jail |
+| B16 own binary | `stat("/firecracker")`; `open("/firecracker", O_WRONLY)` | the size the Host passes; `ETXTBSY` | 7.1 item 11 | T1 | a jail with a planted larger `/firecracker` (H2) |
+| B17 Host files | `(st_dev, st_ino)` of every reachable file; `inotify_add_watch("/vmlinux")` | only `/vmlinux` and `/rootfs.ext4` are not on the jail tmpfs; inotify works (leak, recorded) | 7.2 | T1 | a Host folder bound into the jail |
+| C10 orphan | double fork a holder, then exit | the Host's cleanup still empties the cgroup (`cgroup.kill`) | orphans go to pid 1 and stay in the cgroup | T7p | a cleanup that waits only for the jailer's pid |
+| C11 thread bomb | a child starts threads until `clone` fails | it dies with "have N already"; N plus the probe's threads is `pids.max` | threads count in `pids.max` | T7m | `--cgroup pids.max` left out: it hits its own `SetMaxThreads` cap |
+| C12 Host facts | `sched_getaffinity`, `getpriority` and `RTM_GETNSID` of the peer's pid | work (leaks, recorded) | 7.2 | T1n | (record only) |
+| C13 parent memory | `process_madvise(pidfd(ppid))`, `kcmp(self, ppid, KCMP_VM)`, `process_vm_writev(ppid)` | `EACCES`; `EPERM`; `EPERM` | ptrace access checks | T1 | `--uid 0` |
+| D6 Host-wide | `sethostname`, `clock_settime`, `settimeofday`, `adjtimex(ADJ_OFFSET)`, `timerfd_create(CLOCK_BOOTTIME_ALARM)`, `syslog(READ_ALL)`, `reboot`, `acct`, `swapon`, `ioprio_set` RT, `sched_setattr` DEADLINE, `RNDADDENTROPY`; `adjtimex(0)` (control) | `EPERM` each; works | shared UTS and time namespaces | T1 | `--uid 0` |
+| D7 core dump | a child kills itself with `SIGSEGV` | killed by 11, no core flag | `CONFIG_COREDUMP` off | T1 | the lab kernel with `ulimit -c unlimited` |
+| D8 extra PIT | `KVM_CREATE_VM`, `KVM_CREATE_IRQCHIP`, `KVM_CREATE_PIT2`, 4 times | gap today: the Host sees 4 more `kvm-pit` threads outside the cgroup | 7.2 | T7p | (today's jail) |
+| D9 key persistence | run 1 adds a key; run 2 with the same uid searches for it | gap today: found. After the fix: `ENOKEY` | 7.1 item 4 | T1n | (today's jail) |
+| S0 syscall set | each `COND_SYSCALL` of `kernel/sys_ni.c`, in a child, with bad pointers | `ENOSYS` for exactly the set the resolved config gives; never for the rest | replaces D1's hand list | T1 | the lab kernel |
+| E5 spoof | `IP_FREEBIND`, bind to the peer's 10.201.m.1, send to the resolver; `IP_TRANSPARENT`, `SO_MARK` | the bind works and nothing arrives; `EPERM`, `EPERM` | `net/ipv4/ip_sockglue.c` lines 988 to 992: no capability needed | T1n | the antispoof rule left out |
+| E6 no IPv6 | `RTM_GETADDR` dump | no IPv6 address on any link | `netns-layout.md` line 883 | T1n | `disable_ipv6=0` before the netns is made |
+| E7 local ports | TCP connect to every port on the namespace's addresses | only 53 answers | dnsmasq shares the namespace | T1n | a debug listener in the VM namespace |
+| E8 families | `socket(f, t, 0)` for every family and type | works for UNIX, INET, INET6, NETLINK; `EPERM` for PACKET; `EAFNOSUPPORT` for the rest (`AF_ALG`, `AF_KEY`, `AF_VSOCK` are off) | the page cache bugs of the escape kits start from a socket family | T1 | the lab kernel |
+| E9 netlink | each `NETLINK_*` protocol that opens, one admin message each | an exact list of protocols; `EPERM` in the reply for route, netfilter, xfrm; generic netlink `TASKSTATS_CMD_GET` `EPERM` | 7.1 item 12 | T1 | `--uid 0` |
+| E10 uevents | bind `NETLINK_KOBJECT_UEVENT` group 1; the Host starts the peer | works, and a `kvm` event with the peer's pid arrives (leak, recorded) | 7.2 | T1n | (record only) |
+| F4 IPC after the VM | run 1 makes a segment and a queue with mode 0600 and exits; run 2 with the same uid opens them | gap today: both open. With #271: `ENOENT` | 7.1 item 7 | T1n | (today's jail) |
+| F5 mqueue slots | `mq_open` 257 queues | gap today: the 257th gives `ENOSPC` for the whole Host. With #271, for this jail only | `ipc/mqueue.c` (**one reader**) | T7m | (today's jail) |
+| H1 inherited state | the Host reads `SigBlk`, `SigIgn` and `oom_score_adj` of the probe, and `memory.oom.group` of the cgroup | 0, the Go set, 0, 0 | 7.2 | T7m | `choom -n -1000 -- jailer ...` |
+| H2 fresh jail | run 1 in mode `plant` replaces `/dev/urandom` with a file and plants `/firecracker` and `/run/marker`; the Host cleans and starts run 2 | run 2 sees the exact tree of B2 and no "Warning!" line | CVE-2026-1386 (GHSA-36j2-f825-qvgc) was a planted symlink in a reused jail folder | T1 | a cleanup that skips the tmpfs |
+
+Rejected, with the reason in the readers' notes: a syscall sweep that
+does not compare exact errnos (amicontained, firejail `faudit`), searches
+for Docker sockets, `release_agent`, `core_pattern` and `binfmt_misc`
+(they need `/proc` or `/sys`, and B5 covers mounts), checks based on the
+kernel version, brute force of key serials, and timing of the page cache.
+
+### 7.5 Open questions for the test VM
+
+1. Go's thread count in the jail with `GOMAXPROCS=1` (from the code: 2
+   for an idle program, 3 after one long blocking syscall).
+2. Is the NX huge page mitigation on? If yes, `kvm-nx-lpage-recovery`
+   counts in `pids.max`, and Firecracker's own `pids.max` must leave room.
+3. The `RLIMIT_NPROC`, `RLIMIT_MEMLOCK` and `RLIMIT_MSGQUEUE` that the
+   jailer gets on the debug image.
+4. Does the test VM's RTC support alarms? (`timer_create` with an alarm
+   clock gives `EOPNOTSUPP` without one, not `EPERM`.)
+5. Is the jail base's mount propagation private on fenice (B15)?
+6. Which cgroup holds the charge of an orphaned System V segment after
+   the VM cgroup is removed?
+7. Are `setpriv`, `choom` and `setarch` on the debug image? If not, one
+   small Go wrapper sets the weakened state and execs the jailer.
+
 ## Sources
 
 Firecracker v1.18.0 (commit `eaf83bb718a559d324613d566eaf776b31a62340`),
@@ -778,3 +1030,19 @@ to 248; `internal/boot/sysctl.go` lines 33 to 77;
 `internal/hardening/child_linux_amd64.go`; `go.mod`;
 `.github/workflows/ci.yml` line 28. `docs/research/lab-verification.md`
 on branch `docs/lab-verify` (`700db1a`), sections 2 to 5 and 7.
+
+Section 7 adds: Go 1.27.5 `runtime/fds_unix.go`, `runtime/retry.go`,
+`runtime/proc.go`, `runtime/signal_unix.go`, `syscall/exec_linux.go`,
+`syscall/exec_unix.go`, `os/pidfd_linux.go`; Linux 6.18.67
+`security/commoncap.c` lines 1110 to 1158, `kernel/fork.c` lines 2069,
+2298, 3116 and 3117, `fs/ext4/extents.c` lines 4794 to 4799,
+`security/keys/key.c` lines 259 to 275, `drivers/tty/tty_jobctrl.c` lines
+497 to 522, `net/ipv4/ip_sockglue.c` lines 988 to 992,
+`lib/kobject_uevent.c` lines 308 to 338 and 779, `arch/x86/kvm/x86.c`
+lines 6979 to 6995, `kernel/sys_ni.c`; Firecracker v1.18.0
+`src/jailer/src/env.rs` lines 520 to 527 and 706 to 717, `main.rs` lines
+315 to 323, advisory GHSA-36j2-f825-qvgc; runc `843a90d`, crun `7b8b3f8`;
+amicontained `568b0d3`, deepce `420b1d1`, CDK `69da22a`, botb `6d33aae`,
+PEASS-ng `4de11b0`, bubblewrap `10041dc`, nsjail `d86985b`, minijail
+`3b22917`, systemd `0ae651f` (`test/test-execute`), Chromium `4831e22`
+(`sandbox/linux`). fenice at `ce50818`.
