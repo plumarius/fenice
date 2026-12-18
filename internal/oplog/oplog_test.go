@@ -31,7 +31,7 @@ func TestHandlerSlogtest(t *testing.T) {
 	})
 }
 
-func TestSafeHandlerRedactsBannedKeysInProduction(t *testing.T) {
+func TestSafeHandlerRedactsBannedKeysAndUnstructuredAny(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(NewHandler(&buf, &Options{Strict: false}))
 
@@ -43,17 +43,24 @@ func TestSafeHandlerRedactsBannedKeysInProduction(t *testing.T) {
 			ErrCode("auth_failed"),
 			VMIdx(3),
 			slog.String("password", "hunter2"),
-			slog.String("github_token", "ghp_other"),
-			slog.String("vm_name", "fowl"),
+			slog.String("githubToken", "ghp_camel"),
+			slog.String("authtoken", "ghp_flat"),
+			slog.String("ssh-key", "ssh_priv"),
+			slog.String("vmName", "fowl"),
 			slog.String("repo", "plumarius/fenice"),
 			slog.String("dns_query", "example.com"),
 			slog.String("dst_ip", "93.184.216.34"),
 			slog.String("home", "/Users/alice"),
+			slog.Any("cfg", map[string]string{"token": "ghp_in_map"}),
 			slog.Group("secret", slog.String("nested", "supersecret")),
 		)
 
 	raw := buf.String()
-	for _, leaked := range []string{"ghp_secret123", "hunter2", "ghp_other", "fowl", "plumarius/fenice", "example.com", "93.184.216.34", "/Users/alice", "supersecret"} {
+	for _, leaked := range []string{
+		"ghp_secret123", "hunter2", "ghp_camel", "ghp_flat", "ssh_priv",
+		"fowl", "plumarius/fenice", "example.com", "93.184.216.34",
+		"/Users/alice", "ghp_in_map", "supersecret",
+	} {
 		if strings.Contains(raw, leaked) {
 			t.Errorf("log leaked banned value %q in %s", leaked, raw)
 		}
@@ -72,8 +79,13 @@ func TestSafeHandlerRedactsBannedKeysInProduction(t *testing.T) {
 	if auth["vm_idx"] != float64(3) {
 		t.Errorf("vm_idx = %v, want 3", auth["vm_idx"])
 	}
-	if auth["password"] != redactedValue || auth["github_token"] != redactedValue {
-		t.Errorf("banned attrs not redacted: %v", auth)
+	for _, k := range []string{"password", "githubToken", "authtoken", "ssh-key", "vmName"} {
+		if auth[k] != redactedValue {
+			t.Errorf("%s = %v, want %q", k, auth[k], redactedValue)
+		}
+	}
+	if auth["cfg"] != unstructuredValue {
+		t.Errorf("cfg = %v, want %q", auth["cfg"], unstructuredValue)
 	}
 	sec := auth["secret"].(map[string]any)
 	if sec["nested"] != redactedValue {
@@ -87,17 +99,21 @@ func (secretValuer) LogValue() slog.Value {
 	return slog.GroupValue(slog.String("token", "lazy-secret"))
 }
 
-func TestSafeHandlerStrictPanicsOnBannedKey(t *testing.T) {
+func TestSafeHandlerStrictPanicsOnBannedKeyAndUnstructuredAny(t *testing.T) {
 	cases := []struct {
 		name string
 		run  func(*slog.Logger)
 	}{
 		{"direct", func(l *slog.Logger) { l.Info("hi", "token", "abc") }},
+		{"camel_case", func(l *slog.Logger) { l.Info("hi", "githubToken", "abc") }},
+		{"hyphenated", func(l *slog.Logger) { l.Info("hi", "ssh-key", "abc") }},
+		{"flat_substring", func(l *slog.Logger) { l.Info("hi", "authtoken", "abc") }},
+		{"vm_name_camel", func(l *slog.Logger) { l.Info("hi", "vmName", "fowl") }},
 		{"with_attrs", func(l *slog.Logger) { l.With("repo", "org/proj").Info("hi") }},
 		{"banned_group", func(l *slog.Logger) { l.Info("hi", slog.Group("secret", slog.String("a", "b"))) }},
 		{"with_group", func(l *slog.Logger) { l.WithGroup("password").Info("hi", "a", "b") }},
 		{"log_valuer", func(l *slog.Logger) { l.Info("hi", "ctx", secretValuer{}) }},
-		{"suffix", func(l *slog.Logger) { l.Info("hi", "restic_password", "pw") }},
+		{"unstructured_map", func(l *slog.Logger) { l.Info("hi", slog.Any("cfg", map[string]string{"a": "b"})) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -105,7 +121,7 @@ func TestSafeHandlerStrictPanicsOnBannedKey(t *testing.T) {
 			l := slog.New(NewHandler(&buf, &Options{Strict: true}))
 			defer func() {
 				if recover() == nil {
-					t.Fatalf("expected panic for banned key in case %s", tc.name)
+					t.Fatalf("expected panic in case %s", tc.name)
 				}
 			}()
 			tc.run(l)
@@ -113,24 +129,42 @@ func TestSafeHandlerStrictPanicsOnBannedKey(t *testing.T) {
 	}
 }
 
-func TestSanitizeEscapesANSIAndControlBytes(t *testing.T) {
+func TestAddSourceAllowedWithStrict(t *testing.T) {
+	var buf bytes.Buffer
+	l := slog.New(NewHandler(&buf, &Options{Strict: true, AddSource: true}))
+	l.Info("with source", Component("init"))
+	var m map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &m); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	if _, ok := m["source"].(map[string]any); !ok {
+		t.Fatalf("expected source object, got %v", m["source"])
+	}
+}
+
+func TestSanitizeEscapesC0DELAndC1ControlChars(t *testing.T) {
 	var buf bytes.Buffer
 	l := slog.New(NewHandler(&buf, nil))
-	l.Info("hello\x1b]52;c;abc\x07\nline2\x7f",
-		slog.Any("err", errors.New("bad\x1b[31mred\r\n")),
+	l.Info("hello\x1b]52;c;abc\x07\nline2\x7f\u009b2J",
+		slog.Any("err", errors.New("bad\x1b[31mred\r\n\u0085next")),
 	)
 	var m map[string]any
 	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &m); err != nil {
 		t.Fatalf("invalid json: %v", err)
 	}
-	if strings.ContainsAny(m["msg"].(string), "\x1b\x07\n\x7f") {
-		t.Errorf("control bytes survived in msg: %q", m["msg"])
+	msg := m["msg"].(string)
+	if strings.ContainsAny(msg, "\x1b\x07\n\x7f\u009b") {
+		t.Errorf("control chars survived in msg: %q", msg)
 	}
-	if !strings.Contains(m["msg"].(string), `\x1b`) {
-		t.Errorf("expected \\x1b escape in msg: %q", m["msg"])
+	if !strings.Contains(msg, `\x1b`) || !strings.Contains(msg, `\u009b`) {
+		t.Errorf("expected \\x1b and \\u009b escapes in msg: %q", msg)
 	}
-	if strings.ContainsAny(m["err"].(string), "\x1b\r\n") {
-		t.Errorf("control bytes survived in err: %q", m["err"])
+	errStr := m["err"].(string)
+	if strings.ContainsAny(errStr, "\x1b\r\n\u0085") {
+		t.Errorf("control chars survived in err: %q", errStr)
+	}
+	if !strings.Contains(errStr, `\u0085`) {
+		t.Errorf("expected \\u0085 escape in err: %q", errStr)
 	}
 }
 
@@ -138,7 +172,6 @@ func TestMaxLineBytesProducesValidJSON(t *testing.T) {
 	var buf bytes.Buffer
 	l := slog.New(NewHandler(&buf, &Options{MaxLineBytes: 512}))
 
-	// Log many fields so total serialized JSON exceeds 512 bytes even after per-string capping.
 	var args []any
 	for i := range 40 {
 		args = append(args, slog.String("field_"+string(rune('a'+i%26))+string(rune('0'+i/26)), strings.Repeat("x", 100)))
@@ -161,7 +194,7 @@ func TestMaxLineBytesProducesValidJSON(t *testing.T) {
 	}
 }
 
-func TestRingFileRotationAndPartialLineReader(t *testing.T) {
+func TestRingFileRotationAndCorruptLineSkipping(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "init.ndjson")
 	ring, err := OpenRingFile(path, 256)
 	if err != nil {
@@ -174,7 +207,6 @@ func TestRingFileRotationAndPartialLineReader(t *testing.T) {
 	if err := ring.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	// Both segments must exist and each stay near the 256-byte cap.
 	info0, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("stat active: %v", err)
@@ -187,12 +219,12 @@ func TestRingFileRotationAndPartialLineReader(t *testing.T) {
 		t.Fatalf("segment sizes exceeded bound: active=%d rotated=%d", info0.Size(), info1.Size())
 	}
 
-	// Simulate a concurrent reader seeing an incomplete trailing line without '\n'.
+	// Simulate both a corrupt complete line and an incomplete trailing fragment.
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o640)
 	if err != nil {
-		t.Fatalf("append partial: %v", err)
+		t.Fatalf("append corrupt: %v", err)
 	}
-	_, _ = f.WriteString(`{"msg":"partial`)
+	_, _ = f.WriteString("{broken json\n{\"msg\":\"partial")
 	_ = f.Close()
 
 	lines, err := ReadRingLines(path)
@@ -200,13 +232,59 @@ func TestRingFileRotationAndPartialLineReader(t *testing.T) {
 		t.Fatalf("ReadRingLines: %v", err)
 	}
 	if len(lines) == 0 {
-		t.Fatal("expected complete lines from ring")
+		t.Fatal("expected valid lines from ring")
 	}
 	for i, line := range lines {
-		var m map[string]any
-		if err := json.Unmarshal(line, &m); err != nil {
-			t.Errorf("line %d invalid JSON: %v (%s)", i, err, line)
+		if !json.Valid(line) {
+			t.Errorf("line %d invalid JSON: %s", i, line)
 		}
+	}
+}
+
+func TestRingFileRecoversAfterFailedRotation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "init.ndjson")
+	ring, err := OpenRingFile(path, 64)
+	if err != nil {
+		t.Fatalf("OpenRingFile: %v", err)
+	}
+	defer func() { _ = ring.Close() }()
+
+	// Block rename to <path>.1 by placing a non-empty directory there.
+	blocker := filepath.Join(path+".1", "keep")
+	if err := os.MkdirAll(filepath.Dir(blocker), 0o750); err != nil {
+		t.Fatalf("mkdir blocker: %v", err)
+	}
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatalf("write blocker: %v", err)
+	}
+
+	line := []byte(`{"msg":"first record that fills segment"}` + "\n")
+	if _, err := ring.Write(line); err != nil {
+		t.Fatalf("first write: %v", err)
+	}
+	// Second write triggers rotation, which must fail without permanently closing the ring.
+	if _, err := ring.Write(line); err == nil {
+		t.Fatal("expected rotation error while blocker directory exists")
+	}
+	if ring.Dropped() != 1 {
+		t.Fatalf("Dropped() = %d, want 1", ring.Dropped())
+	}
+
+	// Remove the blocker and verify the next write succeeds and rotates cleanly.
+	if err := os.RemoveAll(path + ".1"); err != nil {
+		t.Fatalf("remove blocker: %v", err)
+	}
+	after := []byte(`{"msg":"recovered after failed rotation"}` + "\n")
+	if _, err := ring.Write(after); err != nil {
+		t.Fatalf("write after recovery failed: %v", err)
+	}
+	lines, err := ReadRingLines(path)
+	if err != nil {
+		t.Fatalf("ReadRingLines: %v", err)
+	}
+	if len(lines) < 2 || !bytes.Contains(lines[len(lines)-1], []byte("recovered after failed rotation")) {
+		t.Fatalf("expected recovered record in %q", lines)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -119,5 +120,37 @@ func TestHealthSnapshotAndOnChangeOutsideLock(t *testing.T) {
 	}
 	if len(roundtrip.Checks) != 3 || roundtrip.Checks[1].Name != "uplink" || roundtrip.Checks[1].Value != "eth0" {
 		t.Fatalf("roundtrip = %+v", roundtrip)
+	}
+}
+
+func TestHealthConcurrentSetEndsOnLatestLine(t *testing.T) {
+	for range 50 {
+		var mu sync.Mutex
+		var lines []string
+		h := NewHealth(func(line string) {
+			mu.Lock()
+			lines = append(lines, line)
+			mu.Unlock()
+		}, "root", "hardening", "uplink")
+		h.Set("root", "tmpfs", nil)
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			h.Set("hardening", "", errors.New("pending"))
+			h.Set("hardening", "ok", nil)
+		}()
+		go func() {
+			defer wg.Done()
+			h.Set("uplink", "", errors.New("waiting"))
+			h.Set("uplink", "eth0", nil)
+		}()
+		wg.Wait()
+
+		want := "fenice: HEALTHY root=tmpfs hardening=ok uplink=eth0"
+		if len(lines) == 0 || lines[len(lines)-1] != want {
+			t.Fatalf("last line = %q, want %q (all=%q)", lines[len(lines)-1], want, lines)
+		}
 	}
 }

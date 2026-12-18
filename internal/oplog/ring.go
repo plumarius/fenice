@@ -2,8 +2,10 @@ package oplog
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -13,7 +15,8 @@ import (
 // RingFile is a bounded, two-segment rotating NDJSON file (<path> and
 // <path>.1). Total disk/tmpfs usage stays at or below 2 * maxSegmentBytes.
 // Writes are serialized with a mutex and never panic; write errors increment
-// Dropped so PID 1 never blocks or crashes on a logging failure.
+// Dropped, roll back any short write, and recover automatically on subsequent
+// writes after transient failures such as ENOSPC.
 type RingFile struct {
 	path            string
 	maxSegmentBytes int64
@@ -21,6 +24,7 @@ type RingFile struct {
 	mu      sync.Mutex
 	file    *os.File
 	size    int64
+	closed  bool
 	dropped atomic.Int64
 }
 
@@ -30,34 +34,55 @@ func OpenRingFile(path string, maxSegmentBytes int64) (*RingFile, error) {
 	if maxSegmentBytes <= 0 {
 		maxSegmentBytes = DefaultRingSegmentBytes
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return nil, fmt.Errorf("create log dir: %w", err)
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
-	if err != nil {
-		return nil, fmt.Errorf("open ring file: %w", err)
-	}
-	var size int64
-	if info, err := f.Stat(); err == nil {
-		size = info.Size()
-	}
-	return &RingFile{
+	r := &RingFile{
 		path:            path,
 		maxSegmentBytes: maxSegmentBytes,
-		file:            f,
-		size:            size,
-	}, nil
+	}
+	if err := r.openActiveLocked(false); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *RingFile) openActiveLocked(trunc bool) error {
+	if err := os.MkdirAll(filepath.Dir(r.path), 0o750); err != nil {
+		return fmt.Errorf("create log dir: %w", err)
+	}
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if trunc {
+		flags |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(r.path, flags, 0o640)
+	if err != nil {
+		return fmt.Errorf("open ring file: %w", err)
+	}
+	var size int64
+	if !trunc {
+		if info, err := f.Stat(); err == nil {
+			size = info.Size()
+		}
+	}
+	r.file = f
+	r.size = size
+	return nil
 }
 
 // Write appends one record to the active segment, rotating <path> to <path>.1
-// before exceeding maxSegmentBytes.
+// before exceeding maxSegmentBytes. Short writes are truncated back to the
+// prior file size so a partial record never glues onto the next line.
 func (r *RingFile) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if r.file == nil {
+	if r.closed {
 		r.dropped.Add(1)
 		return 0, errors.New("oplog: ring file closed")
+	}
+	if r.file == nil {
+		if err := r.openActiveLocked(false); err != nil {
+			r.dropped.Add(1)
+			return 0, err
+		}
 	}
 	if r.size > 0 && r.size+int64(len(p)) > r.maxSegmentBytes {
 		if err := r.rotateLocked(); err != nil {
@@ -65,40 +90,55 @@ func (r *RingFile) Write(p []byte) (int, error) {
 			return 0, err
 		}
 	}
+	oldSize := r.size
 	n, err := r.file.Write(p)
-	r.size += int64(n)
-	if err != nil {
+	if err != nil || n != len(p) {
+		if n > 0 {
+			// Roll back the partial fragment so the next append starts cleanly.
+			if truncErr := r.file.Truncate(oldSize); truncErr == nil {
+				r.size = oldSize
+			} else if info, statErr := r.file.Stat(); statErr == nil {
+				r.size = info.Size()
+			}
+		}
 		r.dropped.Add(1)
-		return n, err
+		if err == nil {
+			err = io.ErrShortWrite
+		}
+		return 0, err
 	}
+	r.size += int64(n)
 	return n, nil
 }
 
 func (r *RingFile) rotateLocked() error {
 	if err := r.file.Close(); err != nil {
 		r.file = nil
+		_ = r.openActiveLocked(false)
 		return err
 	}
 	r.file = nil
 	if err := os.Rename(r.path, r.path+".1"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Reopen the existing segment in append mode so logging survives a
+		// failed rotation (e.g. transient ENOSPC or rename failure).
+		_ = r.openActiveLocked(false)
 		return err
 	}
-	f, err := os.OpenFile(r.path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|os.O_APPEND, 0o640)
-	if err != nil {
+	if err := r.openActiveLocked(true); err != nil {
+		_ = r.openActiveLocked(false)
 		return err
 	}
-	r.file = f
-	r.size = 0
 	return nil
 }
 
 // Dropped returns the number of writes that failed.
 func (r *RingFile) Dropped() int64 { return r.dropped.Load() }
 
-// Close closes the active segment.
+// Close closes the active segment permanently.
 func (r *RingFile) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.closed = true
 	if r.file == nil {
 		return nil
 	}
@@ -107,27 +147,78 @@ func (r *RingFile) Close() error {
 	return err
 }
 
-// ReadRingLines reads complete newline-terminated lines from <path>.1 then
-// <path> in chronological order. Any incomplete trailing fragment without a
-// trailing '\n' is skipped, so a concurrent reader (such as feniced reading
-// tmpfs while fenice-init appends across a page boundary) never sees a partial
-// JSON record.
+// ReadRingLines reads complete, valid-JSON newline-terminated lines from
+// <path>.1 then <path> in chronological order.
+//
+// Any incomplete trailing fragment without '\n' or line that is not valid JSON
+// is skipped. If a concurrent writer rotates segments between reading <path>.1
+// and <path>, ReadRingLines detects the inode change and retries up to 3 times
+// (best-effort if rotations happen continuously).
 func ReadRingLines(path string) ([][]byte, error) {
-	var out [][]byte
-	for _, p := range []string{path + ".1", path} {
-		data, err := os.ReadFile(p)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
+	const maxAttempts = 3
+	rotPath := path + ".1"
+
+	var lastOut [][]byte
+	for attempt := range maxAttempts {
+		activeBefore, err := statOptional(path)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, completeLines(data)...)
+		rotBefore, err := statOptional(rotPath)
+		if err != nil {
+			return nil, err
+		}
+
+		var out [][]byte
+		for _, p := range []string{rotPath, path} {
+			data, err := os.ReadFile(p)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, completeValidJSONLines(data)...)
+		}
+		lastOut = out
+
+		activeAfter, err := statOptional(path)
+		if err != nil {
+			return nil, err
+		}
+		rotAfter, err := statOptional(rotPath)
+		if err != nil {
+			return nil, err
+		}
+		if sameFileOrMissing(activeBefore, activeAfter) && sameFileOrMissing(rotBefore, rotAfter) {
+			return out, nil
+		}
+		if attempt == maxAttempts-1 {
+			return lastOut, nil
+		}
 	}
-	return out, nil
+	return lastOut, nil
 }
 
-func completeLines(data []byte) [][]byte {
+func statOptional(path string) (os.FileInfo, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return info, err
+}
+
+func sameFileOrMissing(a, b os.FileInfo) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return os.SameFile(a, b)
+}
+
+func completeValidJSONLines(data []byte) [][]byte {
 	var lines [][]byte
 	for len(data) > 0 {
 		idx := bytes.IndexByte(data, '\n')
@@ -136,7 +227,7 @@ func completeLines(data []byte) [][]byte {
 			break
 		}
 		line := bytes.Clone(data[:idx])
-		if len(line) > 0 {
+		if len(line) > 0 && json.Valid(line) {
 			lines = append(lines, line)
 		}
 		data = data[idx+1:]

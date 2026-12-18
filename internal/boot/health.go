@@ -40,19 +40,20 @@ type HealthSnapshot struct {
 
 // Health holds the result of each boot check. Goroutines set results, so a
 // mutex guards them: concurrent map writes would kill PID 1, and recover
-// cannot stop that. External I/O callbacks (print and onChange) run under
-// emitMu after releasing mu so slow console or file writes never stall state
-// updates or Snapshot calls.
+// cannot stop that. External I/O callbacks (print and onChange) and printed-
+// line deduplication run under emitMu after releasing mu, so slow console or
+// file writes never stall state updates or Snapshot calls, and the console
+// always finishes on the newest Health line.
 type Health struct {
 	mu       sync.Mutex
 	names    []string // in the order of the line
 	results  map[string]checkResult
 	proofs   *ProofSummary
 	print    func(string)
-	printed  string // the last line printed
 	onChange func(HealthSnapshot)
 
-	emitMu sync.Mutex
+	emitMu  sync.Mutex
+	printed string // guarded by emitMu so console output is strictly monotonic
 }
 
 type checkResult struct {
@@ -73,7 +74,7 @@ func (h *Health) OnChange(fn func(HealthSnapshot)) {
 	h.onChange = fn
 	h.mu.Unlock()
 	if fn != nil {
-		h.emit("", fn)
+		h.emit()
 	}
 }
 
@@ -92,9 +93,8 @@ func (h *Health) SetProofs(total int, failed []string) {
 		Total:  total,
 		Failed: slices.Clone(failed),
 	}
-	onChange := h.onChange
 	h.mu.Unlock()
-	h.emit("", onChange)
+	h.emit()
 }
 
 // Set records the result of check name: a value, or an error when the check
@@ -106,10 +106,8 @@ func (h *Health) SetProofs(total int, failed []string) {
 func (h *Health) Set(name, value string, err error) {
 	h.mu.Lock()
 	h.results[name] = checkResult{value, err}
-	line := h.nextLineLocked()
-	onChange := h.onChange
 	h.mu.Unlock()
-	h.emit(line, onChange)
+	h.emit()
 }
 
 // FailIfPending fails check name with err, unless it has a result already.
@@ -120,19 +118,8 @@ func (h *Health) FailIfPending(name string, err error) {
 		return
 	}
 	h.results[name] = checkResult{err: err}
-	line := h.nextLineLocked()
-	onChange := h.onChange
 	h.mu.Unlock()
-	h.emit(line, onChange)
-}
-
-func (h *Health) nextLineLocked() string {
-	line, pending, _ := h.formatLineLocked()
-	if pending || line == h.printed {
-		return ""
-	}
-	h.printed = line
-	return line
+	h.emit()
 }
 
 func (h *Health) formatLineLocked() (line string, pending, healthy bool) {
@@ -182,20 +169,34 @@ func (h *Health) snapshotLocked() HealthSnapshot {
 	}
 }
 
-// emit runs print and onChange under emitMu (outside h.mu). Re-reading
-// Snapshot under emitMu ensures concurrent updates never write stale state
-// over a newer snapshot.
-func (h *Health) emit(line string, onChange func(HealthSnapshot)) {
-	if line == "" && onChange == nil {
-		return
-	}
+// emit reads the freshest state under h.mu and deduplicates/prints under
+// h.emitMu (outside h.mu), ensuring concurrent updates never print an older
+// Health line after a newer one.
+func (h *Health) emit() {
 	h.emitMu.Lock()
 	defer h.emitMu.Unlock()
-	if line != "" && h.print != nil {
-		h.print(line)
+
+	h.mu.Lock()
+	snap := h.snapshotLocked()
+	onChange := h.onChange
+	h.mu.Unlock()
+
+	if !snap.Pending && snap.Line != "" && snap.Line != h.printed {
+		h.printed = snap.Line
+		if h.print != nil {
+			h.print(snap.Line)
+		}
 	}
 	if onChange != nil {
-		onChange(h.Snapshot())
+		onChange(snap)
+	}
+}
+
+func (h *Health) emitRaw(line string) {
+	h.emitMu.Lock()
+	defer h.emitMu.Unlock()
+	if h.print != nil {
+		h.print(line)
 	}
 }
 
@@ -206,7 +207,7 @@ func (h *Health) emit(line string, onChange func(HealthSnapshot)) {
 func (h *Health) Guard(name string, f func()) (panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			h.emit(fmt.Sprintf("fenice-init: %s: panic: %v\n%s", name, r, debug.Stack()), nil)
+			h.emitRaw(fmt.Sprintf("fenice-init: %s: panic: %v\n%s", name, r, debug.Stack()))
 			h.Set(name, "", fmt.Errorf("panic: %v", r))
 			panicked = true
 		}

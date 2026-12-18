@@ -3,9 +3,9 @@
 //
 // Operational logs stay strictly separate from per-VM traffic logs (nflog and
 // feniced dns-worker). Every JSON record is capped at MaxLineBytes, escapes
-// control and ANSI bytes, and enforces a handler-level banned-key guard so
-// secrets, tokens, VM names, repo names, and traffic payloads never enter the
-// operational log stream.
+// C0/DEL/C1 control and ANSI bytes, and enforces a handler-level banned-key
+// and structured-value guard so secrets, tokens, VM names, repo names, and
+// traffic payloads never enter the operational log stream.
 package oplog
 
 import (
@@ -33,7 +33,8 @@ const (
 	// HealthPath is fenice-init's structured Health line and Proof snapshot.
 	HealthPath = "/run/fenice/health.json"
 
-	redactedValue = "[REDACTED]"
+	redactedValue     = "[REDACTED]"
+	unstructuredValue = "[UNSTRUCTURED]"
 )
 
 // Standard operational log attribute constructors (ADR 0023).
@@ -42,39 +43,45 @@ func ReqID(id string) slog.Attr       { return slog.String("req_id", id) }
 func ErrCode(code string) slog.Attr   { return slog.String("err_code", code) }
 func VMIdx(idx int) slog.Attr         { return slog.Int("vm_idx", idx) }
 
-// bannedExact lists attribute and group keys forbidden in operational logs.
-var bannedExact = map[string]struct{}{
-	"token":       {},
-	"secret":      {},
-	"password":    {},
-	"passphrase":  {},
-	"key":         {},
-	"api_key":     {},
-	"private_key": {},
-	"ssh_key":     {},
-	"repo":        {},
-	"vm_name":     {},
-	"dns_query":   {},
-	"dst_ip":      {},
-	"home":        {},
+// bannedSubstrings are matched against keys normalized by lowercasing and
+// stripping '-' and '_' (catching githubToken, authtoken, ssh-key, vmName,
+// etc.).
+var bannedSubstrings = []string{
+	"token",
+	"secret",
+	"password",
+	"passphrase",
+	"key",
+	"repo",
+	"vmname",
+	"dnsquery",
+	"dstip",
+	"home",
 }
 
-// bannedSuffixes catches compound secret keys such as github_token or restic_password.
-var bannedSuffixes = []string{
-	"_token",
-	"_secret",
-	"_password",
-	"_passphrase",
+func normalizeKey(key string) string {
+	var b strings.Builder
+	b.Grow(len(key))
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if c == '-' || c == '_' {
+			continue
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }
 
 // IsBannedKey reports whether key is forbidden in operational logs (ADR 0023).
+// Keys are normalized by lowercasing and removing '-' and '_' before substring
+// matching.
 func IsBannedKey(key string) bool {
-	lower := strings.ToLower(key)
-	if _, ok := bannedExact[lower]; ok {
-		return true
-	}
-	for _, suf := range bannedSuffixes {
-		if strings.HasSuffix(lower, suf) {
+	norm := normalizeKey(key)
+	for _, sub := range bannedSubstrings {
+		if strings.Contains(norm, sub) {
 			return true
 		}
 	}
@@ -87,15 +94,16 @@ type Options struct {
 	Level slog.Leveler
 	// AddSource includes file/line metadata when true.
 	AddSource bool
-	// Strict panics when a banned key is logged. Set Strict only in tests;
-	// never enable it in PID 1 or production binaries.
+	// Strict panics when a banned key or unstructured KindAny value is logged.
+	// Set Strict only in tests; never enable it in PID 1 or production binaries.
 	Strict bool
 	// MaxLineBytes overrides MaxLineBytes when > 0 (clamped to >= 256).
 	MaxLineBytes int
 }
 
 // NewHandler returns a slog.Handler wrapping stdlib slog.NewJSONHandler with
-// banned-key enforcement, control/ANSI escaping, and a valid-JSON line cap.
+// banned-key enforcement, KindAny rejection, control/ANSI escaping, and a
+// valid-JSON line cap.
 func NewHandler(w io.Writer, opts *Options) slog.Handler {
 	var o Options
 	if opts != nil {
@@ -121,7 +129,7 @@ func NewHandler(w io.Writer, opts *Options) slog.Handler {
 				}
 				return slog.String(a.Key, redactedValue)
 			}
-			return sanitizeAttr(a, maxStringBytes)
+			return sanitizeAttr(groups, a, maxStringBytes, o.Strict)
 		},
 	})
 }
@@ -138,34 +146,51 @@ func isBannedInContext(groups []string, key string) bool {
 	return false
 }
 
-func sanitizeAttr(a slog.Attr, maxStringBytes int) slog.Attr {
+func sanitizeAttr(groups []string, a slog.Attr, maxStringBytes int, strict bool) slog.Attr {
 	switch a.Value.Kind() {
 	case slog.KindString:
 		return slog.String(a.Key, SanitizeString(a.Value.String(), maxStringBytes))
 	case slog.KindAny:
-		switch v := a.Value.Any().(type) {
+		val := a.Value.Any()
+		if val == nil {
+			return a
+		}
+		// Allow slog's own *slog.Source when AddSource is enabled.
+		if _, ok := val.(*slog.Source); ok && len(groups) == 0 && a.Key == slog.SourceKey {
+			return a
+		}
+		switch v := val.(type) {
 		case error:
 			return slog.String(a.Key, SanitizeString(v.Error(), maxStringBytes))
 		case fmt.Stringer:
 			return slog.String(a.Key, SanitizeString(v.String(), maxStringBytes))
+		default:
+			// Arbitrary maps/structs would bypass ReplaceAttr via json.Marshal.
+			if strict {
+				panic(fmt.Sprintf("oplog: unstructured KindAny value for key %q (%T)", a.Key, val))
+			}
+			return slog.String(a.Key, unstructuredValue)
 		}
 	}
 	return a
 }
 
-// SanitizeString coerces invalid UTF-8, escapes control and ANSI bytes
-// (< 0x20, 0x7f, including 0x1b), and caps the output to maxBytes (when > 0).
+// SanitizeString coerces invalid UTF-8, escapes C0 (< 0x20), DEL (0x7f), and
+// C1 (U+0080..U+009F, including 8-bit CSI U+009B) control characters, and caps
+// the output to maxBytes (when > 0).
 func SanitizeString(s string, maxBytes int) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	var b strings.Builder
 	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c < 0x20 || c == 0x7f {
-			fmt.Fprintf(&b, "\\x%02x", c)
-			continue
+	for _, r := range s {
+		switch {
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, "\\x%02x", r)
+		case r >= 0x80 && r <= 0x9f:
+			fmt.Fprintf(&b, "\\u%04x", r)
+		default:
+			b.WriteRune(r)
 		}
-		b.WriteByte(c)
 	}
 	out := b.String()
 	if maxBytes > 0 && len(out) > maxBytes {
