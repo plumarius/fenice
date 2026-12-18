@@ -96,7 +96,7 @@ func (h *Health) SetProofs(total int, failed []string) {
 // failed. Once every check has a result, it prints the health line, and
 // again each time the line changes:
 //
-//	fenice: HEALTHY root=tmpfs cgroup2=ok sysctl=ok hardening=ok uplink=eth0 ipv6=off clock=ok kvm=no hypervisor=yes ucode=none
+//	fenice: HEALTHY root=tmpfs cgroup2=ok sysctl=ok hardening=ok uplink=eth0 ipv6=off clock=ok kvm=no hypervisor=yes ucode=none clocksource=tsc
 //	fenice: FAILED uplink: no address after 30s
 func (h *Health) Set(name, value string, err error) {
 	h.mu.Lock()

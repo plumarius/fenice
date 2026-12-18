@@ -33,7 +33,7 @@ log() {
 	done
 }
 
-healthy='fenice: HEALTHY root=tmpfs cgroup2=ok sysctl=ok hardening=ok uplink=eth0 ipv6=off clock=ok kvm=no hypervisor=yes ucode=none'
+healthy='fenice: HEALTHY root=tmpfs cgroup2=ok sysctl=ok hardening=ok uplink=eth0 ipv6=off clock=ok kvm=no hypervisor=yes ucode=none clocksource=tsc'
 
 log 'fenice-init: starting fenice-init up=0.41s' "$healthy up=2.41s"
 expect 0 'up=2.41s' 'a boot under the budget' 3.0
