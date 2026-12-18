@@ -115,7 +115,8 @@ reboot.
 - **dm-crypt with integrity (AEAD or dm-integrity).** It would detect
   changed blocks, but it costs write speed and space. The goal is that a
   copy of the disk shows nothing; someone who can write to the disk is
-  the provider, whom the cloud threat model already trusts.
+  the provider, whom the cloud threat model already trusts. On the laptop
+  this leaves a gap; see "Known gap" under Consequences.
 - **Encrypt each VM disk on its own.** More keys and more code, and the
   database and logs would stay in plain text.
 
@@ -148,6 +149,20 @@ reboot.
 - A stolen laptop or a disk snapshot no longer exposes VM disks, the
   database or the restic password. It still exposes the Host's TLS key;
   the user enrolls a new Host after a theft, as today.
+- **Known gap: changes to the disk are not detected.** AES-XTS hides the
+  data but does not authenticate it. Someone who can write to the disk
+  and give it back, such as a person with the laptop for an hour, cannot
+  read anything, but can change blocks. After the next `Unlock` each
+  changed block decrypts to random bytes, and the attacker chooses which
+  blocks. So the kernel's XFS code parses damaged metadata that nobody
+  checked. A VM disk or the
+  database can also be corrupted without any error from dm-crypt. In the
+  cloud this is the provider, whom the threat model already trusts. On
+  the laptop it is not covered. LUKS, BitLocker and FileVault without
+  integrity have the same limit. A TPM-measured boot (the "Later" item
+  above) protects the boot chain, not the data partition; detecting
+  changed data blocks needs dm-integrity or an AEAD cipher, which this
+  ADR declined for speed and space.
 - The provisioning tool of milestone 7 makes the data partition
   encrypted from the start, so no plain partition ever needs migration.
 - **`feniced` makes the XFS filesystem on the first `Unlock`, not the
