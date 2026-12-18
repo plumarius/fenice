@@ -56,6 +56,18 @@ table inet fenice_vm {
     counter spoof_to_local {}
     counter input_other {}
     counter spoof_from_guest {}
+    counter private_from_guest {}
+    set private4 {
+        type ipv4_addr
+        flags interval
+        elements = {
+            0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8,
+            169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16,
+            224.0.0.0/4, 240.0.0.0/4,
+            192.0.0.0/24, 198.18.0.0/15, 192.0.2.0/24,
+            198.51.100.0/24, 203.0.113.0/24,
+        }
+    }
     chain prerouting {
         type filter hook prerouting priority -450; policy accept;
         meta nfproto != ipv4 drop
@@ -76,6 +88,7 @@ table inet fenice_vm {
         type filter hook forward priority filter; policy accept;
         meta nfproto != ipv4 drop
         iifname "tap0" ip saddr != 10.122.3.2 counter name "spoof_from_guest" drop
+        iifname "tap0" ip daddr @private4 counter name "private_from_guest" drop
     }
 }
 ```
@@ -270,6 +283,15 @@ templates say the same next to each rule.
   pass: the root reassembles a large reply and splits it again for the
   veth. The VM namespace's `forward` chain repeats the root's source
   check as a second layer.
+- **Private destinations are dropped twice.** The VM namespace's
+  `forward` chain drops a packet from `tap0` to any range of the root's
+  `private4` (counter `private_from_guest`), as a second layer under the
+  root's `private_destination` rule. If the root table is missing or half
+  loaded while `ip_forward` is 1, a guest packet to a LAN address still
+  does not leave the Host. DNS to the gateway and `feniced`'s forwards
+  end in the VM namespace's `input` chain, so the rule does not touch
+  them. A set belongs to one table, so the VM table repeats the list, and
+  a Go test keeps the two lists the same (#315).
 - **A guest SYN that conntrack calls established is dropped.** After a
   server resets a flow, conntrack ignores a new SYN on the same 5-tuple
   and keeps the old entry (`nf_conntrack_proto_tcp.c`), so the flow would
@@ -370,6 +392,7 @@ with a test that shows the dangerous thing fails:
 | `ct count` per VM (keyed by source address, so each VM has two budgets: the guest's and the resolver's) | A VM that opens connections in a loop hits its cap, and another VM still connects |
 | `rp_filter=1` on `tap0` | The guest sends ARP with many sender addresses: the neighbour count on `tap0` stays 0 |
 | The VM's input table | A forged DNS reply from the guest to the resolver's upstream port is dropped |
+| Private destinations dropped in the VM namespace too | With the root table deleted, a guest packet to a LAN address does not leave the Host, and `private_from_guest` counts it (#315) |
 | No conntrack in the VM namespace | `nf_conntrack_count` there stays 0 while the VM opens 100 connections; in the root it rises by 100 |
 | No capability in the VM namespace | `CapEff` of every process there is `0000000000000000` |
 | (M3b) `feniced`'s checks on the socket | A private address, another VM's set, an unknown set and a flood are each refused and logged; one VM that fills its set does not stop another VM's adds |

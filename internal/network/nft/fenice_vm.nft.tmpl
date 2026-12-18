@@ -22,6 +22,23 @@ table inet fenice_vm {
 	counter spoof_to_local {}
 	counter input_other {}
 	counter spoof_from_guest {}
+	counter private_from_guest {}
+
+	# The same list as the root table's private4 (fenice.nft.tmpl). A set
+	# belongs to one table in one namespace, so this table cannot use the
+	# root's set and repeats the list. A test in render_test.go keeps the
+	# two lists the same.
+	set private4 {
+		type ipv4_addr
+		flags interval
+		elements = {
+			0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8,
+			169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16,
+			224.0.0.0/4, 240.0.0.0/4,
+			192.0.0.0/24, 198.18.0.0/15, 192.0.2.0/24,
+			198.51.100.0/24, 203.0.113.0/24,
+		}
+	}
 
 	# Before routing, so before the kernel reassembles fragments for this
 	# namespace's own addresses (ip_local_deliver) and before it acts on
@@ -60,5 +77,12 @@ table inet fenice_vm {
 		type filter hook forward priority filter; policy accept;
 		meta nfproto != ipv4 drop
 		iifname "tap0" ip saddr != {{.Guest}} counter name "spoof_from_guest" drop
+		# A second layer under the root's private_destination rule. If
+		# the root table is missing or half loaded while ip_forward is 1
+		# in the root, a guest packet to a LAN address must still not
+		# leave the Host. DNS to the gateway and feniced's forwards are
+		# local to this namespace (chain input), not forwarded, so this
+		# rule does not touch them.
+		iifname "tap0" ip daddr @private4 counter name "private_from_guest" drop
 	}
 }

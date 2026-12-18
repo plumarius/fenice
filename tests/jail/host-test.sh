@@ -1,8 +1,10 @@
 #!/bin/sh
-# The Host tests of tests/jail/vm.sh (#225). Runs on the debug build, as
-# root, from the staging disk that tests/jail/stage builds (its header says
-# how to attach and mount it). Needs KVM. Prints one PASS, FAIL or INFO line
-# per check, and exits 1 when a check failed.
+# The Host tests of tests/jail/vm.sh: the jail (#225) and each VM's
+# network (#315, section 9). Runs on the debug build, as root, from the
+# staging disk that tests/jail/stage builds (its header says how to attach
+# and mount it). Needs KVM, the root sysctls of #403, and an uplink with a
+# default route to the internet. Prints one PASS, FAIL or INFO line per
+# check, and exits 1 when a check failed.
 # Usage: sh host-test.sh
 set -u
 
@@ -70,10 +72,12 @@ pids_agree() {
 		[ "$(cat "$base/vm-$1/root/firecracker.pid" 2>/dev/null)" = "$2" ]
 }
 
-# gone N: no jail folder, no mount and no cgroup of VM N is left.
+# gone N: no jail folder, no mount, no cgroup, no namespace and no veth of
+# VM N is left.
 gone() {
 	[ ! -d "$base/vm-$1" ] && [ ! -d "$cgroups/vm-$1" ] &&
-		! grep -q " $base/vm-$1[ /]" /proc/self/mountinfo
+		! grep -q " $base/vm-$1[ /]" /proc/self/mountinfo &&
+		[ ! -e "/var/run/netns/vm-$1" ] && [ ! -e "/sys/class/net/vf-$1" ]
 }
 
 # ids N PID: every uid and gid of the process is 100000 + N, and it has no
@@ -171,8 +175,23 @@ info "clocksource after echo tsc: $(cat $cs/current_clocksource)"
 vm setup-cgroup
 [ -d "$cgroups" ] && [ -d "$base" ]
 verdict "setup-cgroup made $cgroups and $base"
-for n in 1 2; do vm clean "$n" --force; done
+# The staging disk is mounted noexec: run copies of the tools from a small
+# tmpfs of their own, nosuid and nodev. vm.sh runs nftgen from there too
+# ($JAIL_TOOLS, by default this folder).
+bin=/run/fenice-test
+fcapi=$bin/fcapi
+tapframe=$bin/tapframe
+mkdir -p "$bin" && mount -t tmpfs -o size=32m,mode=0700,nosuid,nodev fenice-test "$bin" &&
+	cp "$here/fcapi" "$here/nftgen" "$here/tapframe" "$bin/" &&
+	chmod 0700 "$bin/fcapi" "$bin/nftgen" "$bin/tapframe"
+verdict "fcapi, nftgen and tapframe copied to their own tmpfs, $bin"
 mkdir -p "$logs"
+out=$(vm net-init 2>&1)
+r=$?
+info "net-init: $(echo "$out" | tr '\n' ' ')"
+[ "$r" -eq 0 ]
+verdict "net-init loaded the root table inet fenice and turned on ip_forward"
+for n in 1 2; do vm clean "$n" --force; done
 
 echo "== 1. Boot"
 p1=$(vm start 1)
@@ -202,16 +221,9 @@ info "vm-1: smaps $(awk -v g=$((512 * 1024)) '
 info "vm-1: threads after boot $(threads "$p1"), pids.current $(cat $cg1/pids.current), pids.peak $(cat $cg1/pids.peak)"
 
 echo "== 8. SendCtrlAltDel"
-# fcapi is on the staging disk, which is mounted noexec: run a copy from a
-# small tmpfs of its own, nosuid and nodev.
-bin=/run/fenice-test
-fcapi=$bin/fcapi
 cad='{"action_type":"SendCtrlAltDel"}'
 sock() { echo "$base/vm-$1/root/run/firecracker.socket"; }
 has_sock() { [ -S "$(sock "$1")" ]; }
-mkdir -p "$bin" && mount -t tmpfs -o size=16m,mode=0700,nosuid,nodev fenice-test "$bin" &&
-	cp "$here/fcapi" "$fcapi" && chmod 0700 "$fcapi"
-verdict "fcapi copied to its own tmpfs, $bin"
 p8=$(vm start 2)
 check "vm-2: started, pids agree ($p8)" pids_agree 2 "$p8"
 check "vm-2: the console shows login: within 60 s" within 60 console_has 2 'login:'
@@ -243,8 +255,6 @@ info "vm-21: fcapi: $(echo "$out" | tr '\n' ' ')"
 verdict "vm-21: fcapi exits 1, and Firecracker still runs"
 vm stop 21 && gone 21
 verdict "vm-21: stop, nothing left"
-umount "$bin" && rmdir "$bin"
-verdict "the tmpfs of fcapi is gone"
 
 echo "== 2. Two VMs at once"
 p2=$(vm start 2)
@@ -359,9 +369,201 @@ rm -f "$base/vm-1/stray"
 vm clean 1 && gone 1
 verdict "and clean works once the file is gone"
 
+echo "== 9. Network"
+# One check per Done-when item of #315, with VM 3 (and 4) started
+# without a config, so Firecracker never opens tap0 and tapframe can, and
+# VMs 1 and 2 booted.
+uplink=$(ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
+lan=$(ip -4 route show default | awk '{ print $3; exit }')
+info "the uplink is $uplink, and its default gateway, a LAN address, is $lan"
+# nsread N KEY: /proc/sys/net/KEY in VM N's namespace.
+nsread() { ip netns exec "vm-$1" cat "/proc/sys/net/$2" 2>/dev/null; }
+has_vm_table() { ip netns exec "vm-$1" nft list table inet fenice_vm >/dev/null 2>&1; }
+# counter TABLE NAME: the packets of a named counter in the root.
+counter() { nft list counter inet "$1" "$2" 2>/dev/null | awk '/packets/ { print $2 }'; }
+# ns_counter_is N NAME WANT: VM N's table inet fenice_vm counted WANT
+# packets in NAME.
+ns_counter_is() {
+	[ "$(ip netns exec "vm-$1" nft list counter inet fenice_vm "$2" 2>/dev/null | awk '/packets/ { print $2 }')" = "$3" ]
+}
+# frame N ARGS: tapframe as VM N's uid, in its namespace, on tap0.
+frame() {
+	fn=$1
+	shift
+	ip netns exec "vm-$fn" "$tapframe" -uid $((100000 + fn)) -gid $((100000 + fn)) tap0 "$@"
+}
+# ssh_open N PORT: the path feniced will use (ADR 0020): from inside VM
+# N's namespace, from the gateway address, with a source port PORT from
+# the forward range, to the guest's TCP port 22.
+ssh_open() {
+	ip netns exec "vm-$1" nc -z -w 2 -s "10.122.$1.1" -p "$2" "10.122.$1.2" 22 >/dev/null 2>&1
+}
+# retry TRIES COMMAND...: runs the command up to TRIES times, 1 s apart,
+# until it works. nc may wait up to 2 s on each try, so this is not
+# within: that counts tries of 0.1 s.
+retry() {
+	t=$1
+	shift
+	while [ "$t" -gt 0 ]; do
+		"$@" && return 0
+		t=$((t - 1))
+		[ "$t" -eq 0 ] || sleep 1
+	done
+	return 1
+}
+# vm_state N: VM N's elements in the root table and its root route; fails
+# when one is missing.
+vm_state() {
+	nft get element inet fenice vm_src "{ \"vf-$1\" . 10.122.$1.2, \"vf-$1\" . 10.123.$1.1 }" &&
+		nft get element inet fenice egress "{ \"vf-$1\" }" &&
+		ip route show "10.122.$1.0/30" | grep .
+}
+
+# a. ip_forward is 0 in the VM namespace until its table is loaded.
+VMSH_STOP_AFTER=namespace vm start 3 --no-config >/dev/null 2>&1 &&
+	[ "$(nsread 3 ipv4/ip_forward)" = 0 ] && ! has_vm_table 3
+verdict "a. vm-3: stopped after step 1, ip_forward reads 0, and there is no table inet fenice_vm"
+vm clean 3 && gone 3
+verdict "a. vm-3: clean after that, nothing left"
+
+# b. The values of steps 3 to 5.
+p9=$(vm start 3 --no-config)
+check "b. vm-3: started without a config, pids agree ($p9)" pids_agree 3 "$p9"
+check "b. vm-3: ip_forward reads 1" [ "$(nsread 3 ipv4/ip_forward)" = 1 ]
+check "b. vm-3: the table inet fenice_vm is loaded" has_vm_table 3
+for d in all tap0; do
+	v="$(nsread 3 "ipv4/conf/$d/arp_accept") $(nsread 3 "ipv4/conf/$d/arp_ignore") $(nsread 3 "ipv4/conf/$d/rp_filter")"
+	check "b. vm-3: on $d, arp_accept, arp_ignore and rp_filter read 0 2 1 ($v)" [ "$v" = "0 2 1" ]
+done
+v=$(nsread 3 ipv4/ip_local_reserved_ports)
+check "b. vm-3: ip_local_reserved_ports reads 40000-40999 ($v)" [ "$v" = 40000-40999 ]
+txoff() { ip netns exec vm-3 ethtool -k up0 | grep -q '^tx-checksumming: off'; }
+check "b. vm-3: ethtool -k up0 says tx-checksumming: off" txoff
+v=$(ip netns exec vm-3 cat /sys/class/net/tap0/owner /sys/class/net/tap0/group | tr '\n' ' ')
+check "b. vm-3: tap0's owner and group are 100003 ($v)" [ "$v" = "100003 100003 " ]
+
+# c. Another VM's Firecracker cannot attach to the tap (tun_permitted).
+out=$(ip netns exec vm-3 "$tapframe" -uid 100004 -gid 100004 tap0 attach 2>&1)
+r=$?
+info "c. tapframe as uid 100004: $out"
+[ "$r" -eq 1 ] && case $out in *EPERM*) true ;; *) false ;; esac
+verdict "c. vm-3: uid and gid 100004 cannot attach to tap0: EPERM"
+out=$(frame 3 attach 2>&1)
+r=$?
+info "c. tapframe as uid 100003: $out"
+[ "$r" -eq 0 ]
+verdict "c. vm-3: the control: its own uid and gid 100003 attach"
+
+# d. The checksum offload frame: the kernel writes the checksum over the
+# destination port. With TX checksum offload off on up0 it does so in the
+# VM namespace, so the root's conntrack and the uplink see the same port.
+# The test table counts after the masquerade (srcnat is 100).
+cat >"$logs/fenice_test.nft" <<EOF
+table inet fenice_test {
+	counter to_dport {}
+	counter to_other_port {}
+	chain postrouting {
+		type filter hook postrouting priority 110; policy accept;
+		oifname "$uplink" ip daddr 1.1.1.1 udp dport 443 counter name "to_dport"
+		oifname "$uplink" ip daddr 1.1.1.1 udp dport != 443 counter name "to_other_port"
+	}
+}
+EOF
+nft -f "$logs/fenice_test.nft"
+verdict "d. the test table inet fenice_test is loaded"
+out=$(frame 3 csum 10.122.3.2 1.1.1.1 443 2>&1)
+r=$?
+info "d. tapframe: $out"
+[ "$r" -eq 0 ]
+verdict "d. vm-3: tapframe wrote the checksum offload frame"
+ct443() {
+	conntrack -L -m 3 2>/dev/null | grep -q 'udp .* src=10\.122\.3\.2 dst=1\.1\.1\.1 sport=[0-9]* dport=443 '
+}
+check "d. conntrack shows the flow with mark 3 and dport 443" within 2 ct443
+v="$(counter fenice_test to_dport) $(counter fenice_test to_other_port)"
+check "d. on the uplink: 1 packet to port 443 and 0 to any other port ($v)" [ "$v" = "1 0" ]
+nft delete table inet fenice_test
+verdict "d. the test table is deleted"
+
+# e. A stop deletes the VM's conntrack entries by mark, and only its own.
+# The ruleset never lets the uplink open a connection to a VM (ADR 0020:
+# the Mac reaches a VM only through feniced), so the SSH entry from a LAN
+# address is planted, to show that the deletion goes by mark.
+conntrack -I -p tcp -s 10.122.3.2 -d 1.1.1.1 --sport 50001 --dport 443 --state ESTABLISHED -t 300 -m 3 >/dev/null 2>&1 &&
+	conntrack -I -p tcp -s "$lan" -d 10.122.3.2 --sport 50002 --dport 22 --state ESTABLISHED -t 300 -m 3 >/dev/null 2>&1 &&
+	conntrack -I -p tcp -s 10.122.4.2 -d 1.1.1.1 --sport 50003 --dport 443 --state ESTABLISHED -t 300 -m 4 >/dev/null 2>&1
+verdict "e. planted: mark 3 to 1.1.1.1:443, mark 3 SSH from $lan to 10.122.3.2:22, mark 4 to 1.1.1.1:443"
+info "e. entries with mark 3 before the stop: $(conntrack -L -m 3 2>/dev/null | wc -l)"
+vm stop 3 && gone 3
+verdict "e. vm-3: stop, nothing left"
+check "e. conntrack -L -m 3 is empty" [ -z "$(conntrack -L -m 3 2>/dev/null)" ]
+mark4() { conntrack -L -m 4 2>/dev/null | grep -q 'src=10\.122\.4\.2 dst=1\.1\.1\.1 sport=50003 dport=443 '; }
+check "e. the mark 4 entry, another VM's, is still there" mark4
+conntrack -D -p tcp -s 10.122.4.2 -d 1.1.1.1 --sport 50003 --dport 443 >/dev/null 2>&1 && ! mark4
+verdict "e. the mark 4 entry is deleted by hand"
+
+# f. With the root table missing, the VM table keeps a guest packet to a
+# LAN address in the VM namespace, and no new VM starts.
+p9=$(vm start 3 --no-config)
+check "f. vm-3: started without a config, pids agree ($p9)" pids_agree 3 "$p9"
+nft delete table inet fenice
+verdict "f. the root table inet fenice is deleted"
+out=$(frame 3 udp 10.122.3.2 "$lan" 9 2>&1)
+info "f. tapframe: $out"
+check "f. vm-3: private_from_guest counted the guest's packet to $lan: 1" within 2 ns_counter_is 3 private_from_guest 1
+out=$(vm start 4 --no-config 2>&1)
+r=$?
+info "f. start 4: $(echo "$out" | tr '\n' ' ')"
+[ "$r" -ne 0 ] && [ ! -e /var/run/netns/vm-4 ]
+verdict "f. vm-4: start refuses with no root table, and makes no namespace"
+vm clean 3 && gone 3
+verdict "f. vm-3: clean with no root table, nothing left"
+out=$(vm net-init 2>&1)
+r=$?
+info "f. net-init: $(echo "$out" | tr '\n' ' ')"
+[ "$r" -eq 0 ]
+verdict "f. net-init loads the root table again"
+
+# g. Two VMs answer on TCP 22 on the path feniced will use, and not from
+# the root namespace (counter host_to_vm).
+p1=$(vm start 1)
+p2=$(vm start 2)
+check "g. vm-1: started, pids agree ($p1)" pids_agree 1 "$p1"
+check "g. vm-2: started, pids agree ($p2)" pids_agree 2 "$p2"
+check "g. vm-1: the console shows login: within 60 s" within 60 console_has 1 'login:'
+check "g. vm-2: the console shows login: within 60 s" within 60 console_has 2 'login:'
+# sshd may start after the login prompt: try for 60 s. Each VM gets its
+# own source port per check: a port that just connected waits in
+# TIME_WAIT, and the same 4-tuple cannot connect again soon.
+check "g. vm-1: TCP 22 answers from 10.122.1.1, source port 40000" retry 60 ssh_open 1 40000
+check "g. vm-2: TCP 22 answers from 10.122.2.1, source port 40000" retry 60 ssh_open 2 40000
+h0=$(counter fenice host_to_vm)
+! nc -z -w 2 10.122.1.2 22 >/dev/null 2>&1 && [ "$(counter fenice host_to_vm)" -gt "$h0" ]
+verdict "g. control: from the root namespace, TCP 22 of 10.122.1.2 fails, and host_to_vm grew ($h0 -> $(counter fenice host_to_vm))"
+
+# h. Stopping VM 1 leaves VM 2's elements, route and flows as they were.
+s0=$(vm_state 2)
+r=$?
+conntrack -I -p udp -s 10.122.2.2 -d 1.1.1.1 --sport 50004 --dport 53 -t 300 -m 2 >/dev/null 2>&1 && [ "$r" -eq 0 ]
+verdict "h. vm-2: its elements and route are recorded, and a mark 2 entry is planted"
+vm stop 1 && gone 1
+verdict "h. vm-1: stop, nothing left"
+s1=$(vm_state 2)
+check "h. vm-2: its vm_src and egress elements and its route are as they were" [ "$s1" = "$s0" ]
+mark2() { conntrack -L -m 2 2>/dev/null | grep -q 'src=10\.122\.2\.2 dst=1\.1\.1\.1 sport=50004 dport=53 '; }
+check "h. vm-2: the mark 2 entry is still there" mark2
+check "h. vm-2: still pids agree ($p2)" pids_agree 2 "$p2"
+check "h. vm-2: TCP 22 still answers from 10.122.2.1, source port 40001" retry 10 ssh_open 2 40001
+vm stop 2 && gone 2
+verdict "h. vm-2: stop, nothing left"
+check "h. no conntrack entry with mark 1 or 2 is left" [ -z "$(conntrack -L -m 1 2>/dev/null)$(conntrack -L -m 2 2>/dev/null)" ]
+
 echo "== End"
 [ -z "$(ls "$base")" ] && [ -z "$(ls -d "$cgroups"/*/ 2>/dev/null)" ]
 verdict "nothing left in $base or $cgroups"
+check "no VM namespace is left in /var/run/netns" [ -z "$(ls /var/run/netns 2>/dev/null)" ]
+umount "$bin" && rmdir "$bin"
+verdict "the tools tmpfs is gone"
 if [ "$failed" -ne 0 ]; then
 	echo "host-test: FAILED"
 	exit 1
