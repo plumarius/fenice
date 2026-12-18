@@ -128,6 +128,7 @@ release, or get an image onto the Host.
 | A shell or a login gets into the normal Host image | The normal image has no BusyBox and no init system; `scripts/check-rootfs` at the end of every normal build fails on a shell, a getty, a login program or an empty password. Only debug builds, for QEMU, have a shell | In place |
 | A changed or malicious package in the Base image | Debian packages are checked by apt's signatures; the snapshot.debian.org date is pinned in git, so the same commit gives the same packages; the image hash is recorded at `fenice image push` (#224, #257) | M2, M4 |
 | A Hardware report in a pull request turns on a driver, adds a firmware file, or exposes someone's serial numbers | Every module name must be in the Rescue image's checked module map, and every firmware name must be a file in the pinned linux-firmware package; firmware hashes come from that package, never from the report; CI runs the privacy check on every committed report; the code owner reviews the generated diff (ADR 0009) | M7b |
+| A `fenice bugreport` bundle leaks secrets, traffic logs, or identifying values onto a public issue | Typed allowlist omits DNS/connection logs, tokens, keys, VM/repo names, `$HOME` paths, LAN IPs, MACs, and hardware serials/UUIDs; a built-in privacy verifier checks every bundle before writing; bundles stay local and are never auto-uploaded (ADR 0023) | M4 |
 | A VM, or a compromised CI, gets an image onto the Host | The Host accepts an image only with a signature made with the Mac's key; the CLI also checks the GitHub attestation (decision 21) | M7 |
 
 What is left:
@@ -165,7 +166,7 @@ lists exactly what to revoke for a VM.
 
 - Not the VM disks, the database or the restic password: the data
   partition is encrypted, and only the Mac holds its key (ADR 0019).
-- The Host's TLS key. Replace it by enrolling a new Host.
+- The Host's TLS key and the unencrypted boot-state breadcrumb (Slot, image version, boot stage, and short error code only — no VM or user data; tampering with it cannot bypass the Mac's unlock confirmation because the CLI tracks its own requested reboots, ADR 0019, ADR 0023). Replace the key by enrolling a new Host.
 
 What to do: revoke every VM's secrets (the list from `fenice`), change the
 restic password, and enroll a new Host.
