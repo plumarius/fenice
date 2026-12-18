@@ -56,7 +56,7 @@ research behind this decision is in `docs/research/diagnostics-and-telemetry.md`
     known token prefixes, and forbidden DMI strings.
 - **Dedicated unencrypted `FENICE-META` partition and boot-state breadcrumb.**
   All unencrypted pre-unlock Host metadata — `settings.toml` (ADR 0017 / #319),
-  the Host TLS key (`0600`), client pins, unlock key check value (ADR 0019),
+  the Host TLS key (`0600`), client pins, the wrapped data partition key (ADR 0019),
   the `data-unformatted` marker until the first Unlock (ADR 0019),
   `update-pending.json` (ADR 0022), and `boot-state.json` — lives on one
   dedicated 320 MiB XFS partition (`PARTNAME=FENICE-META`, mounted
