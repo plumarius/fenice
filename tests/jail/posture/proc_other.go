@@ -9,7 +9,10 @@ import "io"
 
 const linuxOnly = "posture runs on Linux only"
 
-func checkRoot(r *report, _ int, _ string) { r.fail(linuxOnly) }
+func checkRoot(r *report, _ int, _ string) bool {
+	r.fail(linuxOnly)
+	return false
+}
 
 func checkFDs(r *report, _ int, _ string) { r.fail(linuxOnly) }
 

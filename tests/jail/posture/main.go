@@ -99,23 +99,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 			printCookies(r, pid)
 		}
 	case "seccomp":
-		var ids []int
-		if ids, rest, err = parseIDs(cmd, rest); err == nil {
+		var uid, gid int
+		if uid, gid, rest, err = parseIDs(cmd, rest); err == nil {
 			if len(rest) != 1 {
 				err = errors.New("seccomp takes DIR")
 			} else {
-				checkSeccomp(r, ids[0], ids[1], rest[0])
+				checkSeccomp(r, uid, gid, rest[0])
 			}
 		}
 	case "try":
-		var ids []int
-		if ids, rest, err = parseIDs(cmd, rest); err == nil {
+		var uid, gid int
+		if uid, gid, rest, err = parseIDs(cmd, rest); err == nil {
 			if len(rest) != 2 {
 				err = errors.New("try takes FILTER and NAME")
 			} else if c, ok := lookup(rest[1]); !ok {
 				err = fmt.Errorf("no call %q", rest[1])
 			} else {
-				return try(ids[0], ids[1], rest[0], c, stdout, stderr)
+				return try(uid, gid, rest[0], c, stdout, stderr)
 			}
 		}
 	default:
@@ -138,20 +138,20 @@ func parsePID(s string) (int, error) {
 
 // parseIDs reads -uid and -gid, both required and not 0, and returns them
 // and the other arguments.
-func parseIDs(cmd string, args []string) ([]int, []string, error) {
+func parseIDs(cmd string, args []string) (uid, gid int, rest []string, err error) {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	uid := fs.Int("uid", 0, "the uid of the children")
-	gid := fs.Int("gid", 0, "the gid of the children")
+	u := fs.Int("uid", 0, "the uid of the children")
+	g := fs.Int("gid", 0, "the gid of the children")
 	if err := fs.Parse(args); err != nil {
-		return nil, nil, err
+		return 0, 0, nil, err
 	}
 	// 0 is root, and the kernel reads 4294967295, (uid_t)-1, as "leave
 	// this id as it is", so either would keep the child root.
-	if *uid <= 0 || *gid <= 0 || *uid >= math.MaxUint32 || *gid >= math.MaxUint32 {
-		return nil, nil, errors.New("give -uid and -gid, each from 1 to 4294967294")
+	if *u <= 0 || *g <= 0 || *u >= math.MaxUint32 || *g >= math.MaxUint32 {
+		return 0, 0, nil, errors.New("give -uid and -gid, each from 1 to 4294967294")
 	}
-	return []int{*uid, *gid}, fs.Args(), nil
+	return *u, *g, fs.Args(), nil
 }
 
 // report prints the PASS, FAIL and INFO lines of tests/jail/lib.sh and

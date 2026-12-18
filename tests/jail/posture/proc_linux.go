@@ -15,8 +15,12 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/plumarius/fenice/tests/jail/internal/creds"
 	"github.com/plumarius/fenice/tests/jail/internal/pkt"
 )
+
+// devInoOf is the device and inode of a stat result.
+func devInoOf(st *syscall.Stat_t) devIno { return devIno{dev: st.Dev, ino: st.Ino} }
 
 // statDevIno is stat, following links, as device and inode.
 func statDevIno(path string) (devIno, error) {
@@ -24,13 +28,13 @@ func statDevIno(path string) (devIno, error) {
 	if err := syscall.Stat(path, &st); err != nil {
 		return devIno{}, fmt.Errorf("stat %s: %w", path, err)
 	}
-	return devIno{dev: st.Dev, ino: st.Ino}, nil
+	return devInoOf(&st), nil
 }
 
-// rootIs reports whether /proc/PID/root/ is dir, by device and inode, and
+// checkRoot reports whether /proc/PID/root/ is dir, by device and inode, and
 // prints the line that says so. A readlink compare would only compare
 // names.
-func rootIs(r *report, pid int, dir string) bool {
+func checkRoot(r *report, pid int, dir string) bool {
 	root := fmt.Sprintf("/proc/%d/root/", pid)
 	a, err := statDevIno(root)
 	if err != nil {
@@ -50,13 +54,11 @@ func rootIs(r *report, pid int, dir string) bool {
 	return true
 }
 
-func checkRoot(r *report, pid int, dir string) { rootIs(r, pid, dir) }
-
 func checkFDs(r *report, pid int, dir string) {
 	// The guard of the walk below: with any other root, every fd under
 	// that root would count as in the jail. The root check of its own
 	// prints the PASS line, so this one stays quiet when the root is right.
-	if !rootIs(&report{w: io.Discard}, pid, dir) {
+	if !checkRoot(&report{w: io.Discard}, pid, dir) {
 		r.fail("pid %d: the fds are not checked: the root is not the jail (see posture root)", pid)
 		return
 	}
@@ -76,7 +78,7 @@ func checkFDs(r *report, pid int, dir string) {
 		if !ok {
 			return fmt.Errorf("no stat of %s", p)
 		}
-		jail[devIno{dev: st.Dev, ino: st.Ino}] = true
+		jail[devInoOf(st)] = true
 		return nil
 	})
 	if err != nil {
@@ -115,7 +117,7 @@ func checkFDs(r *report, pid int, dir string) {
 		}
 		n++
 		isSock := st.Mode&syscall.S_IFMT == syscall.S_IFSOCK
-		rule, ok := classifyFD(fd, link, isSock, jail[devIno{dev: st.Dev, ino: st.Ino}])
+		rule, ok := classifyFD(fd, link, isSock, jail[devInoOf(&st)])
 		if !ok {
 			rule = "no rule"
 			bad = append(bad, fmt.Sprintf("%d (%s)", fd, link))
@@ -151,7 +153,7 @@ func printCookies(r *report, pid int) {
 		}
 		comm, _ := os.ReadFile(filepath.Join(task, e.Name(), "comm"))
 		var cookie uint64
-		_, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSchedCore, prSchedCoreGet, uintptr(tid),
+		_, _, errno := syscall.Syscall6(sysPrctl, prSchedCore, prSchedCoreGet, uintptr(tid),
 			pidtypePID, uintptr(unsafe.Pointer(&cookie)), 0)
 		r.info("pid %d: thread %d (%s): %s", pid, tid, strings.TrimSpace(string(comm)), cookieText(cookie, errno))
 	}
@@ -274,26 +276,8 @@ func try(uid, gid int, file string, c call, stdout, stderr io.Writer) int {
 	}
 	prog = sockFprog{len: uint16(len(filter)), filter: &filter[0]}
 
-	// Every uid and gid to U and G, with no supplementary groups. Going
-	// from uid 0 to another uid clears the permitted, effective and
-	// ambient capabilities (capabilities(7)). Go makes each call on every
-	// thread of the process.
-	if err := syscall.Setgroups(nil); err != nil {
-		say(stderr, "posture: setgroups: %v\n", err)
-		return 1
-	}
-	if err := syscall.Setresgid(gid, gid, gid); err != nil {
-		say(stderr, "posture: setresgid %d: %v\n", gid, err)
-		return 1
-	}
-	if err := syscall.Setresuid(uid, uid, uid); err != nil {
-		say(stderr, "posture: setresuid %d: %v\n", uid, err)
-		return 1
-	}
-	// The drop must have happened, whatever the calls above returned.
-	if syscall.Getuid() != uid || syscall.Geteuid() != uid || syscall.Getgid() != gid || syscall.Getegid() != gid {
-		say(stderr, "posture: still uid %d, gid %d after the drop to %d, %d\n",
-			syscall.Geteuid(), syscall.Getegid(), uid, gid)
+	if err := creds.Drop(uid, gid); err != nil {
+		say(stderr, "posture: %v\n", err)
 		return 1
 	}
 

@@ -31,13 +31,13 @@ populated0() { grep -q '^populated 0$' "$cgroups/vm-$1/cgroup.events"; }
 exit_is() { [ "$(cat "$logs/vm-$1.$2.exit" 2>/dev/null)" = "$3" ]; }
 has_exit() { [ -f "$logs/vm-$1.$2.exit" ]; }
 
-# ids N PID: every uid and gid of the process is 100000 + N, and it has no
-# supplementary groups.
+# ids N DIR: every uid and gid of the process or thread DIR (/proc/PID or
+# /proc/PID/task/TID) is 100000 + N, and it has no supplementary groups.
 ids() {
 	awk -v want=$((100000 + $1)) '
 		/^Uid:/ || /^Gid:/ { for (i = 2; i <= 5; i++) if ($i != want) bad = 1; seen++ }
 		/^Groups:/ { if (NF != 1) bad = 1; seen++ }
-		END { exit !(seen == 3 && !bad) }' "/proc/$2/status"
+		END { exit !(seen == 3 && !bad) }' "$2/status"
 }
 
 # thread_seccomp TASKDIR: the thread (/proc/PID/task/TID) runs under one
@@ -54,24 +54,9 @@ thread_seccomp() {
 # has no supplementary groups, and its inheritable, permitted, effective and
 # ambient capability sets are empty.
 thread_creds() {
-	awk -v want=$((100000 + $1)) '
-		/^Uid:/ || /^Gid:/ { for (i = 2; i <= 5; i++) if ($i != want) bad = 1; seen++ }
-		/^Groups:/ { if (NF != 1) bad = 1; seen++ }
+	ids "$1" "$2" && awk '
 		/^Cap(Inh|Prm|Eff|Amb):/ { if ($2 != "0000000000000000") bad = 1; seen++ }
-		END { exit !(seen == 7 && !bad) }' "$2/status"
-}
-
-# tool_check NAME COMMAND...: prints the lines of a tool that prints PASS,
-# FAIL and INFO lines itself, then PASS or FAIL NAME by its exit code. A
-# FAIL line of the tool alone would not count.
-tool_check() {
-	tn=$1
-	shift
-	out=$("$@" 2>&1)
-	r=$?
-	printf '%s\n' "$out"
-	[ "$r" -eq 0 ]
-	verdict "$tn"
+		END { exit !(seen == 4 && !bad) }' "$2/status"
 }
 
 # mount_opts FILE MOUNTPOINT: prints "MOUNT-OPTIONS FSTYPE SOURCE
@@ -117,15 +102,16 @@ posture() {
 		check "vm-$pn: $tl: its cgroup is 0::/fenice/vms/vm-$pn" \
 			[ "$(cat "$t/cgroup" 2>/dev/null)" = "0::/fenice/vms/vm-$pn" ]
 	done
-	tool_check "vm-$pn: the root is the jail" "$posture" root "$pp" "$base/vm-$pn/root"
+	# posture prints its own PASS, FAIL and INFO lines; check adds the verdict.
+	check "vm-$pn: the root is the jail" "$posture" root "$pp" "$base/vm-$pn/root" 2>&1
 	# The root and credential checks can fail: the jail folder's parent is
 	# not the root, and the main thread's ids are not another VM's.
 	! "$posture" root "$pp" "$base/vm-$pn" >/dev/null 2>&1
 	verdict "vm-$pn: control: posture root fails for $base/vm-$pn, the jail folder's parent"
 	! thread_creds $((pn + 1)) "/proc/$pp/task/$pp"
 	verdict "vm-$pn: control: the main thread's credential check fails for VM $((pn + 1))'s ids"
-	tool_check "vm-$pn: every fd is 0 to 2, in the jail, an allowed anonymous inode or a socket" \
-		"$posture" fds "$pp" "$base/vm-$pn/root"
+	check "vm-$pn: every fd is 0 to 2, in the jail, an allowed anonymous inode or a socket" \
+		"$posture" fds "$pp" "$base/vm-$pn/root" 2>&1
 	# Nothing in milestone 2 sets a cookie; #78 sets it and proves it.
 	"$posture" cookie "$pp" 2>&1
 	online=$(cat /sys/devices/system/cpu/online)
@@ -267,7 +253,7 @@ verdict "vm-21: stop, nothing left"
 echo "== 2. Two VMs at once"
 p2=$(vm start 2)
 check "vm-2: started, pids agree ($p2)" pids_agree 2 "$p2"
-check "vm-2: Uid and Gid are 100002, Groups is empty" ids 2 "$p2"
+check "vm-2: Uid and Gid are 100002, Groups is empty" ids 2 "/proc/$p2"
 check "vm-1 and vm-2 run as different uids" \
 	[ "$(awk '/^Uid:/ { print $2 }' "/proc/$p1/status")" != "$(awk '/^Uid:/ { print $2 }' "/proc/$p2/status")" ]
 check "vm-2: the console shows login: within 60 s" within 60 console_has 2 'login:'
@@ -621,11 +607,11 @@ echo "== 12. The seccomp filter (#237)"
 # uses: under its filter it must die by SIGSYS, and with no filter it must
 # return, so the check can fail. A jailed Firecracker would exit with 148
 # instead, from its own SIGSYS handler (lab-verification.md section 5).
-tool_check "12. each try dies by SIGSYS under its filter and returns with none, and each control returns" \
-	"$posture" seccomp -uid 100050 -gid 100050 "$here/seccomp"
+check "12. each try dies by SIGSYS under its filter and returns with none, and each control returns" \
+	"$posture" seccomp -uid 100050 -gid 100050 "$here/seccomp" 2>&1
 # The thread check of section 1 can fail: Firecracker with --no-seccomp
 # installs no filter on any thread.
-p12=$(VMSH_NO_SECCOMP=1 vm start 1)
+p12=$(VMSH_FC_ARGS=--no-seccomp vm start 1)
 check "12. vm-1 with --no-seccomp: started, pids agree ($p12)" pids_agree 1 "$p12"
 info "12. vm-1 with --no-seccomp: threads $(threads "$p12")"
 ok=1

@@ -1,5 +1,5 @@
 // Package pkt builds the IPv4 and UDP headers that netprobe and tapframe
-// write by hand, and names the errnos they print. It is test code: nothing
+// write by hand, and names the errnos that they and posture print. It is test code: nothing
 // of tests/jail is in a Host image.
 package pkt
 
