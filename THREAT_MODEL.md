@@ -10,13 +10,13 @@ settles an unknown.
 
 ## What we protect
 
-- **The Mac.** It holds the keys that matter most: the `gh` login (with the
-  scope to add signing keys), the key that signs Host images, the TLS client
-  key for `feniced`, and the password manager with the restic password.
+- **The Mac.** It holds the keys that matter most: the key that signs Host
+  images, the TLS client key for `feniced`, the data partition unlock key,
+  and the password manager with the restic password.
 - **The Host.** `feniced` runs as root and holds the Host's TLS key and the
   restic password.
-- **Every other VM**, with its code and its secrets (GitHub token, signing
-  key, Claude login).
+- **Every other VM**, with its code and its secrets (GitHub token, Claude
+  login).
 - **The home network**: the NAS, the router and every other device.
 - **The backups** on the NAS.
 - **This repository and its releases**, because a bad release becomes the
@@ -49,7 +49,7 @@ A VM must not reach the Host, another VM, the Mac or the home network.
 | Threat | Control | When |
 |---|---|---|
 | Escape from the VM into the Host | KVM and Firecracker (a small device model); the jailer runs each Firecracker process as its own uid (one per VM), in a chroot on its own small tmpfs, with Firecracker's default seccomp filters, its own network namespace and its own cgroup (ADR 0015). The default filters exist only in a release build for `x86_64-unknown-linux-musl`: a debug or glibc build silently gets an empty filter, so the package uses that build (#222) and a test checks `Seccomp: 2` on every Firecracker thread (#237). An escape from the guest lands in that process, not in root | M2 |
-| Side channels between VMs on sibling threads of one CPU core | Every VM has its own core scheduling cookie, so two VMs never run on the same core at the same time, in the Shared pool or on Dedicated cores; core 0 is for the Host (decision 26, ADR 0010). The CPU (906ED) has no MDS or L1TF; TSX is off. Microcode built into the kernel (decision 27) | M2, M1 |
+| Side channels between VMs on sibling threads of one CPU core | The Dell Board defaults to `nosmt` for the MVP (5 physical cores for VMs); Boards with SMT enabled give every VM its own core scheduling cookie so two VMs never run on the same core at the same time; core 0 is for the Host (decision 26, ADR 0010). The CPU (906ED) has no MDS or L1TF; TSX is off. Microcode built into the kernel (decision 27) | M2, M1 |
 | Side channels between VMs through shared memory pages | No KSM, so the Host never merges equal pages of two VMs into one; `os/kernel/rules.txt` holds it off and a proof checks it (#76) | M2 |
 | Attacks through nested virtualization | `kvm_intel.nested=0` (decision 27) | M1 |
 | Bugs in KVM code that a guest can reach but Firecracker never uses | SMM, Hyper-V and Xen emulation and AMD support are not built into the Host kernel; rules in `os/kernel/rules.txt` keep them out | M1 |
@@ -60,7 +60,7 @@ A VM must not reach the Host, another VM, the Mac or the home network.
 | Reaching the home network or another VM | One `/30` per VM in its own network namespace; `inet` tables that drop by default; every private, link-local, CGNAT and multicast destination dropped; the Host answers only DNS on the gateway (decision 9) | M2 |
 | Faked source addresses | One source-address rule per TAP device (decision 9) | M2 |
 | IPv6 paths around the rules | IPv6 off on the Host as a whole: `ipv6.disable_ipv6=1` on the built-in command line gives no interface in any network namespace an IPv6 address, and fenice-init sets the `all` and `default` `disable_ipv6` sysctls as a second layer; the health line reports `ipv6=off` (#54). Every VM-facing interface is in that set (decision 9) | M1, M2 |
-| Unseen misuse of the network | nftables logs every new connection per VM; dnsmasq (not root) logs every DNS lookup (decision 11) | M2 |
+| Unseen misuse of the network | nftables logs every new connection per VM; a pure-Go per-VM DNS forwarder (`feniced dns-worker`, zero-root pre-bound `:53` FDs, `CapEff=0`, no `dnsmasq`) logs every DNS lookup (decision 11, ADR 0013) | M2, M3 |
 | The Host parses a file system a guest wrote, and a parser bug runs on the Host | The Host's pre-boot writes (`debugfs`) and `resize2fs` run only on fresh clones of Base images made by the build recipe, never on a disk a guest has used, and they run as the VM's uid with no capabilities. A captured VM disk is never a trusted Base image (#257, #125) | M4 |
 | Known kernel or Firecracker bugs | Pinned versions with hashes; kernel point releases on a schedule, with automated rebuilds | M2, M10 |
 
@@ -147,9 +147,13 @@ away. Only VMs created with `--repo` hold them.
 | Secret | Reach | Until |
 |---|---|---|
 | Its GitHub token | The repositories selected for this VM, with Contents, Pull requests and Issues. For repositories in `plumarius` it cannot merge or tag (section 4); for a repository under a personal account it carries that account's bypass | You revoke it, or 90 days |
-| Its signing key | Registered on the owner's account (decision 15), so it signs as the owner in every repository. Commits it signed before the key is removed stay "Verified" (question 5) | `fenice delete` removes it, or you remove it by hand |
 | Its Claude login | The owner's Claude subscription | It ends (the CLI shows when), or you sign out this one login on claude.ai (question 4) |
 | Its own code and data | Everything inside the VM | |
+
+VMs hold no commit signing keys by default (decision 15): they push unsigned
+commits to feature branches and GitHub signs squashed merges on `main`. If a
+repository ever requires signed branch pushes, keys belong to the machine
+account (`fenice-dev`), never the owner's personal account.
 
 The VM can also use the home internet connection, so its traffic comes from
 your address.
@@ -231,16 +235,13 @@ What is left:
 - **Which Claude login is which VM** (rest of question 4). One login can be
   signed out alone on claude.ai, but it is not yet known whether the list
   shows which machine each login is. Checked in milestone 5.
-- **Question 9: Which account holds the signing keys?** On the owner's
-  account a stolen key signs as the owner in every repository; on the machine
-  account it signs only as the machine account, but commits then do not show
-  the owner. Either way, commits a thief already pushed stay "Verified" after
-  the key is removed (question 5). Settled in milestone 5.
 - **Enrollment.** How the Mac and the Host learn each other's key (section 3).
   Designed first in milestone 3.
 
 Settled on 2026-12-14: question 4 (one Claude login can be signed out
 alone) and question 5 (commits stay "Verified" after their key is removed).
+Settled on 2026-12-18: question 9 (no per-VM signing keys by default; if
+ever required, use `fenice-dev` rather than the owner's account).
 
 ## Known gaps in v1
 

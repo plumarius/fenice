@@ -48,8 +48,8 @@ fowl   4     4G   12G   running  10.122.3.2  2026-12-13 03:00  ok            exp
   and proxies `ssh` to VMs over the same connection — at home or in the cloud.
 - VM disks live on an encrypted data partition unlocked from the Mac, with
   nightly encrypted backups to an append-only NAS server or a locked bucket.
-- Coding setup (tools, GitHub token, signing key, Claude login) happens over
-  SSH from the Mac, and only for VMs created with `--repo`.
+- Coding setup (tools, GitHub token, Claude login) happens over SSH from the
+  Mac, and only for VMs created with `--repo`.
 
 ## Documents
 
