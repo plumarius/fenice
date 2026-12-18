@@ -1,0 +1,97 @@
+# No phone-home telemetry; allowlisted local diagnostics and a boot-state breadcrumb
+
+When users try fenice and hit bugs, maintainers need enough Host and CLI state
+to diagnose failures without turning a hardened, no-shell Host into a device
+that phones home or leaks user activity, credentials, or hardware identifiers.
+The Host will never send automatic telemetry or crash reports, and the `fenice`
+CLI will send no automatic telemetry in the MVP or version 1. Instead, fenice
+separates operational logs from traffic logs using `log/slog`, records
+non-sensitive boot and rollback state in a tiny unencrypted breadcrumb file
+outside `/data`, and provides two user-initiated local commands: `fenice
+doctor` and an allowlisted, locally inspectable `fenice bugreport`. The
+research behind this decision is in `docs/research/diagnostics-and-telemetry.md`.
+
+## Decision
+
+- **Zero automatic phone-home.** The Host never sends telemetry, crash uploads,
+  or update beacons. The Mac CLI sends no automatic telemetry in the MVP or
+  version 1.
+- **Structured `log/slog` with a hard operational/traffic boundary.** From
+  milestone 3 onward, `fenice-init`, `feniced`, and `fenice` write structured
+  operational logs with `req_id` (decision 7), component, event, and stable
+  error codes. Operational logs never hold secrets, tokens, SSH keys, `$HOME`
+  paths, GitHub handles or repository names, raw LAN addresses, or VM traffic
+  payloads. Per-VM connection (`nflog`) and DNS (`feniced dns-worker`) logs
+  stay in a strictly separate stream on `/data` (and optional NAS shipping in
+  milestone 10) and are never read by `fenice bugreport`.
+- **User-initiated local diagnostics (`fenice doctor` and `fenice bugreport`).**
+  - `fenice doctor` runs active read-only checks on the Mac and (when
+    reachable) the Host, prints remediation hints, supports `--json`, and exits
+    non-zero when any required check fails.
+  - `fenice bugreport` writes an inspectable local archive and never
+    auto-uploads it. It works even while the Host is locked (ADR 0019),
+    reading only Host-level state and operational log rings without requiring
+    `/data` to be unlocked.
+  - Every exported field comes from a typed allowlist rather than a raw dump
+    plus regex scrubbing. Following ADR 0009, identifying values (serial
+    numbers, UUIDs, MAC addresses, LAN IPs, hostnames, VM names, repository
+    names, `$HOME` paths, tokens, and traffic/DNS logs) are left out rather
+    than hashed. Per-VM guest/console details require an explicit `--vm <name>`
+    flag with a warning.
+  - A built-in privacy verifier checks every generated bundle before writing
+    and flags or rejects MAC-shaped strings, unexpected IPs, `$HOME` usernames,
+    known token prefixes, and forbidden DMI strings.
+- **Unencrypted boot-state breadcrumb for rollback and watchdog failures.** The
+  Host stores one fixed-size (`<= 4 KiB`), atomically replaced JSON file in the
+  existing unencrypted metadata area outside `/data` (alongside the Host TLS
+  key and settings file, ADR 0019). It holds only non-sensitive boot
+  lifecycle state: active **Slot**, candidate **Slot** try flag and image
+  version, boot stage, clean-shutdown flag, and a bounded last-error string. On
+  reboot (including after a `BootNext` rollback, ADR 0022), `fenice-init` reads
+  it before `/data` is unlocked so the **Health line** surfaces
+  `reason=rollback`, `reason=watchdog`, or `reason=unclean` for `fenice host
+  unlock` and `fenice bugreport`. Hard kernel panic stack traces remain
+  captured via the serial console (`CONFIG_PANIC_TIMEOUT=10`,
+  `debug.SetTraceback("all")`).
+- **Post-v1 bar if aggregate CLI telemetry is ever revisited.** Any future
+  usage counters would be Mac CLI only (never Host), strictly opt-in with a
+  `local`-only default (Go `go telemetry` model), restricted to a public schema
+  of integer counters (no freeform strings, paths, or IDs), previewable locally
+  before upload, and disabled whenever `DO_NOT_TRACK=1` is set.
+
+## Considered options
+
+- **Opt-out CLI metrics or automatic Sentry crash reporting:** breaks the
+  zero-surprise trust model of a security appliance, risks leaking secrets or
+  paths in stack traces, requires operating ingestion infrastructure and GDPR
+  subprocessors, and triggers EU ePrivacy Directive Art. 5(3) prior-consent
+  rules (EDPB Guidelines 2/2023) even for non-personal background telemetry.
+- **Dumping full configs/logs and redacting with regex or schema tags:** fails
+  open whenever a new field or resource omits a redaction tag (as in Talos
+  `CVE-2026-77564`). A typed allowlist fails closed.
+- **`efi-pstore` for kernel panic capture:** buggy UEFI NVRAM garbage
+  collection can exhaust flash space and brick motherboards, and UEFI variables
+  are not preserved across stop/start on AWS `.metal` or managed on OVHcloud
+  (ADR 0022).
+- **`pstore/blk` for kernel panic capture:** in fenice's pinned Linux `v6.18.67`
+  kernel, only `drivers/mtd/mtdpstore.c` implements a `panic_write` handler; on
+  NVMe, AHCI, and virtio-blk under `best_effort=y`, `fs/pstore/zone.c` skips
+  flushing on `KMSG_DUMP_PANIC`. Combined with `CONFIG_PANIC_ON_OOPS=y`,
+  `pstore/blk` captures no panics on fenice's disks.
+- **`ramoops` (`CONFIG_PSTORE_RAM`):** safe (no NVRAM, no disk writes), but
+  cold resets and UEFI DRAM/ECC scrubbing wipe it on many x86_64 machines. It
+  can still be added later per **Board** if empirically verified, without
+  changing this design.
+
+## Consequences
+
+- `fenice-init`, `feniced`, and `fenice` standardize on `log/slog` with the
+  operational/traffic separation starting in milestone 3.
+- The unencrypted Host metadata area (ADR 0019) holds one additional `<= 4 KiB`
+  boot-state breadcrumb. Because the Mac CLI tracks its own requested reboots
+  (ADR 0019), a tampered breadcrumb cannot trick `fenice host unlock` into
+  auto-unlocking; the CLI treats its error field as untrusted text.
+- `fenice doctor` and `fenice bugreport` land in milestone 4 alongside `fenice
+  host logs`, backed by unit tests that enforce the bundle privacy verifier.
+- Without automatic crash uploads, early maintainers rely on GitHub Issues
+  guided by `fenice doctor` and `fenice bugreport`.
