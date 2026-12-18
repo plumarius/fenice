@@ -1,0 +1,45 @@
+table inet fenice_vm {
+	counter frag_from_guest {
+		packets 0 bytes 0
+	}
+
+	counter options_from_guest {
+		packets 0 bytes 0
+	}
+
+	counter spoof_to_local {
+		packets 0 bytes 0
+	}
+
+	counter input_other {
+		packets 0 bytes 0
+	}
+
+	counter spoof_from_guest {
+		packets 0 bytes 0
+	}
+
+	chain prerouting {
+		type filter hook prerouting priority -450; policy accept;
+		meta nfproto != ipv4 drop
+		iifname "tap0" ip frag-off & 0x3fff != 0x0 counter name "frag_from_guest" drop
+		iifname "tap0" ip hdrlength != 5 counter name "options_from_guest" drop
+	}
+
+	chain input {
+		type filter hook input priority filter; policy drop;
+		meta nfproto != ipv4 drop
+		iifname "lo" accept
+		iifname "tap0" ip saddr != 10.122.3.2 counter name "spoof_to_local" drop
+		iifname "tap0" ip daddr 10.122.3.1 meta l4proto { tcp, udp } th dport 53 accept
+		iifname "tap0" ip saddr 10.122.3.2 ip daddr 10.122.3.1 tcp dport 40000-40999 accept
+		iifname "up0" ip daddr 10.123.3.1 accept
+		counter name "input_other" drop
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		meta nfproto != ipv4 drop
+		iifname "tap0" ip saddr != 10.122.3.2 counter name "spoof_from_guest" drop
+	}
+}

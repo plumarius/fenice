@@ -1,0 +1,79 @@
+# One VM's parts in the root table inet fenice (fenice.nft.tmpl).
+# feniced applies the rendered file with "nft -f", so the VM is added in
+# one transaction (ADR 0013). vm-del.nft.tmpl removes the same parts.
+#
+# A text/template, rendered by network.RenderVMAdd from checked values:
+#   .ID        the VM's short id (ADR 0014)
+#   .Group     the VM's NFLOG group, 100 + the short id
+#   .Veth      the root end of the VM's veth, such as vf-3
+#   .Guest     the guest's address
+#   .Resolver  the resolver's address: the VM namespace's end of the veth
+#
+# Each VM has its own chain, set, log group and limit. None is shared by
+# two VMs, so one VM can neither fill another VM's set nor hide another
+# VM's log lines (ADR 0013).
+
+table inet fenice {
+	# This VM's reasons to refuse a new connection, one named counter
+	# each, such as vm3_rate.
+	counter vm{{.ID}}_rate {}
+	counter vm{{.ID}}_protocol {}
+	counter vm{{.ID}}_cap {}
+
+	# Open connections per source address. Anti-spoof lets only two
+	# sources through this VM's veth, so the set holds at most two live
+	# elements. A dead element still takes a slot until the garbage
+	# collection removes it (nft_set_hash.c), so the size has room, and
+	# the cap below fails closed if an add fails anyway.
+	set conns_{{.ID}} {
+		type ipv4_addr
+		flags dynamic
+		size 8
+	}
+
+	# Only new connections reach this chain: forward has already
+	# accepted established packets and dropped invalid and related ones.
+	# Each rule still says "ct state new", so the chain stays right if
+	# forward changes. Anything else returns to forward's policy drop.
+	chain vm_{{.ID}} {
+		# The mark lets feniced delete all of this VM's conntrack entries
+		# at once (ADR 0014, #285). It covers the guest's flows and the
+		# resolver's. There is no third kind: the Mac never routes to a
+		# VM, and feniced dials the guest from inside the VM namespace
+		# (ADR 0020), so no flow from the uplink reaches this chain.
+		ct state new ct mark set {{.ID}}
+		counter
+		# 50 new connections a second, with a burst of 200, so a package
+		# install that opens many at once still works. A connection over
+		# the rate is dropped, not let through without a log line.
+		ct state new limit rate over 50/second burst 200 packets counter name "vm{{.ID}}_rate" drop
+		# The connection log. 128 bytes hold the IPv4 and the TCP header,
+		# each with options, which is all feniced reads.
+		ct state new log group {{.Group}} snaplen 128
+		# Only TCP, UDP and ICMP. The GRE and SCTP trackers are off
+		# (#312), so any other protocol would get the generic tracker: no
+		# ports, so two VMs behind the masquerade collide, and a 600 s
+		# timeout. Modern VPNs run over UDP. After the log, so a refusal
+		# is logged. The reject sends protocol unreachable for GRE, ESP,
+		# AH and SCTP; for a protocol it does not know, the kernel sends
+		# it only when the payload's checksum is valid
+		# (nf_reject_ipv4.c). Either way the packet is dropped.
+		ct state new meta l4proto != { tcp, udp, icmp } counter name "vm{{.ID}}_protocol" reject with icmp type prot-unreachable
+		# The refusals of UDP 443 and TCP 853 (#114) go here: after the
+		# log, so they are logged, and before the count.
+		# The cap is the last step before accept, so a later allowlist
+		# (M03b) comes before it and a refused connection takes no slot.
+		# It is keyed by source address, so each VM has two budgets: the
+		# guest's and the resolver's. 4096 each lets a busy build open
+		# many connections. ct count leaves out TCP flows in CLOSE and
+		# TIME_WAIT (nf_conncount.c), so a VM's real share of the
+		# conntrack table can be larger; #392 and #393 size the table.
+		# The add both counts and checks: when it fails, the rule does not
+		# match and the reject below refuses the connection.
+		ct state new add @conns_{{.ID}} { ip saddr ct count 4096 } accept
+		ct state new counter name "vm{{.ID}}_cap" reject
+	}
+}
+
+add element inet fenice vm_src { "{{.Veth}}" . {{.Guest}}, "{{.Veth}}" . {{.Resolver}} }
+add element inet fenice egress { "{{.Veth}}" : jump vm_{{.ID}} }

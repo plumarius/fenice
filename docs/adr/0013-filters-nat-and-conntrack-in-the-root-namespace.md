@@ -17,11 +17,13 @@ Updated 2026-12-18: fenice drops `dnsmasq` completely and uses the pure-Go
 `feniced dns-worker` from the start (pre-bound UDP/TCP `:53` FDs, zero root
 startup, socket under `/run/fenice/dns/vm-<id>/dns.sock`).
 
-Two later ADRs change details of this one. ADR 0017 makes the prefixes a
-setting with the default `10.122.0.0/15`; the addresses in the examples
-below (`10.200.0.0/16` for VMs, `10.201.0.0/16` for the links) show the
-layout, not the default. ADR 0020 adds one stateless rule to the VM
-namespace's input table, described under "The VM namespace".
+Later decisions change details of this one. ADR 0017 makes the prefixes
+a setting with the default `10.122.0.0/15`: `10.122.0.0/16` for VMs and
+`10.123.0.0/16` for the links, as in the examples below. ADR 0020 adds
+one stateless rule to the VM namespace's input table, described under
+"The VM namespace". #134 wrote the ruleset and added rules from its
+review and from `docs/research/vm-network-isolation-cases.md`; they are
+under "The ruleset of #134". ADR 0024 says how the rules are rendered.
 
 ```
  uplink (DHCP address)
@@ -31,29 +33,49 @@ namespace's input table, described under "The VM namespace".
  |     one chain and its sets per VM, masquerade to the uplink        |
  |   conntrack: one entry per connection; a ct count cap per VM       |
  |   feniced: the only process that writes any nftables table         |
- |   vf-3  10.201.3.0/31     route 10.200.3.0/30 via 10.201.3.1       |
+ |   vf-3  10.123.3.0/31     route 10.122.3.0/30 via 10.123.3.1       |
  +------+-------------------------------------------------------------+
         | veth
  +------+-----------------------------------------+
  | VM namespace of VM 3 (fowl)                    |
- |   up0   10.201.3.1/31, default via 10.201.3.0  |
- |   tap0  10.200.3.1/30 (gateway), rp_filter=1   |
- |   feniced dns-worker on 10.200.3.1:53, CapEff 0|
- |   table inet fenice_vm: input only, no ct      |
- |   jailer -> firecracker, guest 10.200.3.2      |
+ |   up0   10.123.3.1/31, default via 10.123.3.0  |
+ |   tap0  10.122.3.1/30 (gateway), rp_filter=1   |
+ |   feniced dns-worker on 10.122.3.1:53, CapEff 0|
+ |   table inet fenice_vm: stateless, no ct       |
+ |   jailer -> firecracker, guest 10.122.3.2      |
  +------------------------------------------------+
 ```
 
-The VM's own table, loaded by `feniced` from the root namespace:
+The VM's own table, loaded by `feniced` from the root namespace, as
+`internal/network/nft/fenice_vm.nft.tmpl` renders it for VM 3:
 
 ```
 table inet fenice_vm {
+    counter frag_from_guest {}
+    counter options_from_guest {}
+    counter spoof_to_local {}
+    counter input_other {}
+    counter spoof_from_guest {}
+    chain prerouting {
+        type filter hook prerouting priority -450; policy accept;
+        meta nfproto != ipv4 drop
+        iifname "tap0" ip frag-off & 0x3fff != 0 counter name "frag_from_guest" drop
+        iifname "tap0" ip hdrlength != 5 counter name "options_from_guest" drop
+    }
     chain input {
         type filter hook input priority filter; policy drop;
+        meta nfproto != ipv4 drop
         iifname "lo" accept
-        iifname "tap0" ip saddr != 10.200.3.2 drop
-        iifname "tap0" ip daddr 10.200.3.1 meta l4proto { tcp, udp } th dport 53 accept
-        iifname "up0" ip daddr 10.201.3.1 accept
+        iifname "tap0" ip saddr != 10.122.3.2 counter name "spoof_to_local" drop
+        iifname "tap0" ip daddr 10.122.3.1 meta l4proto { tcp, udp } th dport 53 accept
+        iifname "tap0" ip saddr 10.122.3.2 ip daddr 10.122.3.1 tcp dport 40000-40999 accept
+        iifname "up0" ip daddr 10.123.3.1 accept
+        counter name "input_other" drop
+    }
+    chain forward {
+        type filter hook forward priority filter; policy accept;
+        meta nfproto != ipv4 drop
+        iifname "tap0" ip saddr != 10.122.3.2 counter name "spoof_from_guest" drop
     }
 }
 ```
@@ -201,6 +223,113 @@ The numbers are those of the research note. Options 1 to 3 are the ones
   `AAAA`, checks every answer against all RFC 6890 non-global ranges before
   calling `feniced`, and escapes control bytes in logs.
 
+### The ruleset of #134
+
+The files are in `internal/network/nft/`. Beyond the layout above, these
+rules decide behaviour, each with its reason. The comments in the
+templates say the same next to each rule.
+
+- **Invalid packets are dropped first in `forward`** (`ct state invalid
+  drop`). Conntrack gives an invalid packet no entry, and NAT lets a
+  packet with no entry through unchanged (`nf_nat_core.c`), so without
+  the drop a guest could send packets with its private address out of the
+  uplink, past the log and the caps. With `nf_conntrack_tcp_loose=0`, a
+  mid-stream TCP packet is invalid too.
+- **`related` from a VM is dropped**, before any VM's chain. Otherwise
+  VM A's forged ICMP error that quotes one of VM B's flows would reach
+  `vm_A`, and its `ct mark` rule would write A's mark on B's entry. The
+  mark is set only on new connections, for the same reason.
+- **A VM's chain accepts only new connections**, and opens only TCP, UDP
+  and ICMP; anything else is rejected after the log. The guest gets ICMP
+  protocol unreachable for GRE, ESP, AH and SCTP; for a protocol the
+  kernel does not know, only when the payload's checksum is valid
+  (`nf_reject_ipv4.c`).
+  The GRE and SCTP trackers are off (#312), so another protocol would get
+  conntrack's generic tracker: no ports, so two VMs behind the masquerade
+  collide on one entry, and a 600 s timeout.
+- **No ICMP redirect reaches a guest.** Conntrack counts a redirect as an
+  error, so it would pass as `related` from the uplink. NAT already drops
+  a redirect for a NAT'd flow (`nf_nat_proto.c`), and every VM flow is
+  masqueraded; the rule is a second layer that does not depend on that.
+- **The uplink cannot send from a VM or link address.** The anti-spoof
+  chain drops these sources on the uplink. Masquerade means no VM address
+  is ever seen outside the Host, and without the drop a LAN host could
+  make `feniced` answer a guest, or join a guest's flow with a forged
+  packet.
+- **`private4` also holds the special-purpose ranges of RFC 6890** that
+  are never routed on the internet: `192.0.0.0/24`, `198.18.0.0/15`,
+  `192.0.2.0/24`, `198.51.100.0/24` and `203.0.113.0/24`.
+- **Fragments and IP options from the guest are dropped twice.** The VM
+  namespace's stateless `prerouting` chain drops them from `tap0`, before
+  the kernel reassembles fragments for that namespace's own addresses or
+  acts on options such as record route. The root's anti-spoof chain drops
+  every fragment that comes from a VM-facing interface: the VM namespace
+  makes new fragments when it forwards an oversized frame with DF clear
+  or a UFO frame from the TAP, and the root would reassemble them in the
+  fragment memory all VMs share. Fragments from the internet to a guest
+  pass: the root reassembles a large reply and splits it again for the
+  veth. The VM namespace's `forward` chain repeats the root's source
+  check as a second layer.
+- **A guest SYN that conntrack calls established is dropped.** After a
+  server resets a flow, conntrack ignores a new SYN on the same 5-tuple
+  and keeps the old entry (`nf_conntrack_proto_tcp.c`), so the flow would
+  skip the VM's chain: no log line, no rate limit, no count. After a
+  reset the old entry is in CLOSE and expires within 10 s, so the guest's
+  retry gets through. The cost: when the old entry is still ESTABLISHED,
+  for example because the server went silent and the guest's socket timed
+  out without a RST, a SYN that reuses the same source port to the same
+  destination is dropped until that entry expires (300 s with
+  unacknowledged data, up to 5 days otherwise). This is rare, because the
+  application's next connect picks a new source port. The counter
+  `syn_on_established` shows it; #405 lets `feniced` delete such an entry.
+- **The limit and the log count connections.** `ct state new` lasts until
+  the first reply, so a later packet of a flow the VM's chain already
+  accepted is accepted in `forward` by `ct state new ct status
+  confirmed`.
+- **The cap fails closed.** The add to the per-VM set both counts and
+  checks; when it fails, for example while the set's garbage collection
+  still holds a dead element, the connection is rejected. The set has
+  room for 8 elements, though anti-spoof lets only two sources through.
+  `ct count` leaves out TCP flows in CLOSE and TIME_WAIT
+  (`nf_conncount.c`), so a VM's real share of the conntrack table can be
+  larger than the cap; #392 and #393 size the table.
+- **The VM namespace's forward ports** answer only on the gateway
+  address, not on `up0`.
+- **Masquerade uses ports 1024 and up** for TCP and UDP. Without a range,
+  a source port below 1024 keeps a port below 1024, and one VM could use
+  up the few hundred of them toward one destination (`nf_nat_core.c`).
+- **Every drop has a named counter**, such as `private_destination` in
+  the root, `vm3_rate` for VM 3, or `frag_from_guest` in a VM namespace.
+  `nft list counters` then shows which rule refused traffic, also when a
+  rule blocks legit traffic by mistake. #404 shows them in `fenice
+  status` and logs refusals.
+- **`feniced`'s port** answers every source (ADR 0020), with at most 32
+  open connections per source address. When the per-source set is full,
+  new sources are still accepted: spoofed SYNs can fill the set, and a
+  full set must not lock out the Mac. The TLS handshake is the gate.
+- **DHCP renewals**: `input` accepts UDP from port 67 to port 68 on the
+  uplink. fenice-init renews by broadcast, so the server's reply matches
+  no conntrack entry.
+- **The numbers** are in the templates with their reasons: 50 new
+  connections a second with a burst of 200 per VM, 4096 open connections
+  per source, NFLOG group `100 + id` with a 128-byte snaplen.
+
+What a user notices:
+
+- Raw GRE, ESP and IP-in-IP tunnels do not work from a VM. VPNs over UDP
+  (WireGuard, OpenVPN, Tailscale, IPsec with NAT traversal) do. To allow
+  GRE later, turn its conntrack tracker back on first, so that two VMs do
+  not collide.
+- A guest cannot send ICMP errors for its own flows. Its TCP resets still
+  pass.
+- A guest cannot send fragmented packets or IP options. Linux guests use
+  path MTU discovery for TCP, so only large UDP datagrams that the guest
+  sends are affected, such as a 3000-byte ping. Large UDP replies from
+  the internet reach the guest.
+- A burst of more than 200 new connections waits for SYN retries: 300
+  connections at once took 2.1 s in the namespace test, and the
+  `vm3_rate` counter showed the 143 refused SYNs.
+
 ### Hardening items and their proofs
 
 Every kernel option, sysctl and command line parameter below is an item
@@ -226,6 +355,15 @@ with a test that shows the dangerous thing fails:
 | Rule | Test |
 |---|---|
 | Anti-spoof in the root at priority -450, before defragmentation | The guest sends with another VM's address and with the veth address, also as fragments: nothing passes, no conntrack entry appears, the root's fragment queue does not grow |
+| No VM or link source from the uplink | A LAN host sends to the Host with a guest's address: dropped, no conntrack entry |
+| `ct state invalid drop` in `forward` | The guest sends a mid-stream TCP packet that conntrack does not know: nothing leaves the uplink |
+| `related` from a VM dropped, `ct mark` only on new | VM A's forged ICMP error that quotes B's flow leaves B's mark unchanged |
+| Only TCP, UDP and ICMP from a VM | The guest opens a GRE tunnel: it gets protocol unreachable, and nothing leaves the uplink |
+| No ICMP redirect to a guest | A redirect from the uplink that quotes a guest's flow does not reach the guest |
+| No IP options in the VM namespace | The guest sends a packet with record route: dropped |
+| No fragment from a VM-facing interface in the root | The guest sends a 3000-byte frame with DF clear, or a UFO frame, through the TAP: nothing leaves the uplink, no conntrack entry |
+| A guest SYN on an established entry dropped | The server resets a flow, the guest reconnects on the same port: refused, and every new connection passes the VM's chain |
+| Normal use | A large UDP reply, TCP up and down with path MTU discovery, NTP, a UDP VPN flow and 300 parallel connections work, and no drop counter rises but the rate limit's |
 | `related` accepted only from the uplink | VM A sends an ICMP error to VM B that quotes one of B's flows: B gets nothing |
 | The root drops everything from a VM-facing interface in `input` | The guest reaches no address or port of the root namespace |
 | No name patterns | A link with an unexpected name, added in the root, passes no packet |
@@ -240,15 +378,14 @@ with a test that shows the dangerous thing fails:
 
 - All VMs and the Host share one conntrack count; the per-VM cap protects
   it.
-- All VMs share the root's 4 MiB fragment queue. A VM with a valid source
-  can still fill it with fragments that never complete. This costs only
-  fragmented traffic; #134 may add a stateless fragment limit in the VM
-  namespace.
+- All VMs share the root's 4 MiB fragment queue. A guest cannot fill it:
+  the VM namespace drops every fragment from the guest (#134). Fragments
+  from the uplink still use it.
 - The VM namespace has a local IP stack that the guest reaches. The input
   table limits it to DNS on the gateway.
-- Nothing in the rules above has been run through `nft -c` yet. The ICMP
-  `related` hole and the forged DNS reply are known from code reading,
-  not from a test.
+- CI loads the rules into a real kernel (`tests/nft/run.sh`), but sends
+  no packet through them. The tests in the tables above run with two VMs
+  in #316.
 
 ### Other documents
 

@@ -49,6 +49,18 @@ jobs:
           CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/boot.test" ./internal/boot
           cd internal/boot
           sudo "$RUNNER_TEMP/boot.test" -test.v
+      # The nftables ruleset of internal/network, loaded into the runner's
+      # kernel in new network namespaces and compared with
+      # tests/nft/*.golden. The files are rendered as the runner user and
+      # only loaded as root (tests/nft/run.sh says why not unshare -r).
+      - run: |
+          if ! command -v nft >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends nftables
+          fi
+          mkdir "$RUNNER_TEMP/nft"
+          go run ./tests/nft/render "$RUNNER_TEMP/nft"
+          sudo tests/nft/run.sh "$RUNNER_TEMP/nft"
 
   lint:
     name: golangci-lint
