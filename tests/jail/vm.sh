@@ -43,6 +43,17 @@
 # Test only: with VMSH_STOP_AFTER=namespace in the environment, start
 # stops right after it made the namespace and wrote ip_forward=0 there,
 # and exits 0, so host-test.sh can read the values in between.
+# VMSH_CPUS sets cpuset.cpus (default: all online CPUs), and
+# VMSH_BOOT_ARGS adds words to the guest's command line, so host-test.sh can keep a VM off CPU 0
+# and tell the guest's fenice-pit unit what to do (section 10).
+#
+# The kvm-pit thread (#164): KVM makes one kernel thread per VM, named
+# kvm-pit/<Firecracker's pid>, when the VM is built, and leaves it in the
+# root cgroup, so its CPU would count to no VM and could run on any core.
+# A booting start moves it into the VM's cgroup and fails when it cannot.
+# The thread's cgroup before the move goes to vm-N.PID.pit, so
+# host-test.sh can see when a kernel starts to place it by itself. A
+# start with --no-config never builds the VM, so it has no such thread.
 #
 # Files: disks/vm-N.ext4 next to this script is the VM's disk. The logs go to
 # $JAIL_LOGS (default: logs/ next to this script). Each run's files carry
@@ -65,6 +76,9 @@ tools=${JAIL_TOOLS:-/run/fenice-test}
 kernel=/usr/lib/fenice/guest/vmlinux
 base=/run/fenice/jail
 cgroups=/sys/fs/cgroup/fenice/vms
+# PF_KTHREAD (include/linux/sched.h): the flag in field 9 of
+# /proc/PID/stat that only kernel threads have.
+pf_kthread=2097152
 # The guest: 1 vCPU and 512 MiB. memory.max adds a margin for Firecracker
 # itself and the page cache of the disk; host-test.sh measures both.
 vcpus=1
@@ -459,6 +473,42 @@ clean() {
 	done
 }
 
+# pit_move PID: waits for the kernel thread kvm-pit/PID and moves it into
+# the VM's cgroup. A kernel thread is its own process, so it is in the
+# list of /proc. Firecracker can give one of its own threads that name
+# (PR_SET_NAME), so only a thread with PF_KTHREAD counts. Only
+# cgroup.procs can move it: cgroup.threads gives EOPNOTSUPP
+# (lab-verification.md section 6). A missing thread or a failed write
+# means the kernel changed (a new name, a vhost_task,
+# PF_NO_SETAFFINITY), so it stops the start rather than leave the thread
+# outside the VM's cgroup. Moving a thread into the cgroup it is in
+# already does nothing, so this also works on a kernel that puts it there.
+pit_move() {
+	pf=$1
+	i=0
+	tid=
+	while [ -z "$tid" ]; do
+		for d in /proc/[0-9]*; do
+			read -r c <"$d/comm" 2>/dev/null || continue
+			[ "$c" = "kvm-pit/$pf" ] || continue
+			read -r st <"$d/stat" 2>/dev/null || continue
+			# The comm in field 2 has no space, so field 9 is the 9th word.
+			# shellcheck disable=SC2086 # split into words on purpose
+			set -- $st
+			[ $(($9 & pf_kthread)) -ne 0 ] && tid=${d#/proc/} && break
+		done
+		[ -z "$tid" ] || break
+		i=$((i + 1))
+		[ "$i" -le 500 ] ||
+			die "$id: no kernel thread kvm-pit/$pf within 5 s of the start: did the kernel rename it or make it a vhost_task? (#164)"
+		sleep 0.01
+	done
+	read -r before <"/proc/$tid/cgroup"
+	echo "$tid" >"$cg/cgroup.procs" ||
+		die "$id: moving kvm-pit/$pf (tid $tid) into $cg failed: does the kernel forbid it now? (#164)"
+	echo "$tid $before" >"$logs/$id.$pf.pit"
+}
+
 start() {
 	config=1
 	for a; do
@@ -485,7 +535,8 @@ start() {
 	net_up
 	# shellcheck disable=SC2012 # BusyBox has no stat
 	size=$(ls -ln "$disk" | awk '{ print $5 }')
-	cpus=$(cat /sys/devices/system/cpu/online)
+	cpus=${VMSH_CPUS:-$(cat /sys/devices/system/cpu/online)}
+	extra=${VMSH_BOOT_ARGS:+ $VMSH_BOOT_ARGS}
 	mem=$(((guest_mib + margin_mib) * 1024 * 1024))
 
 	mkdir -m 0700 "$jail" || die "$id: mkdir $jail failed"
@@ -513,7 +564,7 @@ start() {
 	if [ -n "$config" ]; then
 		cat >"$jail/root/vm.json" <<EOF || die "$id: writing the config failed"
 {
-  "boot-source": {"kernel_image_path": "/vmlinux", "boot_args": "$boot_args $ip_arg"},
+  "boot-source": {"kernel_image_path": "/vmlinux", "boot_args": "$boot_args $ip_arg$extra"},
   "drives": [{"drive_id": "rootfs", "path_on_host": "/rootfs.ext4", "is_root_device": true, "is_read_only": false}],
   "network-interfaces": [{"iface_id": "eth0", "host_dev_name": "tap0", "guest_mac": "$mac"}],
   "machine-config": {"vcpu_count": $vcpus, "mem_size_mib": $guest_mib}
@@ -559,6 +610,7 @@ EOF
 	done
 	procs=$(cat "$cg/cgroup.procs")
 	[ "$procs" = "$pid" ] || die "$id: cgroup.procs is \"$procs\", not Firecracker's pid $pid"
+	[ -z "$config" ] || pit_move "$pid"
 	undo=
 	echo "$pid"
 }
