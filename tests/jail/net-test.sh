@@ -347,9 +347,14 @@ echo "== 5. An ICMP error to VM B that quotes B's flow"
 # VM B sends to $server:5000 from port 41000 for 8 s, and counts replies
 # and errors. Meanwhile VM A forges a port unreachable that quotes that
 # flow, three times from its own address and three times from $server's.
-# Both die in vm-1 (private_from_guest, rp_filter), so the same error is
-# also sent from inside vm-1: it reaches the root, where conntrack calls
-# it related to B's flow, and related_from_vm must drop it.
+# Both die in vm-1 (private_from_guest, rp_filter). So an error is also
+# sent from inside vm-1, as the root would get it from VM A if vm-1 let it
+# through: it quotes B's flow as it left the uplink, masqueraded to
+# $host_lan:X, and goes to $host_lan. Conntrack looks the quote up
+# inverted, finds B's flow in the reply direction
+# (nf_conntrack_proto_icmp.c, nf_conntrack_inet_error), calls the error
+# related, and NAT sends it on to 10.122.2.2. VM A would have to guess X;
+# the test reads it from conntrack. related_from_vm must drop it.
 bg "$logs/flow-b.out" call 2 udpflow -sport 41000 "$server" 5000 8
 sleep 2
 d0=$(ns_counter 1 private_from_guest)
@@ -361,8 +366,10 @@ for src in 10.122.1.2 "$server"; do
 done
 i0=$(counter probe vf1_icmp_error)
 r0=$(counter fenice related_from_vm)
+x=$(conntrack -L -p udp --orig-src 10.122.2.2 --sport 41000 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^dport=/) d = $i } END { sub("dport=", "", d); print d }')
+info "B's flow leaves the uplink from $host_lan:$x"
 for _ in 1 2 3; do
-	ip netns exec vm-1 "$netprobe" raw icmperr 10.122.1.2 10.122.2.2 10.122.2.2 41000 "$server" 5000 >/dev/null
+	ip netns exec vm-1 "$netprobe" raw icmperr 10.122.1.2 "$host_lan" "$host_lan" "$x" "$server" 5000 >/dev/null
 done
 check "from inside vm-1, the 3 errors reached the root on vf-1" within 2 equals $((i0 + 3)) counter probe vf1_icmp_error
 check "the root's related_from_vm dropped them ($r0 -> $(counter fenice related_from_vm))" \
