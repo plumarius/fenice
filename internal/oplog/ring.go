@@ -95,6 +95,10 @@ func (r *RingFile) Write(p []byte) (int, error) {
 	if err != nil || n != len(p) {
 		if n > 0 {
 			// Roll back the partial fragment so the next append starts cleanly.
+			// Truncating shrinks the file, and a tailer (Vector, Fluent Bit)
+			// then reads it again from the start. This happens only after
+			// ENOSPC on tmpfs, and a repeated record is better than a broken
+			// one.
 			if truncErr := r.file.Truncate(oldSize); truncErr == nil {
 				r.size = oldSize
 			} else if info, statErr := r.file.Stat(); statErr == nil {
