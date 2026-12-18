@@ -59,6 +59,10 @@ const uplinkDeadline = 30 * time.Second
 // hangs. Each proof child has its own, shorter timeout.
 const hardeningDeadline = 60 * time.Second
 
+// clocksourceDeadline is how long PID 1 waits for Linux's temporary
+// "tsc-early" refined calibration to settle to "tsc" or a fallback.
+const clocksourceDeadline = 5 * time.Second
+
 func main() {
 	// A proof child is fenice-init started again by PID 1 (internal/hardening).
 	// It runs one try and exits, before any step of PID 1.
@@ -74,7 +78,7 @@ func main() {
 	signals := boot.CatchSignals()
 	// The checks of the health line, in its order.
 	health := boot.NewHealth(func(line string) { _, _ = fmt.Fprintln(os.Stdout, boot.WithUptime(line, boot.Uptime())) },
-		"root", "cgroup2", "sysctl", "hardening", "uplink", "ipv6", "clock", "kvm", "hypervisor", "ucode")
+		"root", "cgroup2", "sysctl", "hardening", "uplink", "ipv6", "clock", "kvm", "hypervisor", "ucode", "clocksource")
 	if len(os.Args) > 1 && os.Args[1] == stage2Arg {
 		stage2(signals, health)
 	}
@@ -122,12 +126,21 @@ func stage2(signals *boot.Signals, health *boot.Health) {
 	// not a failure yet; milestone 7 compares it with the revision the image
 	// carries. A failed read gives hypervisor=no and ucode=none.
 	cpuinfo, _ := os.ReadFile("/proc/cpuinfo")
+	underHypervisor := boot.UnderHypervisor(string(cpuinfo))
 	hypervisor := "no"
-	if boot.UnderHypervisor(string(cpuinfo)) {
+	if underHypervisor {
 		hypervisor = "yes"
 	}
 	health.Set("hypervisor", hypervisor, nil)
 	health.Set("ucode", boot.UcodeRevision(string(cpuinfo)), nil)
+	// KVM's PTP clock (KVM_HC_CLOCK_PAIRING) exposes /dev/ptp0 to guests only
+	// when the Host uses tsc (#362). Under a hypervisor the value is only
+	// reported. Run in a goroutine so a brief "tsc-early" calibration settles
+	// in parallel with hardening and DHCP.
+	go health.Guard("clocksource", func() {
+		cs, err := boot.WaitClocksource(boot.CurrentClocksourcePath, underHypervisor, clocksourceDeadline, 100*time.Millisecond)
+		health.Set("clocksource", cs, err)
+	})
 
 	// After the sysctls, which some proofs test. In a goroutine: a proof
 	// child gives its exit status only to ReapForever, at the end.

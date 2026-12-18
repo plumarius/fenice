@@ -90,7 +90,7 @@ GUEST_OUT         := $(BR_CACHE)/output/$(notdir $(CURDIR))/guest
 # quotes and spaces in them are safe.
 define BOOT_EXPECT_HOST
 fenice-init: clock=raised
-fenice: HEALTHY root=tmpfs cgroup2=ok sysctl=ok hardening=ok uplink=eth0 ipv6=off clock=ok kvm=no hypervisor=yes ucode=none
+fenice: HEALTHY root=tmpfs cgroup2=ok sysctl=ok hardening=ok uplink=eth0 ipv6=off clock=ok kvm=no hypervisor=yes ucode=none clocksource=
 endef
 # A debug build checks only the login prompt, and keeps the cable in.
 ifeq ($(DEBUG),1)
