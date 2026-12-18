@@ -132,6 +132,11 @@ var Sysctls = []Sysctl{
 	// SYN makes a new TCP entry, so a packet of a connection that conntrack
 	// never saw start is not "established" (ADR 0013).
 	{"net.netfilter.nf_conntrack_tcp_loose", "0"},
+	// Room for the conntrack budget of 32 VMs x 8192 entries (ADR 0013,
+	// #392). The kernel sizes the default from RAM: 262144 only above
+	// 4 GiB, less on a smaller Host (net/netfilter/nf_conntrack_core.c).
+	// Only the root namespace may write it.
+	{"net.netfilter.nf_conntrack_max", "262144"},
 }
 
 // A SysctlError is a sysctl that could not be set.

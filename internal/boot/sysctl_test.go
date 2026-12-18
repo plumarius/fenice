@@ -50,6 +50,7 @@ func TestSysctlTable(t *testing.T) {
 		"net.ipv6.conf.all.disable_ipv6":             "1",
 		"net.ipv6.conf.default.disable_ipv6":         "1",
 		"net.netfilter.nf_conntrack_tcp_loose":       "0",
+		"net.netfilter.nf_conntrack_max":             "262144",
 	}
 	got := map[string]string{}
 	for _, s := range Sysctls {

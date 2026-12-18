@@ -149,6 +149,8 @@ var run = map[string]try{
 	"/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established -> ENOENT": {inInit,
 		tryGone("/proc/sys/net/netfilter/nf_conntrack_sctp_timeout_established",
 			"/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_established")},
+	"/proc/sys/net/netfilter/nf_conntrack_max is 262144": {inInit,
+		tryParam("/proc/sys/net/netfilter/nf_conntrack_max", "262144")},
 	"ctnetlink get UDP-Lite tuple without ports as root -> ENOENT": {asRoot, tryUDPLiteTuple},
 	"nft add flowtable as root -> ENOENT":                          {asRoot, tryFlowtable},
 	"RTM_NEWLINK kind macvlan as root -> EOPNOTSUPP":               {asRoot, tryNewLink("macvlan")},
