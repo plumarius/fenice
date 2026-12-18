@@ -90,8 +90,6 @@ equals() {
 	shift
 	[ "$("$@")" = "$ew" ]
 }
-# not CMD...: CMD fails.
-not() { ! "$@"; }
 # has FILE TEXT: FILE has a line with TEXT.
 has() { grep -q -- "$2" "$1" 2>/dev/null; }
 # bg FILE CMD...: runs CMD in the background with its output in FILE.
@@ -331,6 +329,18 @@ check "the NFLOG record of group 101 names it" \
 check "nothing GRE left the uplink ($g0 -> $(watch out_gre))" [ "$(watch out_gre)" = "$g0" ]
 check "vm1_protocol counted it ($p0 -> $(counter fenice vm1_protocol))" \
 	[ "$(counter fenice vm1_protocol)" -eq $((p0 + 1)) ]
+# QUIC and DNS over TLS are refused (#114). Nothing listens on the far
+# end either, so only the counters show the rule did it.
+q0=$(counter fenice vm1_quic)
+out=$(call 1 raw udp 10.122.1.2 "$server" 443)
+info "raw udp to $server:443: $out"
+check "vm1_quic counted VM A's UDP 443 ($q0 -> $(counter fenice vm1_quic))" \
+	within 2 equals $((q0 + 1)) counter fenice vm1_quic
+t0=$(counter fenice vm1_dot)
+out=$(call 1 tcp "$server" 853)
+check "VM A's TCP 853 to $server is refused ($out)" is "$out" refused
+check "vm1_dot counted it ($t0 -> $(counter fenice vm1_dot))" \
+	[ "$(counter fenice vm1_dot)" -eq $((t0 + 1)) ]
 s0=$(counter fenice spoof_from_uplink)
 out=$(in_inet "$netprobe" raw syn 10.122.1.2 "$host_lan" "$feniced_port")
 info "the LAN host's SYN from 10.122.1.2 to $host_lan:$feniced_port: $out"
@@ -500,7 +510,7 @@ check "VM B's 3 connections during the flood are in group 102 ($n)" [ "$n" -ge 3
 echo "== 12. The Host cannot open a connection to a guest"
 h0=$(counter fenice host_to_vm)
 out=$("$netprobe" tcp 10.122.3.2 22)
-check "the root to 10.122.3.2:22: $out, not connected" not is "$out" connected
+check "the root to 10.122.3.2:22: $out, not connected" [ "$out" != connected ]
 check "host_to_vm counted it ($h0 -> $(counter fenice host_to_vm))" [ "$(counter fenice host_to_vm)" -gt "$h0" ]
 
 echo "== 13. feniced's port: open to the LAN, at most 32 connections per source"
