@@ -561,6 +561,28 @@ lists none. Defaults read live from the debug image.
 | `net.ipv6.conf.*.accept_ra=0`, `accept_redirects=0`, `accept_source_route=0` | 1, 1, 0 | no | Moot with `disable_ipv6=1` on every device. With `ipv6.disable=1` the files do not exist; the checker accepts that |
 | `net.ipv4.ip_forward=1` | 0 | M2 | Needed for NAT. Note that a new netns copies the IPv4 `all` and `default` sets from `init_net` by default (`net/ipv4/devinet.c` lines 2780 to 2797), so M2's IPv4 settings reach VM namespaces without extra code |
 
+### The neighbour table (#403)
+
+The ARP neighbour table is one table for the whole Host. Every network
+namespace shares it, and only the root namespace has its limits. When it is
+full, the Host and every VM namespace can no longer learn a neighbour, such
+as the uplink's gateway. Linux 6.18 sources:
+
+| sysctl | Value | Default | Why |
+|---|---|---|---|
+| `net.ipv4.conf.all.arp_ignore` | 2 | 0 | Answer, and learn, only senders in the subnet of the interface that got the request (`net/ipv4/arp.c` line 408). A request that `arp_ignore` refuses makes no entry, because `neigh_event_ns` runs only when `dont_send` is 0 (lines 849 to 853). With 0, any sender address of a request for the Host's address makes an entry |
+| `net.ipv4.conf.{all,default}.arp_accept` | 0 | 0 | No entry from an unsolicited ARP reply or a gratuitous ARP (lines 900 to 913). The kernel uses the larger of `all` and the device, and a device made after boot takes `default`, so both are written |
+| `net.ipv4.neigh.default.gc_thresh2` | 4096 | 512 | Room for a burst before the garbage collection starts (`arp.c` lines 182 and 183) |
+| `net.ipv4.neigh.default.gc_thresh3` | 8192 | 1024 | The hard limit. The files exist only in the root namespace (`arp.c` line 1522, `net/core/neighbour.c` lines 3848 to 3854), and netlink refuses the limits from another namespace (lines 2509 to 2513). The kernel checks neither value against the other |
+
+A new namespace copies the root's IPv4 `all` and `default` (above), so the
+VM namespaces get `arp_ignore` and `arp_accept` too. rp_filter does not
+help on the uplink: the default route lets every sender pass. Two boot
+proofs send 300 forged ARP frames over a veth pair in a new namespace and
+want no entry: requests from senders outside the subnet, and replies that
+nothing asked for. Each then sets the value back in that namespace and
+wants at least 250 entries from 300 new senders, so the proof could fail.
+
 ## 4. When to write them
 
 - They need `/proc/sys`, so after `/proc` is mounted. Stage 1 does not

@@ -110,6 +110,8 @@ var Proofs = []Proof{
 	{Name: "seccomp filter in a child -> SIGSYS", Covers: []string{"CONFIG_SECCOMP_FILTER"}},
 	{Name: "new tap device as root has disable_ipv6 1", Covers: []string{"cmdline:ipv6.disable_ipv6=1"}},
 	{Name: "new tap device as root has send_redirects 0", Covers: []string{"net.ipv4.conf.default.send_redirects"}},
+	{Name: "300 ARP requests from senders outside the subnet, in a new network namespace as root -> no neighbour entry", Covers: []string{"net.ipv4.conf.all.arp_ignore"}},
+	{Name: "300 unsolicited ARP replies, in a new network namespace as root -> no neighbour entry", Covers: []string{"net.ipv4.conf.all.arp_accept", "net.ipv4.conf.default.arp_accept"}},
 	{Name: "nft ct helper \"ftp\" as root -> ENOENT", Covers: []string{"CONFIG_NF_CONNTRACK_FTP"}},
 	{Name: "nft ct helper \"irc\" as root -> ENOENT", Covers: []string{"CONFIG_NF_CONNTRACK_IRC"}},
 	{Name: "nft ct helper \"sip\" as root -> ENOENT", Covers: []string{"CONFIG_NF_CONNTRACK_SIP"}},
@@ -245,4 +247,6 @@ var Exceptions = map[string]Exception{
 	"net.ipv4.conf.default.accept_redirects":     NoProof("a try needs an ICMP redirect from the real router, on a device made after boot; fenice-init reads it back (sysctl=ok)"),
 	"net.ipv6.conf.all.disable_ipv6":             NoProof("the ipv6 field of the health line checks it: after the uplink is up, /proc/net/if_inet6 must be empty. The command line parameter disables the Host's devices too, so only both together fail it"),
 	"net.ipv6.conf.default.disable_ipv6":         NoProof("ipv6.disable_ipv6=1 on the command line sets the same default at boot, so no try can fail with only this sysctl gone. The proof \"new tap device as root has disable_ipv6 1\" shows that the default reaches the TAP devices of Firecracker"),
+	"net.ipv4.neigh.default.gc_thresh2":          NoProof("a try needs thousands of neighbours. The two ARP proofs show that senders outside the subnet and unsolicited replies add no entry; senders inside the subnet still do, and gc_thresh3 bounds them. fenice-init reads it back (sysctl=ok)"),
+	"net.ipv4.neigh.default.gc_thresh3":          NoProof("a try needs thousands of neighbours. The two ARP proofs show that senders outside the subnet and unsolicited replies add no entry; senders inside the subnet still do, and gc_thresh3 bounds them. fenice-init reads it back (sysctl=ok)"),
 }

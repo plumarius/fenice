@@ -1,10 +1,10 @@
 package hardening
 
 // The netlink messages of the nftables and link proofs
-// (nft_linux_amd64.go). No build tag: the encoder only builds bytes, so its
-// tests run on the Mac. The netlink headers are in host byte order. The
-// values that the kernel reads with nla_get_be16 or nla_get_be32 are in
-// network byte order.
+// (nft_linux_amd64.go) and of the ARP proofs (arp_linux_amd64.go). No
+// build tag: the encoder only builds bytes, so its tests run on the Mac.
+// The netlink headers are in host byte order. The values that the kernel
+// reads with nla_get_be16 or nla_get_be32 are in network byte order.
 
 import (
 	"encoding/binary"
@@ -13,7 +13,8 @@ import (
 )
 
 // From the uapi headers of Linux 6.18: linux/netlink.h, linux/rtnetlink.h,
-// linux/if_link.h, linux/netfilter/nfnetlink.h and
+// linux/if_link.h, linux/if_addr.h, linux/veth.h,
+// linux/netfilter/nfnetlink.h and
 // linux/netfilter/nf_tables.h. The syscall package has only some of them,
 // and none on darwin.
 const (
@@ -26,9 +27,16 @@ const (
 	nlaFNested  = 0x8000
 
 	rtmNewLink    = 16 // RTM_NEWLINK
+	rtmNewAddr    = 20 // RTM_NEWADDR
 	ifInfoMsgLen  = 16 // struct ifinfomsg
+	ifAddrMsgLen  = 8  // struct ifaddrmsg
+	iflaIfname    = 3  // IFLA_IFNAME
 	iflaLinkInfo  = 18 // IFLA_LINKINFO
 	iflaInfoKind  = 1  // IFLA_INFO_KIND
+	iflaInfoData  = 2  // IFLA_INFO_DATA
+	vethInfoPeer  = 1  // VETH_INFO_PEER, linux/veth.h
+	ifaAddress    = 1  // IFA_ADDRESS, linux/if_addr.h
+	ifaLocal      = 2  // IFA_LOCAL
 	nfGenMsgLen   = 4  // struct nfgenmsg
 	nfnlBatchBeg  = 16 // NFNL_MSG_BATCH_BEGIN
 	nfnlBatchEnd  = 17 // NFNL_MSG_BATCH_END
@@ -258,6 +266,35 @@ func rtNewLink(seq uint32, kind string) []byte {
 	return nlMsg(rtmNewLink, nlmFRequest|nlmFCreate|nlmFExcl|nlmFAck, seq,
 		make([]byte, ifInfoMsgLen),
 		nlAttr(iflaLinkInfo|nlaFNested, nlAttr(iflaInfoKind, nlString(kind))))
+}
+
+// rtNewVeth creates a veth pair, name and its peer peer, as
+// `ip link add <name> type veth peer name <peer>` does. VETH_INFO_PEER
+// holds a struct ifinfomsg for the peer, all zeros, and then the peer's
+// attributes (rtnl_nla_parse_ifinfomsg), so it is not a plain nested
+// attribute and has no NLA_F_NESTED.
+func rtNewVeth(seq uint32, name, peer string) []byte {
+	return nlMsg(rtmNewLink, nlmFRequest|nlmFCreate|nlmFExcl|nlmFAck, seq,
+		make([]byte, ifInfoMsgLen),
+		nlAttr(iflaIfname, nlString(name)),
+		nlAttr(iflaLinkInfo|nlaFNested,
+			nlAttr(iflaInfoKind, nlString("veth")),
+			nlAttr(iflaInfoData|nlaFNested,
+				nlAttr(vethInfoPeer, make([]byte, ifInfoMsgLen), nlAttr(iflaIfname, nlString(peer))))))
+}
+
+// rtNewAddr adds the IPv4 address addr/prefixLen to the link with index
+// index, as `ip addr add <addr>/<prefixLen> dev <link>` does. The struct
+// ifaddrmsg is AF_INET, the prefix length, no flags, scope universe (0)
+// and the index. IFA_LOCAL is the address itself; on a link that is not
+// point to point, IFA_ADDRESS is the same.
+func rtNewAddr(seq uint32, index int32, addr [4]byte, prefixLen uint8) []byte {
+	msg := []byte{afInet, prefixLen, 0, 0}
+	msg = binary.NativeEndian.AppendUint32(msg, uint32(index))
+	return nlMsg(rtmNewAddr, nlmFRequest|nlmFCreate|nlmFExcl|nlmFAck, seq,
+		msg,
+		nlAttr(ifaLocal, addr[:]),
+		nlAttr(ifaAddress, addr[:]))
 }
 
 // An nlAnswer is one NLMSG_ERROR from the kernel: the sequence number of

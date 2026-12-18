@@ -152,6 +152,10 @@ var stock = map[string]string{
 	"new tap device as root has disable_ipv6 1": "fails",
 	// Ubuntu leaves net.ipv4.conf.default.send_redirects at 1.
 	"new tap device as root has send_redirects 0": "fails",
+	// Ubuntu leaves net.ipv4.conf.all.arp_ignore at 0, so every request
+	// makes an entry.
+	"300 ARP requests from senders outside the subnet, in a new network namespace as root -> no neighbour entry": "fails",
+	"300 unsolicited ARP replies, in a new network namespace as root -> no neighbour entry":                      "same: Ubuntu leaves net.ipv4.conf.all.arp_accept and default at 0 too",
 	// Ubuntu builds the conntrack helpers and the inet flowtable as modules,
 	// and the kernel loads them on request, so root adds the object and the
 	// flowtable.

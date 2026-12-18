@@ -30,6 +30,49 @@ func TestRtNewLink(t *testing.T) {
 	}
 }
 
+func TestRtNewVeth(t *testing.T) {
+	want := join(
+		// struct nlmsghdr: length 88, RTM_NEWLINK, flags
+		// REQUEST|ACK|EXCL|CREATE, seq 1, port id 0.
+		[]byte{88, 0, 0, 0, 16, 0, 0x05, 0x06, 1, 0, 0, 0, 0, 0, 0, 0},
+		// struct ifinfomsg, all zeros.
+		make([]byte, 16),
+		// IFLA_IFNAME, length 8: "fp0" and its NUL.
+		[]byte{8, 0, 3, 0, 'f', 'p', '0', 0},
+		// IFLA_LINKINFO, nested, length 48.
+		[]byte{48, 0, 18, 0x80},
+		// IFLA_INFO_KIND: "veth", padded.
+		[]byte{9, 0, 1, 0, 'v', 'e', 't', 'h', 0, 0, 0, 0},
+		// IFLA_INFO_DATA, nested, length 32.
+		[]byte{32, 0, 2, 0x80},
+		// VETH_INFO_PEER, not marked nested, length 28: a struct ifinfomsg
+		// of zeros, then IFLA_IFNAME "fp1".
+		[]byte{28, 0, 1, 0},
+		make([]byte, 16),
+		[]byte{8, 0, 3, 0, 'f', 'p', '1', 0},
+	)
+	if got := rtNewVeth(1, "fp0", "fp1"); !bytes.Equal(got, want) {
+		t.Errorf("got  % x\nwant % x", got, want)
+	}
+}
+
+func TestRtNewAddr(t *testing.T) {
+	want := join(
+		// struct nlmsghdr: length 40, RTM_NEWADDR, flags
+		// REQUEST|ACK|EXCL|CREATE, seq 2.
+		[]byte{40, 0, 0, 0, 20, 0, 0x05, 0x06, 2, 0, 0, 0, 0, 0, 0, 0},
+		// struct ifaddrmsg: AF_INET, prefix length 16, no flags, scope
+		// universe, index 7 as a u32 in host byte order.
+		[]byte{2, 16, 0, 0, 7, 0, 0, 0},
+		// IFA_LOCAL, then IFA_ADDRESS: 10.99.0.1.
+		[]byte{8, 0, 2, 0, 10, 99, 0, 1},
+		[]byte{8, 0, 1, 0, 10, 99, 0, 1},
+	)
+	if got := rtNewAddr(2, 7, [4]byte{10, 99, 0, 1}, 16); !bytes.Equal(got, want) {
+		t.Errorf("got  % x\nwant % x", got, want)
+	}
+}
+
 func TestNftNewChain(t *testing.T) {
 	want := join(
 		// struct nlmsghdr: length 48, NFNL_SUBSYS_NFTABLES<<8 |
