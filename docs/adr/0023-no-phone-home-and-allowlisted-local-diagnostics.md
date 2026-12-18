@@ -51,6 +51,7 @@ research behind this decision is in `docs/research/diagnostics-and-telemetry.md`
 - **Dedicated unencrypted `FENICE-META` partition and boot-state breadcrumb.**
   All unencrypted pre-unlock Host metadata — `settings.toml` (ADR 0017 / #319),
   the Host TLS key (`0600`), client pins, unlock key check value (ADR 0019),
+  the `data-unformatted` marker until the first Unlock (ADR 0019),
   `update-pending.json` (ADR 0022), and `boot-state.json` — lives on one
   dedicated 320 MiB XFS partition (`PARTNAME=FENICE-META`, mounted
   `nosuid,nodev,noexec`), separate from `FENICE-DATA` and the two FAT32 ESPs
