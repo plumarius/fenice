@@ -114,8 +114,8 @@ reboot.
 
 - **dm-crypt with integrity (AEAD or dm-integrity).** It would detect
   changed blocks, but it costs write speed and space. The goal is that a
-  copy of the disk shows nothing; someone who can write to the disk is
-  the provider, whom the cloud threat model already trusts.
+  copy of the disk shows nothing. Someone who can write to the disk can
+  still change it; see "Known gap" under Consequences.
 - **Encrypt each VM disk on its own.** More keys and more code, and the
   database and logs would stay in plain text.
 
@@ -148,6 +148,33 @@ reboot.
 - A stolen laptop or a disk snapshot no longer exposes VM disks, the
   database or the restic password. It still exposes the Host's TLS key;
   the user enrolls a new Host after a theft, as today.
+- **Known gap: changes to the disk are not detected.** AES-XTS hides the
+  data but does not authenticate it. Someone who can write to the disk
+  cannot read anything, but can change it. XTS works on 16-byte blocks:
+  a changed 16-byte block decrypts to random bytes, and the rest of the
+  sector decrypts as before. The attacker chooses which blocks. They can
+  also write back an older copy of a block, which decrypts cleanly. So
+  the kernel's XFS code can parse damaged metadata that nobody checked,
+  and a VM disk or the database can be corrupted or rolled back without
+  any error from dm-crypt. Repeated snapshots also show which 16-byte
+  blocks changed between them.
+
+  Two attackers can write to the disk:
+  - **Someone with the cloud account** (in scope in THREAT_MODEL.md). They
+    can snapshot the disk, change it in a rescue boot, and give it back.
+  - **Someone with the laptop for a while.** THREAT_MODEL.md puts long
+    physical access out of scope until Secure Boot (milestone 10).
+
+  Both have an easier path today: change the unsigned Host image, or
+  copy the Host's TLS key from `FENICE-META` (#441), and catch the key
+  at the next `Unlock`. So data integrity is worth adding only after the
+  boot chain is protected. LUKS, BitLocker and FileVault without
+  integrity have the same limit. A TPM-measured boot (the "Later" item
+  above) protects the boot chain, not the data partition. Detecting
+  changed blocks needs dm-integrity or an AEAD cipher, which this ADR
+  declined for write speed. Even those do not detect a rollback of a
+  whole sector to an older valid copy without a freshness value stored
+  elsewhere, such as in the TPM.
 - The provisioning tool of milestone 7 makes the data partition
   encrypted from the start, so no plain partition ever needs migration.
 - **`feniced` makes the XFS filesystem on the first `Unlock`, not the
