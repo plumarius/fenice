@@ -95,6 +95,7 @@ table inet fenice {
 		counter
 		ct state new limit rate over 50/second burst 200 packets drop
 		ct state new log group 104 snaplen 128
+		ct state new meta l4proto != { icmp, tcp, udp } reject with icmp prot-unreachable
 		ct state new add @conns_4 { ip saddr ct count over 4096 } reject with icmp port-unreachable
 		ct state new accept
 	}

@@ -42,6 +42,12 @@ table inet fenice {
 		# The connection log. 128 bytes hold the IPv4 and the TCP header,
 		# each with options, which is all feniced reads.
 		ct state new log group {{.Group}} snaplen 128
+		# Only TCP, UDP and ICMP. The GRE and SCTP trackers are off
+		# (#312), so any other protocol would get the generic tracker: no
+		# ports, so two VMs behind the masquerade collide, and a 600 s
+		# timeout. Modern VPNs run over UDP. After the log, so a refusal
+		# is logged; the reject tells the guest at once.
+		ct state new meta l4proto != { tcp, udp, icmp } reject with icmp type prot-unreachable
 		# The refusals of UDP 443 and TCP 853 (#114) go here: after the
 		# log, so they are logged, and before the count.
 		# The cap is the last step before accept, so a later allowlist

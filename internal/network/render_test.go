@@ -300,6 +300,12 @@ func TestRuleset(t *testing.T) {
 				`ct state new limit rate over \d+/second burst \d+ packets drop`,
 				`ct state new log group 103 snaplen \d+`)
 		}},
+		{"9a a VM opens only TCP, UDP and ICMP, after the log", func() error {
+			return inOrder(vmChain, false,
+				`ct state new log group 103 snaplen \d+`,
+				`ct state new meta l4proto != \{ tcp, udp, icmp \} reject with icmp type prot-unreachable`,
+				`ct state new accept`)
+		}},
 		{"10 masquerade fully-random to the uplink", func() error {
 			return inOrder(block(root, "chain postrouting"), false,
 				`oifname "eth0" ip saddr \{ 10\.122\.0\.0/16, 10\.123\.0\.0/16 \} masquerade fully-random`)
