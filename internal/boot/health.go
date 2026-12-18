@@ -40,10 +40,10 @@ type HealthSnapshot struct {
 
 // Health holds the result of each boot check. Goroutines set results, so a
 // mutex guards them: concurrent map writes would kill PID 1, and recover
-// cannot stop that. External I/O callbacks (print and onChange) and printed-
-// line deduplication run under emitMu after releasing mu, so slow console or
-// file writes never stall state updates or Snapshot calls, and the console
-// always finishes on the newest Health line.
+// cannot stop that. The callbacks (print and onChange) and the printed-line
+// check run under emitMu, after mu is released, so mu is never held during
+// slow console or file writes, and the console always ends on the newest
+// Health line.
 type Health struct {
 	mu       sync.Mutex
 	names    []string // in the order of the line
@@ -76,13 +76,6 @@ func (h *Health) OnChange(fn func(HealthSnapshot)) {
 	if fn != nil {
 		h.emit()
 	}
-}
-
-// Snapshot returns an immutable copy of the current Health state.
-func (h *Health) Snapshot() HealthSnapshot {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.snapshotLocked()
 }
 
 // SetProofs records the hardening Proof totals and any failure strings for
@@ -122,13 +115,14 @@ func (h *Health) FailIfPending(name string, err error) {
 	h.emit()
 }
 
-func (h *Health) formatLineLocked() (line string, pending, healthy bool) {
+// formatLineLocked returns the health line, or "" while a check is pending.
+func (h *Health) formatLineLocked() (line string, healthy bool) {
 	var ok, failed []string
 	for _, name := range h.names {
 		r, done := h.results[name]
 		switch {
 		case !done:
-			return "", true, false
+			return "", false
 		case r.err != nil:
 			failed = append(failed, name+": "+r.err.Error())
 		default:
@@ -136,13 +130,13 @@ func (h *Health) formatLineLocked() (line string, pending, healthy bool) {
 		}
 	}
 	if len(failed) > 0 {
-		return "fenice: FAILED " + strings.Join(failed, "; "), false, false
+		return "fenice: FAILED " + strings.Join(failed, "; "), false
 	}
-	return "fenice: HEALTHY " + strings.Join(ok, " "), false, true
+	return "fenice: HEALTHY " + strings.Join(ok, " "), true
 }
 
 func (h *Health) snapshotLocked() HealthSnapshot {
-	line, pending, healthy := h.formatLineLocked()
+	line, healthy := h.formatLineLocked()
 	checks := make([]CheckStatus, len(h.names))
 	for i, name := range h.names {
 		r, done := h.results[name]
@@ -152,20 +146,14 @@ func (h *Health) snapshotLocked() HealthSnapshot {
 		}
 		checks[i] = cs
 	}
-	var proofs *ProofSummary
-	if h.proofs != nil {
-		p := ProofSummary{
-			Total:  h.proofs.Total,
-			Failed: slices.Clone(h.proofs.Failed),
-		}
-		proofs = &p
-	}
 	return HealthSnapshot{
 		Healthy: healthy,
-		Pending: pending,
+		Pending: line == "",
 		Line:    line,
 		Checks:  checks,
-		Proofs:  proofs,
+		// SetProofs stores a new summary each time and nothing changes it
+		// afterwards, so a snapshot can share it.
+		Proofs: h.proofs,
 	}
 }
 
@@ -183,7 +171,7 @@ func (h *Health) emit() {
 		snap = h.snapshotLocked()
 	} else {
 		// Without a listener only the line is needed.
-		snap.Line, _, _ = h.formatLineLocked()
+		snap.Line, _ = h.formatLineLocked()
 	}
 	h.mu.Unlock()
 

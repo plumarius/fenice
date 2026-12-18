@@ -26,12 +26,10 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"math"
 	"net"
 	"net/netip"
 	"os"
 	"reflect"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -87,7 +85,7 @@ func ReadBootID() string {
 // may carry (ADR 0023: a typed allowlist, not a list of banned words). Any
 // other key is redacted, or panics under Options.Strict, so a new field is
 // added here on purpose, after someone checked it holds no secret, VM name or
-// address. Options.AllowKeys adds keys for one handler.
+// address.
 var allowedKeys = map[string]bool{
 	"component": true,
 	"req_id":    true,
@@ -118,14 +116,15 @@ type Options struct {
 	// wall clock is set, so it orders early-boot records. It is added with
 	// the record's own attributes, so it lands inside any open group.
 	Uptime func() time.Duration
-	// AllowKeys adds attribute keys and group names to the allowlist for
-	// this handler only.
-	AllowKeys []string
+
+	// allowKeys adds keys for one handler. It is unexported on purpose:
+	// production code adds keys to allowedKeys, so tests alone use it.
+	allowKeys []string
 }
 
-// NewHandler returns a slog.Handler wrapping stdlib slog.NewJSONHandler with
-// banned-key enforcement, KindAny rejection, control/ANSI escaping, and a
-// valid-JSON line cap.
+// NewHandler returns a slog.Handler that wraps slog.NewJSONHandler with the
+// checks in the package doc: the key allowlist, address scrubbing, escaping
+// of control characters, and the MaxLineBytes cap.
 func NewHandler(w io.Writer, opts *Options) slog.Handler {
 	var o Options
 	if opts != nil {
@@ -140,9 +139,9 @@ func NewHandler(w io.Writer, opts *Options) slog.Handler {
 	}
 	maxStringBytes := maxBytes / 2
 	allowed := allowedKeys
-	if len(o.AllowKeys) > 0 {
+	if len(o.allowKeys) > 0 {
 		allowed = maps.Clone(allowedKeys)
-		for _, k := range o.AllowKeys {
+		for _, k := range o.allowKeys {
 			allowed[k] = true
 		}
 	}
@@ -165,8 +164,12 @@ func NewHandler(w io.Writer, opts *Options) slog.Handler {
 					if a.Value.Kind() == slog.KindTime {
 						return slog.Time(a.Key, a.Value.Time().UTC())
 					}
+				case slog.SourceKey:
+					if _, ok := a.Value.Any().(*slog.Source); ok {
+						return a // AddSource: slog writes it as a group of plain keys
+					}
 				}
-				return sanitizeAttr(groups, a, maxStringBytes, o.Strict)
+				return sanitizeAttr(a, maxStringBytes, o.Strict)
 			}
 			if a.Equal(slog.Attr{}) {
 				// slog drops an empty Attr after ReplaceAttr; keep it empty.
@@ -182,7 +185,7 @@ func NewHandler(w io.Writer, opts *Options) slog.Handler {
 				}
 				return slog.String(a.Key, redactedValue)
 			}
-			return sanitizeAttr(groups, a, maxStringBytes, o.Strict)
+			return sanitizeAttr(a, maxStringBytes, o.Strict)
 		},
 	})
 	if o.Uptime != nil {
@@ -198,8 +201,7 @@ type uptimeHandler struct {
 }
 
 func (h uptimeHandler) Handle(ctx context.Context, r slog.Record) error {
-	up := math.Round(h.uptime().Seconds()*1000) / 1000
-	r.AddAttrs(slog.Float64("up", up))
+	r.AddAttrs(slog.Float64("up", h.uptime().Round(time.Millisecond).Seconds()))
 	return h.Handler.Handle(ctx, r)
 }
 
@@ -224,17 +226,13 @@ func isAllowed(allowed map[string]bool, groups []string, key string) bool {
 	return true
 }
 
-func sanitizeAttr(groups []string, a slog.Attr, maxStringBytes int, strict bool) slog.Attr {
+func sanitizeAttr(a slog.Attr, maxStringBytes int, strict bool) slog.Attr {
 	switch a.Value.Kind() {
 	case slog.KindString:
 		return slog.String(a.Key, cleanString(a.Value.String(), maxStringBytes))
 	case slog.KindAny:
 		val := a.Value.Any()
 		if val == nil {
-			return a
-		}
-		// Allow slog's own *slog.Source when AddSource is enabled.
-		if _, ok := val.(*slog.Source); ok && groups == nil && a.Key == slog.SourceKey {
 			return a
 		}
 		switch v := val.(type) {
@@ -256,7 +254,16 @@ func sanitizeAttr(groups []string, a slog.Attr, maxStringBytes int, strict bool)
 }
 
 // cleanString removes addresses from s, then escapes and caps it.
+//
+// Only a prefix of s is scrubbed, which bounds the cost for a huge string,
+// such as command output in an error. The output stays the same: a
+// replacement shrinks text at most 16 times (a 64-byte address becomes
+// "[ip]"), so the prefix still fills maxBytes, and the scan looks ahead at
+// most maxAddrLen+1 bytes, so the cut changes nothing before the cap.
 func cleanString(s string, maxBytes int) string {
+	if lim := 16*maxBytes + 2*maxAddrLen; len(s) > lim {
+		s = s[:lim]
+	}
 	return SanitizeString(ScrubAddrs(s), maxBytes)
 }
 
@@ -264,15 +271,16 @@ func cleanString(s string, maxBytes int) string {
 // address with "[mac]". Free text such as msg cannot be held to the key
 // allowlist, so this is a second layer that keeps LAN addresses out of the
 // stream (ADR 0023). A token counts as an address when net/netip or
-// net.ParseMAC parses it, so a version string like 1.2.3.4 is replaced too.
+// net.ParseMAC parses it, so a version string like 1.2.3.4 is replaced too,
+// and so is "::" in text such as "error::".
 //
-//	"uplink: eth0 192.168.1.23/24 router=192.168.1.1" -> "uplink: eth0 [ip]/24 router=[ip]"
+//	"uplink: eth0 192.168.1.23/24 router=192.168.1.1:53" -> "uplink: eth0 [ip]/24 router=[ip]:53"
 func ScrubAddrs(s string) string {
 	if !strings.ContainsAny(s, ".:-") {
 		return s
 	}
-	var b strings.Builder
-	last, changed := 0, false
+	var b strings.Builder // used only once an address is found
+	last := 0
 	for i := 0; i < len(s); {
 		if !isAddrByte(s[i]) {
 			i++
@@ -282,13 +290,17 @@ func ScrubAddrs(s string) string {
 		for j < len(s) && isAddrByte(s[j]) {
 			j++
 		}
-		b.WriteString(s[last:i])
-		if scrubToken(&b, s[i:j]) {
-			changed = true
+		if tok, ok := scrubToken(s[i:j]); ok {
+			if b.Len() == 0 {
+				b.Grow(len(s))
+			}
+			b.WriteString(s[last:i])
+			b.WriteString(tok)
+			last = j
 		}
-		last, i = j, j
+		i = j
 	}
-	if !changed {
+	if last == 0 {
 		return s
 	}
 	b.WriteString(s[last:])
@@ -296,7 +308,7 @@ func ScrubAddrs(s string) string {
 }
 
 // maxAddrLen is longer than any address form ScrubAddrs replaces: an IPv6
-// address with a zone and a port, or a 20-byte MAC address (59 bytes).
+// address with a zone, or a 20-byte MAC address (59 bytes).
 const maxAddrLen = 64
 
 // isAddrByte reports the bytes an IP or MAC address token is made of.
@@ -306,13 +318,14 @@ func isAddrByte(c byte) bool {
 
 func isAddrSep(c byte) bool { return c == ':' || c == '.' || c == '-' }
 
-// scrubToken writes tok, a run of address bytes, to b with each address
-// replaced, and reports whether it replaced one. An address starts at the
-// beginning of tok or after a separator, and at each start the longest
-// address wins. So "fe80::1:53" is one IPv6 address, and every address in a
-// token is found: "10.0.0.1:10.0.0.2" becomes "[ip]:[ip]".
-func scrubToken(b *strings.Builder, tok string) bool {
-	last, changed := 0, false
+// scrubToken returns tok, a run of address bytes, with each address
+// replaced, and whether it replaced one. An address starts at the beginning
+// of tok or after a separator, and at each start the longest address wins.
+// So "fe80::1" is one address, and a port stays: "10.0.0.1:53" becomes
+// "[ip]:53", and "10.0.0.1:10.0.0.2" becomes "[ip]:[ip]".
+func scrubToken(tok string) (string, bool) {
+	var b strings.Builder
+	last := 0
 	for i := 0; i < len(tok); i++ {
 		if i > 0 && !isAddrSep(tok[i-1]) {
 			continue
@@ -323,24 +336,27 @@ func scrubToken(b *strings.Builder, tok string) bool {
 		}
 		b.WriteString(tok[last:i])
 		b.WriteString(repl)
-		changed = true
 		last = i + n
 		i = last - 1
 	}
+	if last == 0 {
+		return tok, false
+	}
 	b.WriteString(tok[last:])
-	return changed
+	return b.String(), true
 }
 
 // longestAddr returns the length of the longest address at the start of s
 // that ends at the end of s or before a separator, and its replacement.
+// Every address form holds a separator, so ends at or before the first one
+// are not tried.
 func longestAddr(s string) (n int, repl string, ok bool) {
-	for end := min(len(s), maxAddrLen); end > 0; end-- {
+	firstSep := strings.IndexAny(s, ".:-")
+	if firstSep < 0 {
+		return 0, "", false
+	}
+	for end := min(len(s), maxAddrLen); end > firstSep; end-- {
 		if end < len(s) && !isAddrSep(s[end]) {
-			continue
-		}
-		if end+1 < len(s) && s[end] == '.' && !isAddrSep(s[end+1]) {
-			// The token goes on with more of an address: "10.0.0.1:10" in
-			// "10.0.0.1:10.0.0.2" is not an address and a port.
 			continue
 		}
 		if r, ok := addrReplacement(s[:end]); ok {
@@ -350,21 +366,20 @@ func longestAddr(s string) (n int, repl string, ok bool) {
 	return 0, "", false
 }
 
-// addrReplacement returns what replaces t when t is an IP address, an
-// IP:port pair or a MAC address. "::" alone, the unspecified address, is
-// left alone: it shows up in text such as "error::" and says nothing.
+// addrReplacement returns what replaces t when t is an IP or MAC address.
+// The checks before each parser skip candidates it would reject anyway:
+// a failed parse allocates its error.
 func addrReplacement(t string) (string, bool) {
-	if strings.Trim(t, ":") == "" {
-		return "", false
+	if strings.ContainsAny(t, ".:") {
+		if _, err := netip.ParseAddr(t); err == nil {
+			return "[ip]", true
+		}
 	}
-	if _, err := netip.ParseAddr(t); err == nil {
-		return "[ip]", true
-	}
-	if ap, err := netip.ParseAddrPort(t); err == nil {
-		return "[ip]:" + strconv.Itoa(int(ap.Port())), true
-	}
-	if _, err := net.ParseMAC(t); err == nil {
-		return "[mac]", true
+	switch len(t) { // the lengths net.ParseMAC accepts
+	case 14, 17, 19, 23, 49, 59:
+		if _, err := net.ParseMAC(t); err == nil {
+			return "[mac]", true
+		}
 	}
 	return "", false
 }
@@ -480,21 +495,18 @@ func buildTruncatedLine(orig []byte, maxBytes int) []byte {
 		Truncated: true,
 		OrigBytes: len(orig),
 	}
-	for {
-		// Marshal cannot fail: truncatedRecord has only string, bool and int fields.
-		b, _ := json.Marshal(rec)
-		b = append(b, '\n')
-		if len(b) <= maxBytes {
-			return b
-		}
-		if len(rec.Msg) > 16 {
-			rec.Msg = truncateUTF8(rec.Msg, len(rec.Msg)/2)
-			continue
-		}
+	// Marshal cannot fail: truncatedRecord has only string, bool and int fields.
+	line := func() []byte { b, _ := json.Marshal(rec); return append(b, '\n') }
+	b := line()
+	for len(b) > maxBytes && len(rec.Msg) > 16 {
+		rec.Msg = truncateUTF8(rec.Msg, len(rec.Msg)/2)
+		b = line()
+	}
+	if len(b) > maxBytes {
 		// Last resort: json.Marshal can grow a 64-byte field six times
 		// (it writes '<' as \u003c), so keep only the fixed fields.
 		rec.Msg, rec.Time, rec.Component, rec.BootID = "", "", "", ""
-		b, _ = json.Marshal(rec)
-		return append(b, '\n')
+		b = line()
 	}
+	return b
 }

@@ -85,14 +85,19 @@ func TestHealthSuperviseRestartsAfterAPanic(t *testing.T) {
 	}
 }
 
-func TestHealthSnapshotAndOnChangeOutsideLock(t *testing.T) {
+func TestHealthOnChangeOutsideLock(t *testing.T) {
 	h, _ := newTestHealth()
 	h.Set("root", "tmpfs", nil)
 
 	var snaps []HealthSnapshot
 	h.OnChange(func(s HealthSnapshot) {
-		// Calling Snapshot inside OnChange proves h.mu is not held during I/O.
-		_ = h.Snapshot()
+		// h.mu must be free during the callback, so slow I/O there never
+		// blocks a Set.
+		if !h.mu.TryLock() {
+			t.Error("h.mu is held during OnChange")
+		} else {
+			h.mu.Unlock()
+		}
 		snaps = append(snaps, s)
 	})
 	if len(snaps) != 1 || !snaps[0].Pending || snaps[0].Healthy {

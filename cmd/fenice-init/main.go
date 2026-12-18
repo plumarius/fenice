@@ -206,9 +206,9 @@ func setupStage2Logging(health *boot.Health) {
 	if err != nil {
 		say("error: oplog: " + err.Error())
 	} else {
-		// Strict is always false in PID 1 so a stray attribute can never panic
-		// the kernel; tests verify banned keys with Strict: true.
-		jsonHandler := oplog.NewHandler(ring, &oplog.Options{Strict: false, Uptime: boot.Uptime}).
+		// Strict stays off in PID 1, so a key that is not allowed is redacted
+		// and can never panic the kernel.
+		jsonHandler := oplog.NewHandler(ring, &oplog.Options{Uptime: boot.Uptime}).
 			WithAttrs([]slog.Attr{oplog.Component("init"), oplog.BootID(oplog.ReadBootID())})
 		ringLogger.Store(slog.New(jsonHandler))
 		say("oplog: " + oplog.InitLogPath)
@@ -228,15 +228,12 @@ func setupStage2Logging(health *boot.Health) {
 		}
 		if snap.Line != "" && snap.Line != lastLine {
 			lastLine = snap.Line
-			logRingEvent("health", slog.Bool("healthy", snap.Healthy), slog.String("line", snap.Line))
+			if l := ringLogger.Load(); l != nil {
+				l.LogAttrs(context.Background(), slog.LevelInfo, "health",
+					slog.Bool("healthy", snap.Healthy), slog.String("line", snap.Line))
+			}
 		}
 	})
-}
-
-func logRingEvent(msg string, attrs ...slog.Attr) {
-	if l := ringLogger.Load(); l != nil {
-		l.LogAttrs(context.Background(), slog.LevelInfo, msg, attrs...)
-	}
 }
 
 // writeSysctls writes the table of hardening sysctls. Each failure gets its
@@ -340,15 +337,11 @@ func keepGetty(reaper *boot.Reaper, port string) {
 	}
 }
 
-func writeConsole(line string) {
-	_, _ = fmt.Fprintln(os.Stdout, boot.WithUptime("fenice-init: "+line, boot.Uptime()))
-}
-
 // say logs one operational line: to /dev/console in stage 1, and to both
 // /dev/console and /run/fenice/init.ndjson in stage 2. A failed write is
 // dropped: PID 1 has no other place to report it.
 func say(line string) {
-	writeConsole(line)
+	_, _ = fmt.Fprintln(os.Stdout, boot.WithUptime("fenice-init: "+line, boot.Uptime()))
 	if l := ringLogger.Load(); l != nil {
 		level := slog.LevelInfo
 		if strings.HasPrefix(line, "error:") {
