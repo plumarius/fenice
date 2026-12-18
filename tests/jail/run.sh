@@ -181,7 +181,12 @@ expect 1 'check-chain rejects empty file' 'missing or empty'
 
 echo "basic.target @1.0s" >"$dir/chain-nossh.txt"
 args="check-chain $dir/chain-nossh.txt"
-expect 1 'check-chain rejects missing ssh.service' 'does not mention ssh.service'
+expect 1 'check-chain rejects missing ssh.service' 'has no line for ssh.service'
+
+# An error of systemd-analyze names ssh.service, but has no chain in it.
+echo 'Failed to get ID for unit ssh.service: Unit ssh.service not loaded.' >"$dir/chain-err.txt"
+args="check-chain $dir/chain-err.txt"
+expect 1 'check-chain rejects an error of systemd-analyze' 'has no line for ssh.service'
 
 if [ "$failed" -ne 0 ]; then
 	exit 1

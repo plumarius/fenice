@@ -8,13 +8,19 @@
 //
 // Usage:
 //
-//	sshprobe [-local IP [-ports FIRST-LAST]] [-within DURATION] HOST:PORT
+//	sshprobe [-v] [-local IP [-ports FIRST-LAST]] [-within DURATION] HOST:PORT
 //
 // Output on stdout:
 //
 //	tcp_ns=<monotonic nanoseconds when TCP connect succeeded>
 //	banner_ns=<monotonic nanoseconds when the SSH banner line was read>
 //	banner=<trimmed banner line>
+//
+// With -v, it also prints to stderr each change in why an attempt failed,
+// with its CLOCK_MONOTONIC time, for example:
+//
+//	sshprobe: 1234567890 attempt 1: i/o timeout
+//	sshprobe: 2234567890 attempt 10: connection refused
 //
 // Exit status: 0 on success, 1 on timeout or protocol error, 2 on bad usage.
 package main
@@ -51,6 +57,7 @@ func run(args []string, stdout, stderr io.Writer, now func() int64) int {
 	local := fs.String("local", "", "local IP address to bind")
 	ports := fs.String("ports", "", "inclusive source port range FIRST-LAST (requires -local)")
 	within := fs.Duration("within", defaultWithin, "maximum total time to wait")
+	verbose := fs.Bool("v", false, "print each change in why an attempt failed to stderr")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -74,7 +81,11 @@ func run(args []string, stdout, stderr io.Writer, now func() int64) int {
 		return 2
 	}
 
-	tcpNS, bannerNS, banner, err := probe(rest[0], localIP, firstPort, lastPort, *within, now)
+	var trace io.Writer
+	if *verbose {
+		trace = stderr
+	}
+	tcpNS, bannerNS, banner, err := probe(rest[0], localIP, firstPort, lastPort, *within, now, trace)
 	if err != nil {
 		say(stderr, "sshprobe: %v\n", err)
 		return 1
@@ -84,7 +95,7 @@ func run(args []string, stdout, stderr io.Writer, now func() int64) int {
 }
 
 func usage(w io.Writer) {
-	say(w, "usage: sshprobe [-local IP [-ports FIRST-LAST]] [-within DURATION] HOST:PORT\n")
+	say(w, "usage: sshprobe [-v] [-local IP [-ports FIRST-LAST]] [-within DURATION] HOST:PORT\n")
 }
 
 func say(w io.Writer, format string, a ...any) {
@@ -110,7 +121,31 @@ func parsePorts(s string) (int, int, error) {
 	return first, last, nil
 }
 
-func probe(target string, localIP net.IP, firstPort, lastPort int, within time.Duration, now func() int64) (int64, int64, string, error) {
+// failure names why an attempt failed without its addresses and ports, so
+// that the same reason prints once in -v output however often it repeats.
+func failure(err error) string {
+	var se *os.SyscallError
+	switch {
+	case errors.As(err, &se):
+		return se.Err.Error()
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded):
+		return "i/o timeout"
+	default:
+		return err.Error()
+	}
+}
+
+// probe connects until the banner is read; trace, when not nil, gets each
+// change in why an attempt failed.
+func probe(target string, localIP net.IP, firstPort, lastPort int, within time.Duration, now func() int64, trace io.Writer) (int64, int64, string, error) {
+	attempts := 0
+	lastWhy := ""
+	note := func(err error) {
+		if why := failure(err); trace != nil && why != lastWhy {
+			say(trace, "sshprobe: %d attempt %d: %s\n", now(), attempts, why)
+			lastWhy = why
+		}
+	}
 	deadline := time.Now().Add(within)
 	port := firstPort
 	addrInUseStreak := 0
@@ -139,12 +174,14 @@ func probe(target string, localIP net.IP, firstPort, lastPort int, within time.D
 		}
 
 		attemptStart := time.Now()
+		attempts++
 		d := net.Dialer{LocalAddr: localAddr}
 		ctx, cancel := context.WithTimeout(context.Background(), attemptTimeout)
 		conn, err := d.DialContext(ctx, "tcp", target)
 		cancel()
 		if err != nil {
 			lastErr = err
+			note(err)
 			if errors.Is(err, syscall.EADDRINUSE) && firstPort > 0 {
 				addrInUseStreak++
 				if addrInUseStreak < portCount {
@@ -164,6 +201,7 @@ func probe(target string, localIP net.IP, firstPort, lastPort int, within time.D
 		_ = conn.Close()
 		if readErr != nil {
 			lastErr = readErr
+			note(readErr)
 			if time.Now().Before(deadline) {
 				sleepLeft(retrySleep, deadline)
 				continue

@@ -676,8 +676,10 @@ check_chain() {
 		echo "vm.sh: critical-chain file is missing or empty: $f" >&2
 		return 1
 	}
-	grep -q 'ssh\.service' "$f" || {
-		echo "vm.sh: critical-chain does not mention ssh.service: $f" >&2
+	# A line that starts with ssh.service: an error of systemd-analyze,
+	# such as "Failed to get ID for unit ssh.service", only mentions it.
+	grep -q '^ssh\.service\( \|$\)' "$f" || {
+		echo "vm.sh: critical-chain has no line for ssh.service: $f" >&2
 		return 1
 	}
 	bad=0
@@ -727,8 +729,10 @@ measure() {
 	t4=$(sed -n 's/^instance_start_ns=//p' "$timings")
 	[ -n "$t3" ] && [ -n "$t4" ] || die "$id: missing t3/t4 in $timings"
 
-	probe_out=$(in_ns "$tools/sshprobe" -local "$gateway" -ports "$forward_ports" -within 60s "$guest:22") ||
-		die "$id: sshprobe failed"
+	# -v: why each attempt failed, and when, goes to vm-N.PID.sshprobe.log.
+	probe_log=$logs/$id.$pid.sshprobe.log
+	probe_out=$(in_ns "$tools/sshprobe" -v -local "$gateway" -ports "$forward_ports" -within 60s "$guest:22" 2>"$probe_log") ||
+		die "$id: sshprobe failed: $(tail -n 1 "$probe_log")"
 	t5=$(printf '%s\n' "$probe_out" | sed -n 's/^tcp_ns=//p')
 	t6=$(printf '%s\n' "$probe_out" | sed -n 's/^banner_ns=//p')
 	banner=$(printf '%s\n' "$probe_out" | sed -n 's/^banner=//p')
@@ -783,6 +787,27 @@ EOF
 	echo "$id: saved systemd-analyze blame to $f_blame"
 	echo "$id: saved systemd-analyze critical-chain ssh.service to $f_chain"
 	echo "$id: critical-chain check ok (chrony-wait.service and e2scrub_reap.service not on path to ssh.service)"
+
+	# The guest's CLOCK_MONOTONIC misses about 1 s of real time on the test
+	# VM: it starts late, and early in boot it runs on the jiffies clock
+	# source while the kernel writes its buffered log to ttyS0 with
+	# interrupts off ("sched_clock: Marking stable" in the console shows
+	# the difference). So systemd-analyze's kernel time is too short, and
+	# the boot times to compare are the Host's t4 to t6. Both lines are
+	# printed so that the difference stays visible.
+	ssh_us=$(extract_prefixed "$console" 'fenice-analyze:ssh-active-us:' | tail -n 1)
+	case $ssh_us in
+	'' | *[!0-9]*) die "$id: bad ssh.service ActiveEnterTimestampMonotonic: \"$ssh_us\"" ;;
+	esac
+	echo "guest_ssh_active_us=$ssh_us" >>"$timings"
+	awk -v ssh="$ssh_us" -v s5="$((t5 - t4))" 'BEGIN {
+		printf "  guest: ssh.service active at %.1f ms of the guest clock\n", ssh / 1e3
+		printf "  host:  TCP port 22 accepts %.1f ms after InstanceStart returned\n", s5 / 1e6
+	}'
+	echo "$id: sshprobe attempts (why each failed) are in $probe_log:"
+	awk -v t4="$t4" '$1 == "sshprobe:" {
+		printf "  +%.1f ms after InstanceStart: %s\n", ($2 - t4) / 1e6, substr($0, index($0, "attempt"))
+	}' "$probe_log"
 
 	pss=$(awk '/^Pss:/ { print $2, $3 }' "/proc/$pid/smaps_rollup" 2>/dev/null)
 	mem_cur=$(cat "$cg/memory.current" 2>/dev/null)

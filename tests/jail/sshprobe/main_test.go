@@ -216,3 +216,27 @@ func TestUsage(t *testing.T) {
 		}
 	}
 }
+
+// TestVerboseNamesEachFailureOnce: with -v, a closed port prints
+// "connection refused" once, however many attempts fail the same way.
+func TestVerboseNamesEachFailureOnce(t *testing.T) {
+	l0, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l0.Addr().String()
+	_ = l0.Close()
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"-v", "-within", "100ms", addr}, &out, &errOut, monoNow)
+	if code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if n := strings.Count(errOut.String(), "connection refused"); n != 2 {
+		// One trace line, and one in the final error.
+		t.Errorf("connection refused printed %d times, want 2; stderr %q", n, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "attempt 1: connection refused") {
+		t.Errorf("stderr %q, want the first attempt's reason", errOut.String())
+	}
+}

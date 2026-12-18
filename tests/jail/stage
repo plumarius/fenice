@@ -254,6 +254,10 @@ tmp=/run/fenice-analyze.out
 	printf '%s\n' "$summary" | sed 's/^/fenice-analyze:summary:/'
 	systemd-analyze blame --no-pager 2>&1 | sed 's/^/fenice-analyze:blame:/'
 	systemd-analyze critical-chain --no-pager ssh.service 2>&1 | sed 's/^/fenice-analyze:chain:/'
+	# When ssh.service became active, in microseconds of the guest's
+	# CLOCK_MONOTONIC: vm.sh measure prints it next to the Host's t5 - t4.
+	printf 'fenice-analyze:ssh-active-us:%s\n' \
+		"$(systemctl show --value -p ActiveEnterTimestampMonotonic ssh.service)"
 	echo "fenice-analyze:done"
 } >"$tmp"
 for _ in 1 2 3 4 5; do
