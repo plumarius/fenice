@@ -1,9 +1,12 @@
 #!/bin/sh
-# Builds the staging disk for the Host tests of the jail script (#225): an
-# ext4 file system image that holds vm.sh, host-test.sh, fcapi (a client for
-# Firecracker's API, tests/jail/fcapi, built for linux/amd64), a copy of the
-# Base image for VM 1 and for VM 2, 20 small placeholder disks (VMs 21 to 40)
-# and an empty logs folder. Run it in the build machine; it prints the
+# Builds the staging disk for the Host tests of the jail script (#225) and
+# of the VMs' network (#315): an ext4 file system image that holds vm.sh,
+# host-test.sh, three tools built for linux/amd64 (fcapi, a client for
+# Firecracker's API, tests/jail/fcapi; nftgen, the nftables text of
+# internal/network, tests/jail/nftgen; and tapframe, which writes a hostile
+# guest's frames into a tap, tests/jail/tapframe), a copy of the Base image
+# for VM 1 and for VM 2, 21 small placeholder disks (VM 3 and VMs 21 to 40) and an
+# empty logs folder. Run it in the build machine; it prints the
 # image's path. None of it is in a Host image: the debug build only gets it
 # as a second disk of the Proxmox test VM, for one test run.
 #
@@ -12,6 +15,11 @@
 # and writes one line to the guest's serial console, such as
 # "fenice-check: ptp0=yes chrony=active". Nobody can log in to the guest
 # (stdin is /dev/null, root is locked), so this is how the test sees inside.
+#
+# Both copies get an SSH host key, test only: the Base image has none, and
+# sshd does not start without one. host-test.sh checks that each guest
+# answers on TCP port 22. The pre-boot step of #170 (milestone 4) gives
+# each VM its own key and replaces this.
 #
 # Usage, in the build machine, after make guest-image, and after make
 # jail-tools on the Mac (the build machine has no Go of its own):
@@ -30,7 +38,8 @@
 #   qm start <vm>; qm resume <vm>
 # In the Host, as root on the serial console. nosuid, nodev and noexec: the
 # Host never runs anything from this disk but the two scripts, through sh.
-# host-test.sh copies fcapi to a small tmpfs of its own to run it.
+# host-test.sh copies fcapi, nftgen and tapframe to a small tmpfs of its own
+# to run them, and vm.sh runs nftgen from there.
 # The staging disk is the one with no partition in ls /dev/sd* (the Host
 # disk has sdX1); on the test VM it was /dev/sda.
 #   mkdir -p /mnt/stage && mount -t ext4 -o nosuid,nodev,noexec /dev/sda /mnt/stage
@@ -49,27 +58,33 @@ repo=$(cd "$src/../.." && pwd)
 builds=${BR_CACHE:-$HOME/.cache/fenice}/output/$(basename "$repo")
 out=$builds/jail-stage
 tree=$out/tree
-fcapi=$repo/bin/fcapi-linux-amd64
+bin=$repo/bin
 
 [ -f "$image" ] || {
 	echo "stage: no Base image $image: run make guest-image" >&2
 	exit 1
 }
-[ -x "$fcapi" ] || {
-	echo "stage: no $fcapi: run make jail-tools on the Mac first" >&2
-	exit 1
-}
+for t in fcapi nftgen tapframe; do
+	[ -x "$bin/$t-linux-amd64" ] || {
+		echo "stage: no $bin/$t-linux-amd64: run make jail-tools on the Mac first" >&2
+		exit 1
+	}
+done
 rm -rf "$out"
 mkdir -p "$tree/disks" "$tree/logs"
 cp "$src/vm.sh" "$src/host-test.sh" "$tree/"
 # Built on the Mac by make jail-tools, with the project's Go and no cgo
-# (ADR 0004), so it is static and runs on the Host as it is.
-cp "$fcapi" "$tree/fcapi"
+# (ADR 0004), so they are static and run on the Host as they are.
+for t in fcapi nftgen tapframe; do
+	cp "$bin/$t-linux-amd64" "$tree/$t"
+done
 # GNU cp keeps the holes of a sparse file by default.
 cp "$image" "$tree/disks/vm-1.ext4"
 cp "$image" "$tree/disks/vm-2.ext4"
 # The 20 jails never boot, so Firecracker never opens these.
-for n in $(seq 21 40); do
+# VM 3 is the network test's VM (host-test.sh section 9): it never boots
+# either, but start wants a disk.
+for n in 3 $(seq 21 40); do
 	truncate -s 4M "$tree/disks/vm-$n.ext4"
 done
 
@@ -131,6 +146,45 @@ EOF
 	echo "stage: the link that enables fenice-check.service is missing" >&2
 	exit 1
 }
+
+# The SSH host key of both guests (test only, #170 replaces it), root's,
+# with the modes ssh-keygen gives. The guest image masks
+# sshd-keygen.service, so nothing makes another one.
+ssh-keygen -q -t ed25519 -N '' -C fenice-jail-test -f "$out/ssh_host_ed25519_key"
+cat >"$out/hostkey.cmd" <<EOF
+cd /etc/ssh
+write $out/ssh_host_ed25519_key ssh_host_ed25519_key
+sif ssh_host_ed25519_key mode 0100600
+sif ssh_host_ed25519_key uid 0
+sif ssh_host_ed25519_key gid 0
+write $out/ssh_host_ed25519_key.pub ssh_host_ed25519_key.pub
+sif ssh_host_ed25519_key.pub mode 0100644
+sif ssh_host_ed25519_key.pub uid 0
+sif ssh_host_ed25519_key.pub gid 0
+EOF
+for n in 1 2; do
+	d=$tree/disks/vm-$n.ext4
+	/usr/sbin/debugfs -w -f "$out/hostkey.cmd" "$d" >/dev/null
+	# debugfs -f exits 0 even when a command fails: read both files back.
+	for f in ssh_host_ed25519_key:0600 ssh_host_ed25519_key.pub:0644; do
+		name=${f%:*}
+		mode=${f#*:}
+		/usr/sbin/debugfs -R "cat /etc/ssh/$name" "$d" 2>/dev/null | cmp -s - "$out/$name" || {
+			echo "stage: writing /etc/ssh/$name into vm-$n.ext4 failed" >&2
+			exit 1
+		}
+		/usr/sbin/debugfs -R "stat /etc/ssh/$name" "$d" 2>/dev/null |
+			grep -q "Mode:  $mode" || {
+			echo "stage: /etc/ssh/$name in vm-$n.ext4 is not mode $mode" >&2
+			exit 1
+		}
+		/usr/sbin/debugfs -R "stat /etc/ssh/$name" "$d" 2>/dev/null |
+			grep -q 'User:     0   Group:     0' || {
+			echo "stage: /etc/ssh/$name in vm-$n.ext4 is not root's" >&2
+			exit 1
+		}
+	done
+done
 
 # 3 GiB: the two guest disks use about 330 MiB each, and the rest leaves
 # room for what the guests write, and for the logs. mke2fs -d keeps holes.

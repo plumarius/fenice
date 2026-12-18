@@ -399,6 +399,11 @@ func TestRuleset(t *testing.T) {
 				`meta nfproto != ipv4 drop`,
 				`iifname "tap0" ip saddr != 10\.122\.3\.2 drop`)
 		}},
+		{"VM table: forward drops private destinations from tap0, after the source check", func() error {
+			return inOrder(block(vmns, "chain forward"), false,
+				`iifname "tap0" ip saddr != 10\.122\.3\.2 drop`,
+				`iifname "tap0" ip daddr @private4 drop`)
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if err := c.check(); err != nil {
@@ -406,6 +411,27 @@ func TestRuleset(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestPrivate4IsTheSameInBothTables: the VM namespace's table repeats
+// the root table's set private4, because a set cannot be shared between
+// tables. A range added to one list must be added to the other.
+func TestPrivate4IsTheSameInBothTables(t *testing.T) {
+	r := rendered(t)
+	root, vmns := elements(r["fenice.nft.tmpl"], "set private4"), elements(r["fenice_vm.nft.tmpl"], "set private4")
+	if len(root) == 0 {
+		t.Fatal("the root table has no elements in set private4")
+	}
+	if !slices.Equal(root, vmns) {
+		t.Errorf("set private4 differs:\nroot table: %q\nVM table:   %q", root, vmns)
+	}
+}
+
+// elements returns the elements of the set head in text, sorted.
+func elements(text, head string) []string {
+	out := strings.FieldsFunc(strings.Join(blockOf(block(text, head), "elements ="), " "), func(r rune) bool { return r == ' ' || r == ',' })
+	slices.Sort(out)
+	return out
 }
 
 // privateDestinations are the destinations no VM may reach (#134, item 6).

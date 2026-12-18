@@ -120,9 +120,13 @@ cli:
 agent:
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/feniced-linux-amd64 ./cmd/feniced
 
-# fcapi for tests/jail/stage: the Firecracker API client the Host tests use.
+# The tools of tests/jail/stage that the Host tests use: fcapi, the
+# Firecracker API client; nftgen, the nftables text of internal/network;
+# and tapframe, the stand-in for a hostile guest's frames.
 jail-tools:
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/fcapi-linux-amd64 ./tests/jail/fcapi
+	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/nftgen-linux-amd64 ./tests/jail/nftgen
+	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/tapframe-linux-amd64 ./tests/jail/tapframe
 
 generate:
 	$(BUF) generate

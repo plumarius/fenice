@@ -1,8 +1,10 @@
 #!/bin/sh
 # Tests the result rule of tests/jail/vm.sh with fake jailers. Only the
-# supervise and status commands run here, and start and clean as far as
-# their refusal after a seccomp violation: the rest needs root, mounts,
-# cgroups and KVM, and tests/jail/host-test.sh runs it on the debug build.
+# supervise and status commands run here, start and clean as far as their
+# refusal after a seccomp violation, and start and net-init as far as their
+# refusal when the root namespace is not ready for a VM's network: the rest
+# needs root, mounts, cgroups, KVM and the network tools, and
+# tests/jail/host-test.sh runs it on the debug build.
 # Usage: tests/jail/run.sh (from the repository root)
 set -u
 
@@ -96,6 +98,16 @@ args='clean 7'
 expect 1 'clean after 148' 'ended with 148' 'use --force'
 args='start 7'
 expect 1 'start after 148' 'ended with 148' 'use --force'
+# The network checks refuse before anything is touched, so they run here
+# too: here the root namespace has neither #403's ARP values nor the table
+# inet fenice (no nft, or no root).
+args='start 8'
+expect 1 'start with the root not ready' 'net.ipv4.conf.all.arp_ignore is' \
+	'inet fenice is missing' 'not ready for a VM'"'"'s network'
+args='net-init'
+expect 1 'net-init without the #403 values' 'net.ipv4.conf.all.arp_ignore is' 'no network is set up'
+args='net-init 3'
+expect 1 'net-init takes no short id' 'usage: vm.sh'
 
 # Pids repeat after a reboot: exit and stop files of an older run with the
 # same pid must not count for a new run. Plant them for the next pids.
