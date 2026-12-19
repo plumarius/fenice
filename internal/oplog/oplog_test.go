@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -104,7 +105,7 @@ func TestAllowedKeysPass(t *testing.T) {
 	var buf bytes.Buffer
 	l := slog.New(NewHandler(&buf, &Options{Strict: true}))
 	l.Info("ok", Component("init"), ReqID("r"), ErrCode("E"), VMIdx(1), slog.String("event", "e"),
-		Err(errors.New("boom")), BootID("b"), slog.Float64("up", 1), slog.Bool("healthy", true), slog.String("line", "l"))
+		Err(errors.New("boom")), BootID("b"), slog.Float64("up", 1), slog.Bool("healthy", true), slog.String("line", "l"), slog.Int("n", 2))
 	m := decodeLine(t, buf.Bytes())
 	for k := range allowedKeys {
 		if m[k] == nil || m[k] == redactedValue {
@@ -301,6 +302,94 @@ func TestRingFileRecoversAfterFailedRotation(t *testing.T) {
 	}
 	if len(lines) < 2 || !bytes.Contains(lines[len(lines)-1], []byte("recovered after failed rotation")) {
 		t.Fatalf("expected recovered record in %q", lines)
+	}
+}
+
+// flakyWriter plays back plan, one entry per write: true fails the write
+// and counts it, as RingFile does when tmpfs is full. Writes after the plan
+// work.
+type flakyWriter struct {
+	buf     bytes.Buffer
+	plan    []bool
+	dropped int64
+}
+
+func (w *flakyWriter) Write(p []byte) (int, error) {
+	if len(w.plan) > 0 {
+		fail := w.plan[0]
+		w.plan = w.plan[1:]
+		if fail {
+			w.dropped++
+			return 0, errors.New("no space left on device")
+		}
+	}
+	return w.buf.Write(p)
+}
+
+func (w *flakyWriter) Dropped() int64 { return w.dropped }
+
+// msgs returns the msg of each record in buf, with " n=<n>" added to a drop
+// report.
+func (w *flakyWriter) msgs(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	for _, line := range bytes.Split(bytes.TrimSpace(w.buf.Bytes()), []byte("\n")) {
+		m := decodeLine(t, line)
+		msg := m["msg"].(string)
+		if msg == droppedMsg {
+			if m["level"] != "WARN" || m["component"] != "init" {
+				t.Errorf("report record = %v, want WARN with component init", m)
+			}
+			msg += fmt.Sprintf(" n=%v", m["n"])
+		}
+		out = append(out, msg)
+	}
+	return out
+}
+
+func TestReportDropsCountsEachOutageOnce(t *testing.T) {
+	w := &flakyWriter{}
+	h := NewHandler(w, &Options{Strict: true}).WithAttrs([]slog.Attr{Component("init")})
+	l := slog.New(ReportDrops(h, w.Dropped)).WithGroup("vm")
+	check := func(want ...string) {
+		t.Helper()
+		if got := w.msgs(t); !slices.Equal(got, want) {
+			t.Errorf("records = %q\nwant %q", got, want)
+		}
+	}
+
+	l.Info("a")
+	l.Info("b")
+	check("a", "b") // no report when no write failed
+
+	w.plan = []bool{true, true}
+	l.Info("lost 1")
+	l.Info("lost 2")
+	l.Info("c")
+	l.Info("d")
+	check("a", "b", "c", droppedMsg+" n=2", "d")
+
+	w.plan = []bool{true, true, true}
+	l.Info("lost 3")
+	l.Info("lost 4")
+	l.Info("lost 5")
+	l.Info("e")
+	check("a", "b", "c", droppedMsg+" n=2", "d", "e", droppedMsg+" n=3")
+}
+
+func TestReportDropsCountsALostReport(t *testing.T) {
+	w := &flakyWriter{}
+	h := NewHandler(w, &Options{Strict: true}).WithAttrs([]slog.Attr{Component("init")})
+	l := slog.New(ReportDrops(h, w.Dropped))
+
+	// "lost" fails, "a" works, and the report of the one drop fails too.
+	w.plan = []bool{true, false, true}
+	l.Info("lost")
+	l.Info("a")
+	l.Info("b")
+	want := []string{"a", "b", droppedMsg + " n=2"}
+	if got := w.msgs(t); !slices.Equal(got, want) {
+		t.Errorf("records = %q\nwant %q", got, want)
 	}
 }
 

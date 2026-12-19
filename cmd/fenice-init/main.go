@@ -223,6 +223,8 @@ func setupStage2Logging(health *boot.Health) {
 		// and can never panic the kernel.
 		jsonHandler := oplog.NewHandler(ring, &oplog.Options{Uptime: boot.Uptime}).
 			WithAttrs([]slog.Attr{oplog.Component("init"), oplog.BootID(oplog.ReadBootID())})
+		// A full tmpfs loses records; the next good write reports how many.
+		jsonHandler = oplog.ReportDrops(jsonHandler, ring.Dropped)
 		ringLogger.Store(slog.New(jsonHandler))
 		say("oplog: " + oplog.InitLogPath)
 	}
