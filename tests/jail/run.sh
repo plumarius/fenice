@@ -188,6 +188,111 @@ echo 'Failed to get ID for unit ssh.service: Unit ssh.service not loaded.' >"$di
 args="check-chain $dir/chain-err.txt"
 expect 1 'check-chain rejects an error of systemd-analyze' 'has no line for ssh.service'
 
+# probe-run: the "go" of probe must reach the command. The fake probe
+# prints a header and then, like the escape probe, reads stdin until EOF.
+# If any process still held a write end of the stdin FIFO, it would wait
+# for ever, and vm.sh would kill the run after 60 s; the fake's own
+# watchdog ends it after 70 s, so a failure cannot hang this script. It
+# reads with the shell's read, not cat: a cat would outlive the kill and
+# keep the pipes open. Under bash, the Mac's sh, the case passes also with
+# the old "probe_run ... 3>&- &": the hang needs dash or BusyBox ash,
+# which keep a saved copy of fd 3 in the subshells of the function.
+mkdir "$dir/probe-run"
+cat >"$dir/fake-probe" <<'EOF'
+#!/bin/sh
+(sleep 70 && kill $$) </dev/null >/dev/null 2>&1 &
+echo 'fake header'
+while read -r _; do :; done
+echo 'after go'
+echo 'fake stderr line' >&2
+exit 7
+EOF
+chmod +x "$dir/fake-probe"
+args="probe-run 7 $dir/probe-run $dir/fake-probe"
+expect 0 'probe-run: the command sees EOF on stdin after its first line' 'vm.sh: probe-run vm-7 exit 7'
+if [ "$(cat "$dir/logs/vm-7.probe.report" 2>/dev/null)" != "fake header
+after go" ] || [ "$(cat "$dir/logs/vm-7.probe.stderr" 2>/dev/null)" != 'fake stderr line' ]; then
+	echo "FAIL: probe-run did not keep the command's stdout and stderr apart" >&2
+	failed=1
+fi
+
+# check-report: the report check of probe. report-ok.txt is a valid
+# report with one FAIL line; each other file breaks one rule.
+{
+	echo 'escape-probe: uid=100003 gid=100003 threads=3 seccomp=0 kernel=6.18.67'
+	for c in A1 A2 A3 A4 A5 A6 A7 A8 A9 A10 A11 B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13 B15 B16 B17 D1 D2 D3 D4 D5 D6; do
+		echo "ok $c short name: a detail: with a colon"
+	done
+	echo 'FAIL D7 core dump: soft RLIMIT_CORE unlimited; killed by signal 11, core dumped true'
+	echo 'escape-probe: 33 ok, 1 FAIL, 0 skip'
+} >"$dir/report-ok.txt"
+args="check-report $dir/report-ok.txt"
+expect 0 'check-report takes a valid report'
+sed 's/^ok A5 .*/ok A4 limits: again/' "$dir/report-ok.txt" >"$dir/report-twice.txt"
+args="check-report $dir/report-twice.txt"
+expect 1 'check-report rejects a repeated check' 'a second line for the check' 'no line for A5'
+sed 's/^ok B9 .*/ok B14 inotify: not in this table/' "$dir/report-ok.txt" >"$dir/report-unknown.txt"
+args="check-report $dir/report-unknown.txt"
+expect 1 'check-report rejects a check it does not know' 'no check of that name' 'no line for B9'
+sed '/^ok B9 /d; s/33 ok/32 ok/' "$dir/report-ok.txt" >"$dir/report-missing.txt"
+args="check-report $dir/report-missing.txt"
+expect 1 'check-report rejects a missing check' 'no line for B9'
+sed 's/33 ok, 1 FAIL/34 ok, 1 FAIL/' "$dir/report-ok.txt" >"$dir/report-count.txt"
+args="check-report $dir/report-count.txt"
+expect 1 'check-report rejects wrong counts' 'the summary says 34 ok, 1 FAIL, 0 skip, but the lines are 33, 1, 0'
+awk 'NR == 2 { print "Warning! Could not create /dev/urandom" } { print }' "$dir/report-ok.txt" >"$dir/report-warning.txt"
+args="check-report $dir/report-warning.txt"
+expect 1 'check-report rejects a line of the jailer' 'not a line of the report: Warning! Could not create /dev/urandom'
+sed '1s/.*/escape-probe: uid=100003 threads=3/' "$dir/report-ok.txt" >"$dir/report-header.txt"
+args="check-report $dir/report-header.txt"
+expect 1 'check-report rejects a bad header' 'report line 1: not the header'
+sed '$d' "$dir/report-ok.txt" >"$dir/report-nosummary.txt"
+args="check-report $dir/report-nosummary.txt"
+expect 1 'check-report rejects a report without a summary' 'the report has no summary'
+sed 's/^ok A1 /skip A1 /; s/33 ok, 1 FAIL, 0 skip/32 ok, 1 FAIL, 1 skip/' "$dir/report-ok.txt" >"$dir/report-skip.txt"
+args="check-report $dir/report-skip.txt"
+expect 1 'check-report rejects a skip line' 'no skip is allowed'
+sed 's/33 ok, 1 FAIL/33 ok, 01 FAIL/' "$dir/report-ok.txt" >"$dir/report-zero.txt"
+args="check-report $dir/report-zero.txt"
+expect 1 'check-report rejects a summary with a leading zero' \
+	'not a line of the report: escape-probe: 33 ok, 01 FAIL' 'the report has no summary'
+printf '%s' "$(cat "$dir/report-ok.txt")" >"$dir/report-cut.txt"
+args="check-report $dir/report-cut.txt"
+expect 1 'check-report rejects a last line with no newline' 'the last line of the report has no newline'
+: >"$dir/report-empty.txt"
+args="check-report $dir/report-empty.txt"
+expect 1 'check-report rejects an empty report' 'the report is empty'
+args="check-report $dir/report-none.txt"
+expect 1 'check-report rejects a missing file' "no report file $dir/report-none.txt"
+args='check-report'
+expect 1 'check-report needs a file' 'usage: vm.sh'
+
+# probe refuses a bad command line, an unknown weakened run, a missing
+# escape probe, and a root namespace that is not ready, before it touches
+# anything, so these run here too. The fake probe leaves a file if it ever
+# runs.
+args='probe 8 --weaken nope'
+expect 1 'probe with an unknown weakened run' 'no weakened run "nope"'
+args='probe 8 --weaken'
+expect 1 'probe with --weaken and no name' 'usage: vm.sh'
+args='probe 8 extra'
+expect 1 'probe with an extra argument' 'usage: vm.sh'
+args='probe 8'
+expect 1 'probe with no escape probe' "no $dir/tools/escape-probe/firecracker"
+mkdir -p "$dir/tools/escape-probe"
+cat >"$dir/tools/escape-probe/firecracker" <<EOF
+#!/bin/sh
+: >"$dir/probe-ran"
+EOF
+chmod +x "$dir/tools/escape-probe/firecracker"
+args='probe 8 --weaken umask'
+expect 1 'probe with the root not ready' 'net.ipv4.conf.all.arp_ignore is' \
+	'inet fenice is missing' 'not ready for a VM'"'"'s network, so the probe does not run'
+if [ -e "$dir/probe-ran" ] || [ -e "$dir/logs/vm-8.probe.report" ]; then
+	echo "FAIL: probe ran the escape probe although it refused" >&2
+	failed=1
+fi
+
 if [ "$failed" -ne 0 ]; then
 	exit 1
 fi

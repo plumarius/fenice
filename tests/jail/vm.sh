@@ -27,6 +27,14 @@
 #                       critical-chain ssh.service from the guest, check that
 #                       chrony-wait.service and e2scrub_reap.service are not
 #                       on the path to ssh.service, and print idle memory.
+#   probe-run N DIR COMMAND...
+#                       test only: run COMMAND as probe runs the jailer
+#                       (stdin a FIFO in the empty folder DIR, "go" after
+#                       the first line of stdout), wait for it, and print
+#                       "vm.sh: probe-run vm-N exit CODE"; run.sh uses it
+#                       with a fake jailer
+#   check-report FILE   check a saved report of the escape probe, as probe
+#                       does; exits 1 and says why when it is not valid
 #   check-chain FILE    check a saved systemd-analyze critical-chain
 #                       ssh.service file for forbidden units
 #   status N            the latest run's jailer stderr, the end of its
@@ -35,6 +43,17 @@
 #   stop N [--force]    the same as clean
 #   supervise N ARGS    run $JAILER with ARGS, wait for it, and record its
 #                       exit code (start runs it in the background)
+#   probe N [--weaken NAME]
+#                       clean up, make the VM's network and the jail of
+#                       start, and run the escape probe
+#                       (tests/jail/escapeprobe) in it under the jailer
+#                       instead of Firecracker; check its report, print it
+#                       and "vm.sh: probe vm-N exit CODE", and clean up
+#                       again. Exits 0 for a valid report with no FAIL, 10
+#                       for a valid report with FAIL lines, 1 otherwise.
+#                       --weaken NAME makes the jail or the process state
+#                       less safe for this run only (weaken_kind lists the
+#                       names), and puts the Host back after it.
 #
 # A run that ends with exit code 148, a seccomp violation, keeps its jail and
 # cgroup for inspection (ADR 0015): start and clean refuse to touch that VM
@@ -80,8 +99,11 @@
 # vm-N.PID.systemd-analyze-critical-chain.txt. vm-N.current holds the pid of
 # the latest run. The nftables files that vm.sh loads go there too:
 # fenice.nft (the root table), vm-N.ns.nft, vm-N.add.nft and vm-N.del.nft.
-# fcapi, nftgen and sshprobe run from $JAIL_TOOLS (default /run/fenice-test),
-# because the staging disk is mounted noexec.
+# probe writes the probe's report to vm-N.probe.report and its stderr
+# to vm-N.probe.stderr.
+# fcapi, nftgen, sshprobe and the escape probe (escape-probe/firecracker)
+# run from $JAIL_TOOLS (default /run/fenice-test), because the staging disk
+# is mounted noexec.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -101,6 +123,9 @@ vcpus=1
 guest_mib=512
 margin_mib=128
 pids_max=64
+# The jail tmpfs of ADR 0015: 16 MiB and 256 inodes.
+jail_mib=16
+jail_inodes=256
 # No i8042.nopnp: it breaks SendCtrlAltDel (lab-verification.md section 11).
 # start adds ip= for the VM's network.
 boot_args='console=ttyS0 reboot=k panic=1 i8042.noaux i8042.nomux i8042.dumbkbd'
@@ -115,19 +140,26 @@ forward_ports=40000-40999
 # before it has run (undo is set), it first runs clean, so a failed start
 # leaves no namespace, tap, root elements or route behind (#315: "on stop
 # or failure, the reverse"). A run that ended with 148 still keeps its
-# jail, as clean refuses it without --force.
+# jail, as clean refuses it without --force. During a probe (restore is
+# set) it then puts the Host back: the sysctls and the files of the
+# weakened run.
 undo=
+restore=
 die() {
 	echo "vm.sh: $*" >&2
 	if [ -n "$undo" ]; then
 		undo=
 		clean >&2 || echo "vm.sh: $id: the cleanup after the failure failed too" >&2
 	fi
+	if [ -n "$restore" ]; then
+		restore=
+		probe_restore >&2 || echo "vm.sh: $id: putting the Host back after the probe failed too" >&2
+	fi
 	exit 1
 }
 
 usage() {
-	die "usage: vm.sh setup-cgroup | net-init | start N [--no-config] [--force] | measure N [--force] | check-chain FILE | status N | clean N [--force] | stop N [--force] | supervise N ARGS"
+	die "usage: vm.sh setup-cgroup | net-init | start N [--no-config] [--force] | measure N [--force] | probe N [--weaken NAME] | check-report FILE | check-chain FILE | status N | clean N [--force] | stop N [--force] | supervise N ARGS"
 }
 
 # vm N: checks the short id and sets the names of the VM's parts.
@@ -553,6 +585,28 @@ pit_move() {
 	echo "$tid $before" >"$logs/$id.$pf.pit"
 }
 
+# jail_up OPTIONS KERNEL RO: makes the jail of ADR 0015 for start and
+# probe: the tmpfs at $jail with the mount OPTIONS, the folder root in it,
+# KERNEL bound at root/vmlinux (read-only, nosuid, nodev and noexec when RO
+# is "ro"), and the disk, the VM's and 0600, bound at root/rootfs.ext4.
+# start always passes the options and the kernel of ADR 0015; only a
+# weakened probe passes others.
+jail_up() {
+	mkdir -m 0700 "$jail" || die "$id: mkdir $jail failed"
+	mount -t tmpfs -o "$1" "jail-$id" "$jail" ||
+		die "$id: mounting the jail tmpfs failed"
+	mkdir -m 0700 "$jail/root" || die "$id: mkdir $jail/root failed"
+	touch "$jail/root/vmlinux" "$jail/root/rootfs.ext4" || die "$id: touch in $jail/root failed"
+	mount --bind "$2" "$jail/root/vmlinux" || die "$id: binding the kernel failed"
+	if [ "$3" = ro ]; then
+		mount -o remount,bind,ro,nosuid,nodev,noexec "$jail/root/vmlinux" ||
+			die "$id: remounting the kernel read-only failed"
+	fi
+	chown "$uid:$uid" "$disk" || die "$id: chown of $disk failed"
+	chmod 0600 "$disk" || die "$id: chmod of $disk failed"
+	mount --bind "$disk" "$jail/root/rootfs.ext4" || die "$id: binding the disk failed"
+}
+
 start() {
 	config=1
 	for a; do
@@ -583,17 +637,7 @@ start() {
 	extra=${VMSH_BOOT_ARGS:+ $VMSH_BOOT_ARGS}
 	mem=$(((guest_mib + margin_mib) * 1024 * 1024))
 
-	mkdir -m 0700 "$jail" || die "$id: mkdir $jail failed"
-	mount -t tmpfs -o size=16m,nr_inodes=256,mode=0700,nosuid "jail-$id" "$jail" ||
-		die "$id: mounting the jail tmpfs failed"
-	mkdir -m 0700 "$jail/root" || die "$id: mkdir $jail/root failed"
-	touch "$jail/root/vmlinux" "$jail/root/rootfs.ext4" || die "$id: touch in $jail/root failed"
-	mount --bind "$kernel" "$jail/root/vmlinux" || die "$id: binding the kernel failed"
-	mount -o remount,bind,ro,nosuid,nodev,noexec "$jail/root/vmlinux" ||
-		die "$id: remounting the kernel read-only failed"
-	chown "$uid:$uid" "$disk" || die "$id: chown of $disk failed"
-	chmod 0600 "$disk" || die "$id: chmod of $disk failed"
-	mount --bind "$disk" "$jail/root/rootfs.ext4" || die "$id: binding the disk failed"
+	jail_up "size=${jail_mib}m,nr_inodes=$jail_inodes,mode=0700,nosuid" "$kernel" ro
 
 	# ip= (Documentation/admin-guide/nfs/nfsroot.rst): the guest's
 	# address, no server, the gateway, the /30 mask, the hostname, the
@@ -673,6 +717,333 @@ EOF
 	[ -z "$config" ] || pit_move "$pid"
 	undo=
 	echo "$pid"
+}
+
+# The checks of the escape probe, in the order of its table
+# (tests/jail/escapeprobe/table.go; its unit test compares the two). The
+# report must have one line for each.
+probe_checks="A1 A2 A3 A4 A5 A6 A7 A8 A9 A10 A11 B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13 B15 B16 B17 D1 D2 D3 D4 D5 D6 D7"
+# The probe's memory.max: the probe needs far less than a guest.
+probe_mem=268435456
+
+# weaken_kind NAME: prints "vm" for a weakened run that vm.sh makes, and
+# "wrap" for one that the probe's wrap mode makes before it execs the
+# jailer; fails for any other name. The probe's table has the same names
+# (tests/jail/escapeprobe/table.go; its unit test compares the two).
+weaken_kind() {
+	case $1 in
+	uid0 | no-fsize | tmpfs-nolimit | suid | kernel-rw | host-bind | plant | shared | perf | shmmni0) echo vm ;;
+	securebits | seccomp | umask | stdin-dir | pty | personality | sigmask | keyring) echo wrap ;;
+	*) return 1 ;;
+	esac
+}
+
+# probe_set KEY VALUE: writes kernel.KEY for a weakened run, after probe
+# saved the old value, and reads it back.
+probe_set() {
+	{ echo "$2" >"/proc/sys/kernel/$1" && [ "$(cat "/proc/sys/kernel/$1")" = "$2" ]; } ||
+		die "$id: kernel.$1 did not take $2"
+}
+
+# probe_restore: puts back what a weakened run changed on the Host: the
+# sysctls, and the folder $pdir with the FIFO and the kernel file of
+# kernel-rw. It runs after clean, so nothing uses them any more.
+probe_restore() {
+	rc=0
+	if [ -n "$saved_paranoid" ]; then
+		echo "$saved_paranoid" >/proc/sys/kernel/perf_event_paranoid || rc=1
+	fi
+	if [ -n "$saved_shmmni" ]; then
+		echo "$saved_shmmni" >/proc/sys/kernel/shmmni || rc=1
+	fi
+	rm -rf "$pdir" || rc=1
+	return "$rc"
+}
+
+# probe_run COMMAND...: runs COMMAND, the jailer or the probe's wrap, with
+# the umask of fenice-init, stdin the FIFO $pdir/in, stdout a pipe to the
+# report file and stderr a pipe to the stderr file, and writes its exit
+# code to $pdir/code. A pipe is S_IFIFO, as A6 wants for fds 0 to 2, and it
+# ends by itself when the probe dies; an open of a FIFO for writing would
+# wait for ever for a reader that never came. probe_go runs it in a
+# subshell that has closed fd 3, its end of the stdin FIFO, so only vm.sh
+# holds that end.
+probe_run() {
+	{
+		{
+			(umask 0027 && exec "$@") <"$pdir/in" 2>&1 >&4 4>&-
+			echo "$?" >"$pdir/code.new" && mv -f "$pdir/code.new" "$pdir/code"
+		} | cat >"$logs/$id.probe.stderr" 4>&-
+	} 4>&1 | cat >"$logs/$id.probe.report"
+}
+
+# probe_kill WHY: kills the run, waits up to 5 s for its exit code, and
+# fails with WHY.
+probe_kill() {
+	echo 1 2>/dev/null >"$cg/cgroup.kill"
+	exec 3>&-
+	i=0
+	while [ ! -f "$pdir/code" ] && [ "$i" -lt 500 ]; do
+		i=$((i + 1))
+		sleep 0.01
+	done
+	die "$id: $1, so the probe was killed"
+}
+
+# probe_go COMMAND...: makes the FIFO $pdir/in and runs COMMAND with
+# probe_run in the background. It waits up to 5 s for the first line of
+# the report (the header), then says "go": it closes its end of the
+# FIFO, and the probe's read of stdin sees EOF. Then it waits for the exit
+# code, 60 s in all, and sets code. On a timeout it kills the run with
+# probe_kill.
+probe_go() {
+	mkfifo -m 0600 "$pdir/in" || die "$id: mkfifo $pdir/in failed"
+	rm -f "$logs/$id.probe.report" "$logs/$id.probe.stderr"
+	# Opening a FIFO for reading and writing does not wait for the other
+	# end, and with fd 3 open the probe's read waits until vm.sh says go.
+	exec 3<>"$pdir/in" || die "$id: opening $pdir/in failed"
+	# The subshell closes fd 3 with exec, for good, before probe_run.
+	# "probe_run ... 3>&-" would not do: for a redirection of a function
+	# call, BusyBox ash and dash first save fd 3 to a high fd, and the
+	# subshells that probe_run forks keep that saved copy, a write end of
+	# the FIFO, so the probe's read would never see EOF.
+	(
+		exec 3>&-
+		probe_run "$@"
+	) &
+	i=0
+	until [ -s "$logs/$id.probe.report" ] || [ -f "$pdir/code" ]; do
+		i=$((i + 1))
+		[ "$i" -le 500 ] || probe_kill "the probe printed no header within 5 s"
+		sleep 0.01
+	done
+	exec 3>&-
+	i=0
+	until [ -f "$pdir/code" ]; do
+		i=$((i + 1))
+		[ "$i" -le 550 ] || probe_kill "the probe did not end within 60 s"
+		sleep 0.1
+	done
+	code=$(cat "$pdir/code")
+}
+
+# check_report FILE: checks the escape probe's report, every line, and
+# says why it is not valid: a header first; then check lines of the
+# grammar "(ok|FAIL|skip) NAME SHORT: DETAIL", one at most for each name
+# of probe_checks; the summary last, with the counts of the lines, written
+# with no leading zeros; a line for each check, and no skip. Any other
+# line, such as a "Warning!" of the jailer on stdout, makes it not valid,
+# and so does a last line with no newline: the probe writes whole lines,
+# so a part line means its output was cut.
+check_report() {
+	if [ ! -f "$1" ]; then
+		echo "vm.sh: no report file $1"
+		return 1
+	fi
+	# $(...) drops a trailing newline, so this is empty only when the
+	# file is empty or ends with one.
+	if [ -n "$(tail -c 1 "$1")" ]; then
+		echo "vm.sh: the last line of the report has no newline"
+		return 1
+	fi
+	awk -v checks="$probe_checks" '
+	function bad_line(why) {
+		printf "vm.sh: report line %d: %s: %s\n", NR, why, $0
+		bad = 1
+	}
+	BEGIN {
+		n = split(checks, c, " ")
+		for (i = 1; i <= n; i++) known[c[i]] = 1
+	}
+	NR == 1 {
+		if ($0 !~ /^escape-probe: uid=[0-9]+ gid=[0-9]+ threads=[0-9]+ seccomp=[0-9]+ kernel=[!-~]+$/) bad_line("not the header")
+		next
+	}
+	summary {
+		bad_line("a line after the summary")
+		next
+	}
+	/^escape-probe: (0|[1-9][0-9]*) ok, (0|[1-9][0-9]*) FAIL, (0|[1-9][0-9]*) skip$/ {
+		summary = 1
+		s_ok = $2
+		s_fail = $4
+		s_skip = $6
+		next
+	}
+	/^(ok|FAIL|skip) [A-Z][0-9]+ [^:]+: [ -~]*[!-~]$/ {
+		if (!($2 in known)) bad_line("no check of that name")
+		else if ($2 in seen) bad_line("a second line for the check")
+		else {
+			seen[$2] = 1
+			count[$1]++
+		}
+		next
+	}
+	{ bad_line("not a line of the report") }
+	END {
+		if (NR == 0) {
+			print "vm.sh: the report is empty"
+			exit 1
+		}
+		if (!summary) {
+			print "vm.sh: the report has no summary"
+			bad = 1
+		} else if (s_ok != count["ok"] + 0 || s_fail != count["FAIL"] + 0 || s_skip != count["skip"] + 0) {
+			printf "vm.sh: the summary says %d ok, %d FAIL, %d skip, but the lines are %d, %d, %d\n", s_ok, s_fail, s_skip, count["ok"], count["FAIL"], count["skip"]
+			bad = 1
+		}
+		for (i = 1; i <= n; i++)
+			if (!(c[i] in seen)) {
+				printf "vm.sh: the report has no line for %s\n", c[i]
+				bad = 1
+			}
+		if (count["skip"] > 0) {
+			print "vm.sh: the report has skip lines, and no skip is allowed"
+			bad = 1
+		}
+		exit bad
+	}' "$1"
+}
+
+# probe_signal: the trap of probe for INT, TERM and HUP. die runs clean,
+# which kills the run through cgroup.kill, and probe_restore, and exits 1.
+probe_signal() {
+	trap - INT TERM HUP
+	die "$id: the probe was stopped by a signal"
+}
+
+# probe [--weaken NAME]: runs the escape probe in the jail of start under
+# the jailer, with start's flags (ADR 0015) but its own memory.max, and
+# checks its report (#270). The probe is the exec file, so the jailer
+# copies it to the jail as /firecracker. vm.sh also puts /suid there, a
+# root-owned setuid copy of the probe, for B10. A weakened run changes only
+# this run: the jail, the jailer's flags, or a sysctl, all put back after.
+probe() {
+	weaken=
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--weaken)
+			[ $# -ge 2 ] || usage
+			weaken=$2
+			shift 2
+			;;
+		*) usage ;;
+		esac
+	done
+	kind=
+	if [ -n "$weaken" ]; then
+		kind=$(weaken_kind "$weaken") || die "$id: no weakened run \"$weaken\""
+	fi
+	probe_bin=$tools/escape-probe/firecracker
+	if [ ! -x "$probe_bin" ]; then
+		die "no $probe_bin: copy the escape probe to a tmpfs and set JAIL_TOOLS to it (probe-test.sh does this in its section 0)"
+	fi
+	ready=1
+	root_sysctls || ready=
+	root_table || ready=
+	[ -n "$ready" ] || die "$id: the root namespace is not ready for a VM's network, so the probe does not run"
+	mkdir -p "$logs" || exit 1
+	# From here on, INT, TERM or HUP also cleans up and puts the Host
+	# back, as a failure does.
+	trap probe_signal INT TERM HUP
+	clean || die "$id: the cleanup failed, so the probe does not run"
+	undo=1
+	setup_cgroup || die "cannot make /var/run, $cgroups or $base/firecracker"
+	[ -f "$disk" ] || die "$id: no disk $disk"
+	[ -f "$kernel" ] || die "no guest kernel $kernel"
+	net_up
+	# shellcheck disable=SC2012 # BusyBox has no stat
+	size=$(ls -ln "$disk" | awk '{ print $5 }')
+	# shellcheck disable=SC2012 # BusyBox has no stat
+	exe=$(ls -ln "$probe_bin" | awk '{ print $5 }')
+	cpus=${VMSH_CPUS:-$(cat /sys/devices/system/cpu/online)}
+
+	# The run's folder, root's only: the stdin FIFO, the exit code, and
+	# the kernel file of kernel-rw.
+	pdir=/run/fenice-probe-$n
+	saved_paranoid=
+	saved_shmmni=
+	restore=1
+	rm -rf "$pdir" || die "$id: removing the old $pdir failed"
+	mkdir -m 0700 "$pdir" || die "$id: mkdir $pdir failed"
+
+	opts="size=${jail_mib}m,nr_inodes=$jail_inodes,mode=0700,nosuid"
+	kfile=$kernel
+	kro=ro
+	case $weaken in
+	tmpfs-nolimit) opts=mode=0700,nosuid ;;
+	suid) opts="size=${jail_mib}m,nr_inodes=$jail_inodes,mode=0700" ;;
+	kernel-rw)
+		kfile=$pdir/vmlinux
+		kro=
+		{ head -c 4096 /dev/zero >"$kfile" && chown "$uid:$uid" "$kfile" && chmod 0644 "$kfile"; } ||
+			die "$id: making $kfile failed"
+		;;
+	perf)
+		saved_paranoid=$(cat /proc/sys/kernel/perf_event_paranoid) || die "$id: reading kernel.perf_event_paranoid failed"
+		probe_set perf_event_paranoid 1
+		;;
+	shmmni0)
+		saved_shmmni=$(cat /proc/sys/kernel/shmmni) || die "$id: reading kernel.shmmni failed"
+		probe_set shmmni 0
+		;;
+	esac
+	jail_up "$opts" "$kfile" "$kro"
+	# chown before chmod: chown clears the setuid bit.
+	{ cp "$probe_bin" "$jail/root/suid" && chown 0:0 "$jail/root/suid" && chmod 04755 "$jail/root/suid"; } ||
+		die "$id: making $jail/root/suid failed"
+	case $weaken in
+	host-bind)
+		{ mkdir "$jail/root/etc" && mount --bind /etc "$jail/root/etc" &&
+			mount -o remount,bind,ro "$jail/root/etc"; } || die "$id: binding /etc into the jail failed"
+		;;
+	plant)
+		# The jailer opens its copy without O_TRUNC, so this tail stays.
+		{ head -c $((exe + 4096)) /dev/zero >"$jail/root/firecracker" && chmod 0755 "$jail/root/firecracker"; } ||
+			die "$id: planting $jail/root/firecracker failed"
+		;;
+	shared) mount --make-rshared "$jail" || die "$id: making the jail tmpfs shared failed" ;;
+	esac
+
+	juid=$uid
+	[ "$weaken" != uid0 ] || juid=0
+	set -- --id "$id" --exec-file "$probe_bin" --uid "$juid" --gid "$juid" \
+		--chroot-base-dir "$base" --netns "$netns" --cgroup-version 2 --parent-cgroup fenice/vms \
+		--cgroup "cpuset.cpus=$cpus" --cgroup "memory.max=$probe_mem" --cgroup "pids.max=$pids_max"
+	[ "$weaken" = no-fsize ] || set -- "$@" --resource-limit "fsize=$size"
+	set -- "$@" -- -uid "$uid" -gid "$uid" -fsize "$size" \
+		-tmpfs-size $((jail_mib * 1024 * 1024)) -tmpfs-inodes "$jail_inodes" -exe-size "$exe"
+	if [ "$kind" = wrap ]; then
+		set -- "$probe_bin" wrap "$weaken" -- "$JAILER" "$@"
+	else
+		set -- "$JAILER" "$@"
+	fi
+
+	probe_go "$@"
+	# clean kills anything left in the cgroup, so the pipes close, and
+	# wait returns.
+	undo=
+	clean || die "$id: the cleanup after the probe failed"
+	wait
+	restore=
+	probe_restore || die "$id: putting the Host back after the probe failed"
+	trap - INT TERM HUP
+
+	report=$logs/$id.probe.report
+	cat "$report"
+	valid=1
+	check_report "$report" || valid=
+	fails=$(grep -c '^FAIL ' "$report")
+	echo "vm.sh: probe $id exit $code"
+	if [ -n "$valid" ] && [ "$code" = 0 ] && [ "$fails" = 0 ]; then
+		exit 0
+	fi
+	if [ -n "$valid" ] && [ "$code" = 10 ] && [ "$fails" != 0 ]; then
+		exit 10
+	fi
+	echo "vm.sh: $id: the probe run FAILED; its stderr ($logs/$id.probe.stderr):"
+	sed 's/^/  /' "$logs/$id.probe.stderr" 2>/dev/null
+	exit 1
 }
 
 # check_chain FILE: fails unless FILE is non-empty, names ssh.service, and
@@ -844,6 +1215,11 @@ if [ "$cmd" = net-init ]; then
 	net_init
 	exit 0
 fi
+if [ "$cmd" = check-report ]; then
+	[ $# -eq 1 ] || usage
+	check_report "$1" || exit 1
+	exit 0
+fi
 if [ "$cmd" = check-chain ]; then
 	[ $# -eq 1 ] || usage
 	check_chain "$1" || exit 1
@@ -856,6 +1232,18 @@ force=
 case $cmd in
 start) start "$@" ;;
 measure) measure "$@" ;;
+probe) probe "$@" ;;
+probe-run)
+	# Test only: probe_go as probe calls it, with no jail, cgroup or
+	# network, so run.sh can show that "go" reaches the command.
+	[ $# -ge 2 ] || usage
+	pdir=$1
+	shift
+	mkdir -p "$logs" || exit 1
+	probe_go "$@"
+	wait
+	echo "vm.sh: probe-run $id exit $code"
+	;;
 status) status ;;
 clean | stop)
 	for a; do

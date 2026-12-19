@@ -2,7 +2,7 @@
 # Builds the staging disk for the Host tests of the jail script (#225), of
 # the VMs' network (#315), of the ruleset (#316) and of boot timing (#162):
 # an ext4 file system image that holds vm.sh, lib.sh, host-test.sh,
-# net-test.sh, six tools built for linux/amd64 (fcapi, a client for
+# net-test.sh, probe-test.sh, seven tools built for linux/amd64 (fcapi, a client for
 # Firecracker's API, tests/jail/fcapi; nftgen, the nftables text of
 # internal/network, tests/jail/nftgen; tapframe, which writes a hostile
 # guest's frames into a tap, tests/jail/tapframe; netprobe, the guest agent,
@@ -10,7 +10,9 @@
 # times TCP port 22 accept and the SSH banner read, tests/jail/sshprobe; and
 # posture, which checks a jailed Firecracker's root, fds and core
 # scheduling cookie from the Host and tries its seccomp filters,
-# tests/jail/posture), Firecracker's seccomp filters in seccomp/ (#237), a
+# tests/jail/posture; and escapeprobe, which runs in the jail in place of
+# Firecracker and tries to get out of it, tests/jail/escapeprobe),
+# Firecracker's seccomp filters in seccomp/ (#237), a
 # copy of the Base image for VM 1 and for VM 2, 21 small placeholder disks
 # (VM 3 and VMs 21 to 40) and an empty logs folder.
 # Run it in the build machine; it prints the image's path. None of it is in
@@ -72,6 +74,7 @@
 #   mkdir -p /mnt/stage && mount -t ext4 -o nosuid,nodev,noexec /dev/sda /mnt/stage
 #   sh /mnt/stage/host-test.sh
 #   sh /mnt/stage/net-test.sh
+#   sh /mnt/stage/probe-test.sh
 # Afterwards, on the Proxmox host:
 #   qm stop <vm>; qm set <vm> --delete scsi1; qm disk unlink <vm> --idlist unused0 --force
 set -eu
@@ -92,7 +95,7 @@ bin=$repo/bin
 	echo "stage: no Base image $image: run make guest-image" >&2
 	exit 1
 }
-for t in fcapi nftgen tapframe netprobe sshprobe posture; do
+for t in fcapi nftgen tapframe netprobe sshprobe posture escapeprobe; do
 	[ -x "$bin/$t-linux-amd64" ] || {
 		echo "stage: no $bin/$t-linux-amd64: run make jail-tools on the Mac first" >&2
 		exit 1
@@ -109,10 +112,10 @@ tarball=${BR_CACHE:-$HOME/.cache/fenice}/dl/firecracker/firecracker-v$fcver-x86_
 }
 rm -rf "$out"
 mkdir -p "$tree/disks" "$tree/logs" "$tree/seccomp"
-cp "$src/vm.sh" "$src/lib.sh" "$src/host-test.sh" "$src/net-test.sh" "$tree/"
+cp "$src/vm.sh" "$src/lib.sh" "$src/host-test.sh" "$src/net-test.sh" "$src/probe-test.sh" "$tree/"
 # Built on the Mac by make jail-tools, with the project's Go and no cgo
 # (ADR 0004), so they are static and run on the Host as they are.
-for t in fcapi nftgen tapframe netprobe sshprobe posture; do
+for t in fcapi nftgen tapframe netprobe sshprobe posture escapeprobe; do
 	cp "$bin/$t-linux-amd64" "$tree/$t"
 done
 
