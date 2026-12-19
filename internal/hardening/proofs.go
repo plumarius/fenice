@@ -30,11 +30,13 @@ func NoProof(reason string) Exception { return Exception{reason} }
 var Proofs = []Proof{
 	{Name: "finit_module -> ENOSYS", Covers: []string{"CONFIG_MODULES"}},
 	{Name: "int 0x80 -> SIGSEGV", Covers: []string{"CONFIG_IA32_EMULATION"}},
+	{Name: "/proc/sys/vm/mmap_rnd_compat_bits -> ENOENT", Covers: []string{"CONFIG_X86_X32_ABI"}},
 	{Name: "syslog as non-root -> EPERM", Covers: []string{"kernel.dmesg_restrict", "CONFIG_SECURITY_DMESG_RESTRICT"}},
 	{Name: "kexec_load -> ENOSYS", Covers: []string{"CONFIG_KEXEC"}},
 	{Name: "kexec_file_load -> ENOSYS", Covers: []string{"CONFIG_KEXEC_FILE"}},
 	{Name: "io_uring_setup -> ENOSYS", Covers: []string{"CONFIG_IO_URING"}},
 	{Name: "bpf -> ENOSYS", Covers: []string{"CONFIG_BPF_SYSCALL"}},
+	{Name: "/proc/sys/net/core/bpf_jit_enable -> ENOENT", Covers: []string{"CONFIG_BPF_JIT"}},
 	{Name: "swapon -> ENOSYS", Covers: []string{"CONFIG_SWAP"}},
 	{Name: "call vsyscall page -> SIGSEGV", Covers: []string{"CONFIG_LEGACY_VSYSCALL_NONE"}},
 	{Name: "open char 1:1 (mem) -> ENXIO", Covers: []string{"CONFIG_DEVMEM"}},

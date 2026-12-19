@@ -77,6 +77,16 @@ var run = map[string]try{
 	// has (kernel/kprobes.c).
 	"/proc/sys/debug/kprobes-optimization -> ENOENT": {inInit,
 		tryGone("/proc/sys/debug/kprobes-optimization", "/proc/sys/kernel/panic")},
+	// The sysctl exists only with BPF_JIT (net/core/sysctl_net_core.c), and
+	// somaxconn exists always.
+	"/proc/sys/net/core/bpf_jit_enable -> ENOENT": {inInit,
+		tryGone("/proc/sys/net/core/bpf_jit_enable", "/proc/sys/net/core/somaxconn")},
+	// The sysctl exists only with COMPAT (mm/mmap.c), which X86_X32_ABI or
+	// IA32_EMULATION turns on, and mmap_rnd_bits exists always on x86-64.
+	// An x32 system call would prove less: it gives ENOSYS on the stock
+	// kernel too, which has X86_X32_ABI off.
+	"/proc/sys/vm/mmap_rnd_compat_bits -> ENOENT": {inInit,
+		tryGone("/proc/sys/vm/mmap_rnd_compat_bits", "/proc/sys/vm/mmap_rnd_bits")},
 	// The class of PC Card sockets, which pcmcia_core registers at boot, with
 	// or without a socket (drivers/pcmcia/cs.c).
 	"/sys/class/pcmcia_socket -> ENOENT": {inInit, tryGone("/sys/class/pcmcia_socket", "/sys/class/mem")},
