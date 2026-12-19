@@ -32,10 +32,7 @@ import (
 	"time"
 )
 
-const (
-	defaultCooldownDays = 7
-	maxCooldownDays     = 3650
-)
+const defaultCooldownDays = 7
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, time.Now())) }
 
@@ -69,10 +66,6 @@ func runWith(args []string, stdout, stderr io.Writer, now time.Time, transport h
 	}
 	if *format != "text" && *format != "markdown" {
 		_, _ = fmt.Fprintf(stderr, "checkdeps: -format must be text or markdown, not %q\n", *format)
-		return 2
-	}
-	if *cooldown > maxCooldownDays {
-		_, _ = fmt.Fprintf(stderr, "checkdeps: -cooldown must be at most %d days\n", maxCooldownDays)
 		return 2
 	}
 

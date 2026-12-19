@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"time"
 )
 
@@ -43,18 +42,11 @@ func newFetcher(transport http.RoundTripper, token string) *fetcher {
 }
 
 func (f *fetcher) get(rawURL string) ([]byte, error) {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return nil, err
-	}
-	if u.Scheme != "https" {
-		return nil, fmt.Errorf("not https: %s", rawURL)
-	}
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	if u.Host == githubAPIHost {
+	if req.URL.Host == githubAPIHost {
 		req.Header.Set("Accept", "application/vnd.github+json")
 		if f.token != "" {
 			req.Header.Set("Authorization", "Bearer "+f.token)

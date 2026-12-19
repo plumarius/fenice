@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -73,25 +72,16 @@ func (c *checker) judge(name, pinned string, rels []release) row {
 		}
 	}
 	if len(young) > 0 {
-		r.note = joinNote(r.note, "in cooldown: "+strings.Join(young, " "))
+		if r.note != "" {
+			r.note += "; "
+		}
+		r.note += "in cooldown: " + strings.Join(young, " ")
 	}
 	return r
 }
 
-// days rounds a duration down to whole days; a date in the future is 0.
-func days(d time.Duration) int {
-	if d < 0 {
-		return 0
-	}
-	return int(d / (24 * time.Hour))
-}
-
-func joinNote(a, b string) string {
-	if a == "" {
-		return b
-	}
-	return a + "; " + b
-}
+// days rounds a duration down to whole days.
+func days(d time.Duration) int { return int(d / (24 * time.Hour)) }
 
 // pin reads the first submatch of pattern from a file in the repository.
 func (c *checker) pin(path, pattern string) (string, error) {
@@ -169,7 +159,3 @@ func marker(rows []row) string {
 	}
 	return "<!-- checkdeps-behind: " + strings.Join(items, " ") + " -->"
 }
-
-func parseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339, s) }
-
-var errNoLongterm = errors.New("releases.json has no longterm entry")

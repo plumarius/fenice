@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"strings"
+	"time"
 )
 
 const firecrackerReleasesURL = "https://api.github.com/repos/firecracker-microvm/firecracker/releases?per_page=100"
@@ -13,7 +14,7 @@ const firecrackerReleasesURL = "https://api.github.com/repos/firecracker-microvm
 func (c *checker) firecracker() []row {
 	const name = "firecracker"
 	pinned, err := c.firecrackerPin()
-	if err != nil || !validVersion(pinned) {
+	if err != nil {
 		return []row{c.errorRow(name, "?", "pin not found in the repository", err)}
 	}
 	body, err := c.fetch.get(firecrackerReleasesURL)
@@ -45,7 +46,7 @@ func (c *checker) firecracker() []row {
 	}
 	var rels []release
 	for _, v := range newerVersions {
-		d, err := parseTime(dates[v])
+		d, err := time.Parse(time.RFC3339, dates[v])
 		if err != nil {
 			return []row{c.errorRow(name, pinned, "could not read api.github.com", err)}
 		}

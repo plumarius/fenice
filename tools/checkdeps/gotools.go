@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -20,10 +21,7 @@ var majorSuffix = regexp.MustCompile(`/v([0-9]+)$`)
 // Dependabot does not read the tool directive, so nothing else watches
 // these.
 func (c *checker) goTools() []row {
-	files, err := filepath.Glob(filepath.Join(c.repo, "tools/*/go.mod"))
-	if err != nil {
-		return []row{c.errorRow("tools", "?", "could not read the repository", err)}
-	}
+	files, _ := filepath.Glob(filepath.Join(c.repo, "tools/*/go.mod"))
 	var rows []row
 	for _, file := range files {
 		dir := filepath.Base(filepath.Dir(file))
@@ -66,9 +64,6 @@ func toolModules(file string) ([]module, error) {
 				best = req
 			}
 		}
-		if best.Path == "" {
-			return nil, errors.New("no require line for tool " + tool.Path)
-		}
 		if !seen[best.Path] {
 			seen[best.Path] = true
 			mods = append(mods, best)
@@ -78,9 +73,6 @@ func toolModules(file string) ([]module, error) {
 }
 
 func (c *checker) goModule(name, path, pinned string) []row {
-	if !validVersion(pinned) {
-		return []row{c.errorRow(name, "?", "pin is not a release version", nil)}
-	}
 	versions, err := c.proxyList(path)
 	if err != nil {
 		return []row{c.errorRow(name, pinned, "could not read proxy.golang.org", err)}
@@ -99,7 +91,7 @@ func (c *checker) goModule(name, path, pinned string) []row {
 		var rel release
 		if err == nil {
 			rel.version = v
-			rel.date, err = parseTime(info.Time)
+			rel.date, err = time.Parse(time.RFC3339, info.Time)
 		}
 		if err != nil {
 			return []row{c.errorRow(name, pinned, "could not read proxy.golang.org", err)}
@@ -138,7 +130,7 @@ func (c *checker) proxyList(path string) ([]string, error) {
 	}
 	var out []string
 	for _, v := range strings.Fields(string(body)) {
-		if validVersion(v) && strings.HasPrefix(v, "v") {
+		if validVersion(v) {
 			out = append(out, v)
 		}
 	}

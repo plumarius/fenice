@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -48,10 +49,7 @@ func (c *checker) kernel() []row {
 }
 
 func (c *checker) kernelPins() ([]string, error) {
-	files, err := filepath.Glob(filepath.Join(c.repo, "os/configs/*_defconfig"))
-	if err != nil {
-		return nil, err
-	}
+	files, _ := filepath.Glob(filepath.Join(c.repo, "os/configs/*_defconfig"))
 	seen := map[string]bool{}
 	for _, f := range files {
 		data, err := os.ReadFile(f)
@@ -71,9 +69,6 @@ func (c *checker) kernelPins() ([]string, error) {
 }
 
 func (c *checker) kernelBranch(name, pinned, branch string) row {
-	if !validVersion(pinned) {
-		return c.errorRow(name, "?", "pin not found in the repository", nil)
-	}
 	body, err := c.fetch.get("https://cdn.kernel.org/pub/linux/kernel/v" + firstNumbers(pinned, 1) + ".x/")
 	if err != nil {
 		return c.errorRow(name, pinned, "could not read cdn.kernel.org", err)
@@ -82,7 +77,7 @@ func (c *checker) kernelBranch(name, pinned, branch string) row {
 	var versions []string
 	for _, m := range kernelTarball.FindAllStringSubmatch(string(body), -1) {
 		v := m[1]
-		if !validVersion(v) || firstNumbers(v, 2) != branch {
+		if firstNumbers(v, 2) != branch {
 			continue
 		}
 		d, err := time.Parse("02-Jan-2006 15:04", m[2])
@@ -135,7 +130,7 @@ func (c *checker) kernelIndex() (maintained map[string]bool, newest string, err 
 		}
 	}
 	if newest == "" {
-		return nil, "", errNoLongterm
+		return nil, "", errors.New("releases.json has no longterm entry")
 	}
 	return maintained, newest, nil
 }

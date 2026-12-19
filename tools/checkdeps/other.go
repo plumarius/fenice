@@ -12,9 +12,8 @@ import (
 )
 
 const (
-	goDownloadsURL    = "https://go.dev/dl/?mode=json"
-	snapshotMaxAge    = 30 * 24 * time.Hour
-	snapshotMaxAgeDay = 30
+	goDownloadsURL  = "https://go.dev/dl/?mode=json"
+	snapshotMaxDays = 30
 )
 
 var ciGoVersion = regexp.MustCompile(`(?m)go-version:\s*([0-9][0-9.x]*)\s*$`)
@@ -84,11 +83,11 @@ func (c *checker) snapshot() row {
 	}
 	age := c.now.Sub(t)
 	status := statusOK
-	if age > snapshotMaxAge {
+	if age > snapshotMaxDays*24*time.Hour {
 		status = statusStale
 	}
 	return row{name: name, status: status, pinned: t.Format("2006-01-02"),
-		note: fmt.Sprintf("%d days old (limit %d)", days(age), snapshotMaxAgeDay)}
+		note: fmt.Sprintf("%d days old (limit %d)", days(age), snapshotMaxDays)}
 }
 
 func (c *checker) goPin() (string, error) { return c.pin("go.mod", `(?m)^go ([0-9.]+)\s*$`) }

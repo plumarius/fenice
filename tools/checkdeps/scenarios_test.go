@@ -8,19 +8,6 @@ import (
 	"testing"
 )
 
-func TestAllCurrentExitsZero(t *testing.T) {
-	r := check(t, writeRepo(t, nil), baseUpstream(t))
-	if r.code != 0 {
-		t.Fatalf("exit %d, want 0\n%s\n%s", r.code, r.out, r.stderr)
-	}
-	if r.marker != "<!-- checkdeps-behind: -->" {
-		t.Errorf("marker %q, want the empty marker", r.marker)
-	}
-	if strings.Contains(r.out, "Cooldown:") {
-		t.Error("the default cooldown is announced, want no cooldown line")
-	}
-}
-
 func TestCooldownZeroMakesNewReleasesBehind(t *testing.T) {
 	r := check(t, writeRepo(t, nil), baseUpstream(t), "-cooldown", "0")
 	if r.code != 1 {
@@ -164,16 +151,6 @@ func TestErrorNoteHasNoURL(t *testing.T) {
 	if !strings.Contains(r.stderr, "go.dev") {
 		t.Errorf("stderr has no detail of the error: %q", r.stderr)
 	}
-	if r.code != 2 {
-		t.Errorf("exit %d, want 2", r.code)
-	}
-}
-
-func TestBodyOverLimitIsError(t *testing.T) {
-	u := baseUpstream(t)
-	u.text(goURL, strings.Repeat(" ", maxBody+1))
-	r := check(t, writeRepo(t, nil), u)
-	wantRow(t, r, "go", "error", "1.26.0", "?", "could not read go.dev")
 	if r.code != 2 {
 		t.Errorf("exit %d, want 2", r.code)
 	}

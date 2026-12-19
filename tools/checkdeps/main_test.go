@@ -103,7 +103,7 @@ func check(t *testing.T, repo string, u *upstream, args ...string) result {
 		if strings.HasPrefix(line, "<!-- checkdeps-behind:") {
 			r.marker = line
 		}
-		if !strings.HasPrefix(line, "| ") || strings.HasPrefix(line, "| DEPENDENCY") {
+		if !strings.HasPrefix(line, "| ") || strings.HasPrefix(line, "| DEPENDENCY") || strings.HasPrefix(line, "| ---") {
 			continue
 		}
 		cells := strings.Split(strings.Trim(line, "| "), " | ")
@@ -136,46 +136,34 @@ func wantRow(t *testing.T, r result, name, status, pinned, target, note string) 
 	}
 }
 
-func TestFirecrackerNewerReleaseInCooldown(t *testing.T) {
+// TestAllCurrent runs the tool on the pins and the upstream answers of
+// 2026-12-19: newer releases exist, but all are still in the cooldown.
+func TestAllCurrent(t *testing.T) {
 	r := check(t, writeRepo(t, nil), baseUpstream(t))
+	if r.code != 0 {
+		t.Fatalf("exit %d, want 0\n%s\n%s", r.code, r.out, r.stderr)
+	}
 	wantRow(t, r, "firecracker", "ok", "1.18.0", "1.18.0", "in cooldown: 1.19.0 (2d)")
-}
-
-func TestKernelNewerReleasesInCooldown(t *testing.T) {
-	r := check(t, writeRepo(t, nil), baseUpstream(t))
 	wantRow(t, r, "linux 6.18", "ok", "6.18.67", "6.18.67", "in cooldown: 6.18.68 (5d) 6.18.69 (0d)")
 	wantRow(t, r, "linux newest longterm", "info", "", "", "6.18")
-	if _, ok := r.rows["linux 6.18 end of life"]; ok {
-		t.Error("6.18 is maintained, but an end of life row is printed")
-	}
-}
-
-func TestBuildrootCurrent(t *testing.T) {
-	r := check(t, writeRepo(t, nil), baseUpstream(t))
 	wantRow(t, r, "buildroot 2026.11.x", "ok", "2026.11", "2026.11", "")
 	wantRow(t, r, "buildroot newer series", "ok", "2026.11", "2026.11", "")
-}
-
-func TestGoToolCurrent(t *testing.T) {
-	r := check(t, writeRepo(t, nil), baseUpstream(t))
 	wantRow(t, r, "tools/buf: github.com/bufbuild/buf", "ok", "v1.76.0", "v1.76.0", "")
-	for name := range r.rows {
-		if strings.Contains(name, "cobra") {
-			t.Errorf("row %q: cobra is required but is not a tool", name)
-		}
+	wantRow(t, r, "go", "info", "1.26.0", "", "newest Go 1.27.5; CI uses 1.27.x")
+	wantRow(t, r, "debian snapshot", "ok", "2026-12-15", "", "4 days old (limit 30)")
+	if len(r.rows) != 8 {
+		t.Errorf("%d rows, want 8 (cobra is required but is not a tool; 6.18 is maintained):\n%s", len(r.rows), r.out)
+	}
+	if r.marker != "<!-- checkdeps-behind: -->" {
+		t.Errorf("marker %q, want the empty marker", r.marker)
+	}
+	if strings.Contains(r.out, "Cooldown:") {
+		t.Error("the default cooldown is announced, want no cooldown line")
 	}
 }
 
-func TestGoVersionIsInfo(t *testing.T) {
-	r := check(t, writeRepo(t, nil), baseUpstream(t))
-	wantRow(t, r, "go", "info", "1.26.0", "", "newest Go 1.27.5; CI uses 1.27.x")
-}
-
-func TestDebianSnapshotAge(t *testing.T) {
-	r := check(t, writeRepo(t, nil), baseUpstream(t))
-	wantRow(t, r, "debian snapshot", "ok", "2026-12-15", "", "4 days old (limit 30)")
-
-	old := writeRepo(t, map[string]string{"guest/rootfs/debian/snapshot": "SNAPSHOT=20261110T000000Z\n"})
-	r = check(t, old, baseUpstream(t))
+func TestStaleSnapshot(t *testing.T) {
+	repo := writeRepo(t, map[string]string{"guest/rootfs/debian/snapshot": "SNAPSHOT=20261110T000000Z\n"})
+	r := check(t, repo, baseUpstream(t))
 	wantRow(t, r, "debian snapshot", "stale", "2026-11-10", "", "39 days old (limit 30)")
 }

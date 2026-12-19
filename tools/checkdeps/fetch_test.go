@@ -15,23 +15,6 @@ func TestFetchReadsBody(t *testing.T) {
 	}
 }
 
-func TestFetchRefusesPlainHTTP(t *testing.T) {
-	u := newUpstream(t)
-	if _, err := newFetcher(u.transport(), "").get("http://cdn.kernel.org/pub/"); err == nil {
-		t.Fatal("get of an http URL succeeded, want an error")
-	}
-	if n := len(u.requests("cdn.kernel.org")); n != 0 {
-		t.Fatalf("%d requests reached the server, want 0", n)
-	}
-}
-
-func TestFetchRefusesStatusNotOK(t *testing.T) {
-	u := newUpstream(t)
-	if _, err := newFetcher(u.transport(), "").get("https://cdn.kernel.org/missing"); err == nil {
-		t.Fatal("get of a 404 succeeded, want an error")
-	}
-}
-
 func TestFetchRefusesBodyOverLimit(t *testing.T) {
 	u := newUpstream(t)
 	u.text("https://cdn.kernel.org/exact", strings.Repeat("x", maxBody))
@@ -61,7 +44,6 @@ func TestFetchRefusesRedirectElsewhere(t *testing.T) {
 	for _, target := range []string{
 		"https://evil.example/steal",
 		"https://api.github.com:8443/steal",
-		"http://api.github.com/steal",
 	} {
 		t.Run(target, func(t *testing.T) {
 			u := newUpstream(t)

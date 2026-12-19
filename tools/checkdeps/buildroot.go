@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const (
@@ -23,7 +24,7 @@ var (
 func (c *checker) buildroot() []row {
 	const seriesName, newerName = "buildroot %s.x", "buildroot newer series"
 	pinned, err := c.buildrootPin()
-	if err != nil || !buildrootTag.MatchString(pinned) {
+	if err != nil {
 		return []row{c.errorRow("buildroot", "?", "pin not found in the repository", err)}
 	}
 	series := firstNumbers(pinned, 2)
@@ -79,7 +80,7 @@ func (c *checker) buildroot() []row {
 		if err != nil {
 			return fail("could not read api.github.com", err)
 		}
-		d, err := parseTime(commit.Commit.Committer.Date)
+		d, err := time.Parse(time.RFC3339, commit.Commit.Committer.Date)
 		if err != nil {
 			return fail("could not read api.github.com", err)
 		}
