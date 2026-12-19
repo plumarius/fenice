@@ -363,7 +363,7 @@ fenice/
   tests/                 # QEMU boot test, isolation test, update tests, API integration tests
   scripts/               # hooks/pre-push, check-commits, check-kernel-config, ...
   docs/
-    adr/  research/  agents/
+    adr/  research/  agents/  security/
   .github/
     workflows/  dependabot.yml  pull_request_template.md  ISSUE_TEMPLATE/
   .claude/skills/

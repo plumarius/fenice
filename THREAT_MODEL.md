@@ -63,13 +63,13 @@ A VM must not reach the Host, another VM, the Mac or the home network.
 | Unseen misuse of the network | nftables logs every new connection per VM; a pure-Go per-VM DNS forwarder (`feniced dns-worker`, zero-root pre-bound `:53` FDs, `CapEff=0`, no `dnsmasq`) logs every DNS lookup (decision 11, ADR 0013) | M2, M3 |
 | A bug in the resolver changes the network | Each VM's resolver (`feniced dns-worker`) runs in the VM namespace as its own uid (`200000 + n`, ADR 0015) with no capability (`CapEff=0`). Only `feniced` in the root namespace writes nftables; resolved addresses for allowlist VMs reach nftables only through `feniced` (ADR 0013) | M2, M3b |
 | The Host parses a file system a guest wrote, and a parser bug runs on the Host | The Host's pre-boot writes (`debugfs`) and `resize2fs` run only on fresh clones of Base images made by the build recipe, never on a disk a guest has used, and they run as the VM's uid with no capabilities. A captured VM disk is never a trusted Base image (#257, #125) | M4 |
-| Known kernel or Firecracker bugs | Pinned versions with hashes; kernel point releases on a schedule, with automated rebuilds | M2, M10 |
+| Known kernel or Firecracker bugs | Pinned versions with hashes; kernel point releases on a schedule, with automated rebuilds; triaged in `docs/security/advisories.md` | M2, M10 |
 
 What is left:
 
 - An escape bug in KVM or Firecracker together with a second bug that gets out of the jailer gives root on the Host, and with it every VM and every secret on the Host.
 - A compromised Firecracker can open any file in its own jail, and connect to an abstract Unix socket in its network namespace. Nothing may listen on one there (#134).
-- Outgoing traffic is open in v1 (decision 12), so a VM can send its own data anywhere. The connection log shows where; it does not stop it.
+- Outgoing traffic is open in v1 (decision 12), so a VM can send its own data anywhere. The connection log shows where; it does not stop it. Even with `egress: allowlist` (M3b), allowing a broad multi-tenant domain such as `github.com` does not stop exfiltration (for example, pushing to a repository the attacker controls).
 - A guest can avoid the DNS log (by using another resolver); it cannot avoid the connection log.
 - All VMs share one nftables table in the root namespace (`table inet fenice`): a mistake in a shared chain (such as `antispoof` or `forward`) reaches every VM (ADR 0013).
 - Allowlist VMs depend on `feniced` to learn new addresses from DNS: while `feniced` is down, already-allowed addresses keep working until they expire, but no new resolved address enters the VM's nftables set (ADR 0013).
@@ -92,6 +92,7 @@ that trusts the VM lets the VM reach the Mac.
 What is left:
 
 - The route to the VMs stays on the Mac's Wi-Fi service away from home (question 7). The pinned host keys stop a login, but a connection attempt still goes out on the other network.
+- A branch pushed by a VM and later checked out on the Mac can carry files that execute code on the Mac: git hooks, `Makefile`, `package.json` scripts, `.vscode/tasks.json`, `.claude/settings.json` and `.github/workflows`. Isolation inside the VM does not make reviewing pushed branches optional.
 
 ## 3. The network versus `feniced`
 
@@ -235,6 +236,27 @@ What is left:
   can raise the bill.
 - **Flooding.** Anyone can flood the Host's address; the provider's DDoS
   handling is the only defense.
+
+## 9. Security-critical code
+
+A bug in any component below can break a boundary in sections 1 to 8. Changes
+to these paths require extra review and, where applicable, fuzzing or a boot
+**Proof** (ADR 0011, ADR 0012). Planned paths name the milestone that introduces
+them.
+
+| Boundary | Code or package | Why it is critical |
+|---|---|---|
+| VM vs. Host kernel | Host Linux kernel (`KVM`, `virtio`/TAP, IPv4 stack, `nf_tables`, `conntrack`, `NAT`) and `os/kernel/rules.txt` | Runs directly on guest exits and guest packets; a memory-corruption bug gives Host kernel execution, and a crash bug reboots the Host |
+| VM vs. Host user space | Firecracker and the jailer (`os/package/firecracker`, ADR 0002, ADR 0015), `internal/driver/firecracker` (M3) | Enforces the small MMIO device model, per-VM uid, chroot tmpfs, cgroup v2, core scheduling and seccomp filters |
+| VM vs. LAN and other VMs | `internal/network` (nftables templates and renderer, ADR 0013, ADR 0024), `feniced dns-worker` (M2, M3) | Enforces per-VM `/30` isolation, anti-spoofing, IPv6 drop, conntrack caps and DNS allowlist forwarding; a mistake in the shared root table reaches every VM |
+| Untrusted guest output parsed on the Host | `feniced` serial console reader, Firecracker API client (`#446`), NFLOG/DNS log readers (M3) | Parses bytes controlled by a hostile VM or a compromised Firecracker process as root |
+| Host boot and hardening | `cmd/fenice-init`, `internal/boot` (mount, `switch_root`, DHCP parser, SNTP, `FENICE-META`), `internal/hardening` (boot Proofs) | Runs as PID 1 before any isolation exists; parses untrusted LAN DHCP/SNTP replies and proves every kernel hardening item on boot |
+| Host control plane and storage | `feniced` TLS 1.3 pin check (`VerifyConnection`, ADR 0006, ADR 0020), `internal/api/server` auth and per-method role checks (M3, M11), data partition unlock (M7, ADR 0019), `fenice-backup` UID 65520 sandbox (M6) | Authenticates the Mac, enforces scoped client keys, unlocks VM disks and handles backup secrets |
+| Host updates and release chain | Host update verification and `BootNext` rollback (M7, ADR 0022), `scripts/check-kernel-config`, `scripts/check-rootfs`, `.github/workflows/*`, `os/patches/*` hashes, `guest/rootfs/debian/*` | Prevents an unsigned image, a shell, a dropped kernel hardening option or an unverified download from reaching the Host |
+| Mac-side clients | `internal/cli` writers for `~/.ssh/config.d/fenice` (M4), `fenice proxy` (M4, ADR 0020), `fenice cp` pure-Go `archive/tar` + `os.OpenRoot` extractor (M11), `fenice bugreport` allowlist and privacy verifier (M4, ADR 0023), plus the Mac terminal and `code-server` browser setup (§2) | A bug here lets a hostile VM write files on the Mac, hijack SSH options, exfiltrate secrets or execute code outside the VM |
+
+Tracked advisories for upstream components in this table live in
+`docs/security/advisories.md`.
 
 ## Unknowns
 
