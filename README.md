@@ -1,4 +1,9 @@
-# fenice
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo/fenice-logo-dark.svg">
+    <img alt="fenice: One project, one VM." src="docs/assets/logo/fenice-logo.svg" width="320">
+  </picture>
+</p>
 
 fenice is a small host OS that turns a dedicated machine into a hands-off
 appliance for running isolated
