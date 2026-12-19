@@ -110,7 +110,10 @@ func parseSNTPReply(b []byte, t1, t4 time.Time, floor time.Time) (sntpSample, er
 	case t3.Before(floor):
 		return sntpSample{}, fmt.Errorf("the server's time %v is before the floor", t3.UTC())
 	}
-	return sntpSample{offset: (t2.Sub(t1) + t3.Sub(t4)) / 2}, nil
+	// Each half is halved before the sum: t1 and t4 come from our clock,
+	// which may be far past the floor, and the sum of two Subs of over 146
+	// years each would overflow a Duration. Halving first loses at most 1 ns.
+	return sntpSample{offset: t2.Sub(t1)/2 + t3.Sub(t4)/2}, nil
 }
 
 // fromNTP converts an NTP timestamp (seconds since 1900, and a fraction)
