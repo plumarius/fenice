@@ -298,8 +298,10 @@ func judgeSpectreV1(data []byte) error {
 	return nil
 }
 
-// judgeMemAutoInit reads the kernel log and wants "heap alloc:on, heap
-// free:on" in its "mem auto-init: stack:" line.
+// judgeMemAutoInit reads the kernel log and wants "stack:all(zero), heap
+// alloc:on, heap free:on" in its "mem auto-init: " line. The kernel writes
+// the stack part from the config it was built with (report_meminit() in
+// mm/mm_init.c, 6.18.67), and the heap parts from the state of this boot.
 func judgeMemAutoInit(log []byte) error {
 	const prefix = "mem auto-init: stack:"
 	for line := range strings.Lines(string(log)) {
@@ -307,10 +309,9 @@ func judgeMemAutoInit(log []byte) error {
 		if !ok {
 			continue
 		}
-		_, heap, _ := strings.Cut(after, ", ")
-		heap = strings.TrimSpace(heap)
-		if heap != "heap alloc:on, heap free:on" {
-			return errors.New("got " + heap)
+		got := "stack:" + strings.TrimSpace(after)
+		if got != "stack:all(zero), heap alloc:on, heap free:on" {
+			return errors.New("got " + got)
 		}
 		return nil
 	}

@@ -59,13 +59,13 @@ var run = map[string]try{
 	"madvise MADV_MERGEABLE -> EINVAL": {asRoot, tryMadviseMergeable},
 	// class msr and cpuid are the drivers of /dev/cpu/*/msr and cpuid; mem
 	// (/dev/null and others) is always there.
-	"/sys/class/msr -> ENOENT":                                {inInit, tryGone("/sys/class/msr", "/sys/class/mem")},
-	"/sys/class/cpuid -> ENOENT":                              {inInit, tryGone("/sys/class/cpuid", "/sys/class/mem")},
-	"/proc/filesystems lists no binfmt_misc":                  {inInit, tryFilesystems("binfmt_misc")},
-	"/sys/class/net/sit0 -> ENOENT":                           {inInit, tryGone("/sys/class/net/sit0", "/sys/class/net/lo")},
-	"/proc/sys/kernel/core_pattern -> ENOENT":                 {inInit, tryGone("/proc/sys/kernel/core_pattern", "/proc/sys/kernel/panic")},
-	"write through /proc/self/mem to a read-only page -> EIO": {asRoot, tryProcMemForce},
-	"kernel log says heap alloc:on, heap free:on":             {inInit, tryMemAutoInit},
+	"/sys/class/msr -> ENOENT":                                     {inInit, tryGone("/sys/class/msr", "/sys/class/mem")},
+	"/sys/class/cpuid -> ENOENT":                                   {inInit, tryGone("/sys/class/cpuid", "/sys/class/mem")},
+	"/proc/filesystems lists no binfmt_misc":                       {inInit, tryFilesystems("binfmt_misc")},
+	"/sys/class/net/sit0 -> ENOENT":                                {inInit, tryGone("/sys/class/net/sit0", "/sys/class/net/lo")},
+	"/proc/sys/kernel/core_pattern -> ENOENT":                      {inInit, tryGone("/proc/sys/kernel/core_pattern", "/proc/sys/kernel/panic")},
+	"write through /proc/self/mem to a read-only page -> EIO":      {asRoot, tryProcMemForce},
+	"kernel log says stack:all(zero), heap alloc:on, heap free:on": {inInit, tryMemAutoInit},
 	// KFENCE shows 0 when it is off, also after a warning turned it off.
 	"KFENCE sample_interval as root is 100": {asRoot, tryParam("/sys/module/kfence/parameters/sample_interval", "100")},
 	"page_alloc shuffle as root is Y":       {asRoot, tryParam("/sys/module/page_alloc/parameters/shuffle", "Y")},
