@@ -46,6 +46,15 @@ The `flag` package already exits 2 on a bad flag. `make lint` (forbidigo)
 rejects `log.Fatal` and `log.Printf` here too, so return an error to `run`
 instead.
 
+`go run` and `make` do not pass the exit status on: `go run` turns 2
+into 1, and `make` turns any failure into 2. A workflow that acts on the
+status builds the tool and runs the binary:
+
+```sh
+go build -o "$RUNNER_TEMP/checkdeps" ./tools/checkdeps
+"$RUNNER_TEMP/checkdeps" || status=$?
+```
+
 ## It reads; its caller writes
 
 A tool that reads from GitHub or another upstream only reads. When its
