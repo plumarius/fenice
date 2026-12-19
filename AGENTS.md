@@ -22,6 +22,10 @@ Every change, also one a subagent makes, gets its own worktree and branch from t
 
 Log only through `internal/oplog`, with typed fields and no secrets, names or addresses in the text; `make lint` rejects `log.Printf` and the `slog` defaults. See `docs/agents/logging.md` before you add a log line.
 
+### Go tools
+
+Write what would have been a shell script as a Go program in `tools/<name>`. See `docs/agents/go-tools.md` before you add a script, a check or a helper that make or a workflow runs.
+
 ### Long commands
 
 Run `make os`, `make test`, `make test-vm` and anything that waits on CI in the background, and go on with other work: the harness wakes you when the command ends. After the maintainer says "merge", run `gh pr merge <n> --auto --squash` at once; GitHub merges when the required checks pass.
