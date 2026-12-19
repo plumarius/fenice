@@ -85,10 +85,18 @@ func KeepUplink(say func(string), addressed func(ifname string)) {
 // uplink is the interface that carries the Host's traffic, with what keeps
 // its lease.
 type uplink struct {
-	rt     *rtnl
+	rt     addrRoutes
 	ifi    net.Interface
 	client *dhcpClient
 	say    func(string)
+}
+
+// addrRoutes is the part of rtnl that apply and keep use. Tests put a fake
+// in its place, to make a netlink call fail.
+type addrRoutes interface {
+	addAddr(index int, p netip.Prefix) error
+	delAddr(index int, p netip.Prefix) error
+	addDefaultRoute(index int, gw netip.Addr) error
 }
 
 // readUplinkPattern reads the first line that is not empty and not a
@@ -189,8 +197,11 @@ func (u *uplink) acquire() (Lease, time.Time) {
 
 // keep renews the lease from half its time on. After a failure it tries
 // again when half of the time left has passed, but at least a minute later
-// (RFC 2131 section 4.4.5). It returns after a NAK or when the lease ends,
-// with the address removed.
+// (RFC 2131 section 4.4.5). It returns after a NAK, when the lease ends, or
+// when a renewed lease cannot be applied, with the address removed. The
+// caller then gets a new lease at once: a renewal that is not applied must
+// not leave the uplink without an address or route until half of the new
+// lease.
 func (u *uplink) keep(lease Lease, start time.Time) {
 	for {
 		end := start.Add(lease.Duration)
@@ -204,7 +215,11 @@ func (u *uplink) keep(lease Lease, start time.Time) {
 					_ = u.rt.delAddr(u.ifi.Index, lease.Addr) // apply adds the new one
 				}
 				if err := u.apply(renewed); err != nil {
-					u.say("error: uplink: " + err.Error())
+					// apply may have failed before it added the address,
+					// so an error here says nothing new.
+					_ = u.rt.delAddr(u.ifi.Index, renewed.Addr)
+					u.say("error: uplink: " + err.Error() + "; getting a new lease")
+					return
 				}
 				lease, start = renewed, sent
 				break
