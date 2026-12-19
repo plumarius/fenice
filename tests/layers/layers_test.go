@@ -73,6 +73,18 @@ func TestCheck(t *testing.T) {
 			change: func(g Graph) { g["tests/isolation"] = []string{"internal/core", "internal/cli"} },
 		},
 		{
+			name:   "Go tool imports anything",
+			change: func(g Graph) { g["tools/checkdeps"] = []string{"internal/core", "internal/cli"} },
+		},
+		{
+			name: "package imports a Go tool",
+			change: func(g Graph) {
+				g["internal/core"] = []string{"tools/checkdeps"}
+				g["tools/checkdeps"] = nil
+			},
+			want: []Violation{{"internal/core", "tools/checkdeps", ruleHarness}},
+		},
+		{
 			name: "package imports a test harness",
 			change: func(g Graph) {
 				g["internal/core"] = []string{"tests/isolation"}

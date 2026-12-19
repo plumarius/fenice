@@ -1,0 +1,8 @@
+[
+{"name": "settings-v1", "commit": {"sha": "d48a8beb39275a479185ab9b3232cd15dcfb87ab"}},
+{"name": "gcc3_legacy", "commit": {"sha": "961229caf56a6a3e3bc9fd58805d8e83dd6a84ae"}},
+{"name": "2026.11", "commit": {"sha": "fdd5941e9753447802dc5fdcd67da3fc31f86659"}},
+{"name": "2026.11-rc3", "commit": {"sha": "cede3c30a6b8aef7fa0eef2a7fee3fb459c921d4"}},
+{"name": "2026.08.3", "commit": {"sha": "28a9639599778b052b72ac15045f42f96d917743"}},
+{"name": "2026.08", "commit": {"sha": "d5180309b1b66ef3b8eaccca70ad69be8e0729a1"}}
+]
