@@ -24,7 +24,7 @@ export CGO_ENABLED := 0
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh) \
                  $(filter-out %/snapshot,$(wildcard guest/rootfs/debian/*)) \
-                 tests/jail/vm.sh tests/jail/lib.sh tests/jail/host-test.sh tests/jail/net-test.sh tests/jail/stage
+                 tests/jail/vm.sh tests/jail/lib.sh tests/jail/host-test.sh tests/jail/net-test.sh tests/jail/probe-test.sh tests/jail/stage
 
 # Host OS image. BOARD names a defconfig in os/configs (qemu-test ->
 # qemu_test_defconfig). DEBUG=1 makes a debug build instead: the board's
@@ -124,8 +124,9 @@ agent:
 # Firecracker API client; nftgen, the nftables text of internal/network;
 # tapframe, the stand-in for a hostile guest's frames; netprobe, the guest
 # agent and probes of net-test.sh; sshprobe, which times TCP port 22
-# accept and the SSH banner read; and posture, which checks a jailed
-# Firecracker from the Host and tries its seccomp filters.
+# accept and the SSH banner read; posture, which checks a jailed
+# Firecracker from the Host and tries its seccomp filters; and escapeprobe,
+# which runs in the jail in place of Firecracker and tries to get out.
 jail-tools:
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/fcapi-linux-amd64 ./tests/jail/fcapi
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/nftgen-linux-amd64 ./tests/jail/nftgen
@@ -133,6 +134,7 @@ jail-tools:
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/netprobe-linux-amd64 ./tests/jail/netprobe
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/sshprobe-linux-amd64 ./tests/jail/sshprobe
 	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/posture-linux-amd64 ./tests/jail/posture
+	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/escapeprobe-linux-amd64 ./tests/jail/escapeprobe
 
 generate:
 	$(BUF) generate

@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# The helpers that host-test.sh and net-test.sh share. Each script sets
+# The helpers that host-test.sh, net-test.sh and probe-test.sh share. Each script sets
 # "here" to its own folder and then reads this file with ".": the staging
 # disk is mounted noexec, and "." only reads.
 # shellcheck disable=SC2034 # the variables are the callers'
@@ -116,12 +116,17 @@ ssh_open() {
 
 # tools_up: copies the tools to their own tmpfs, nosuid and nodev, and
 # runs them from there: the staging disk is mounted noexec. vm.sh runs
-# fcapi, nftgen and sshprobe from there too ($JAIL_TOOLS, by default this
-# folder).
+# fcapi, nftgen, sshprobe and the escape probe from there too
+# ($JAIL_TOOLS, by default this folder). The escape probe gets a folder of
+# its own and the name firecracker: the jailer copies its exec file into
+# the jail under the file's name, and makes the jail in a folder of that
+# name.
 tools_up() {
 	mkdir -p "$bin" && mount -t tmpfs -o size=48m,mode=0700,nosuid,nodev fenice-test "$bin" &&
 		for t in fcapi nftgen tapframe netprobe sshprobe posture; do
 			cp "$here/$t" "$bin/" && chmod 0700 "$bin/$t" || return 1
-		done
+		done &&
+		mkdir -m 0700 "$bin/escape-probe" && cp "$here/escapeprobe" "$bin/escape-probe/firecracker" &&
+		chmod 0700 "$bin/escape-probe/firecracker"
 }
 tools_down() { umount "$bin" && rmdir "$bin"; }
