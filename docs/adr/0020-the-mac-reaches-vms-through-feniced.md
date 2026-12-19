@@ -25,11 +25,17 @@ address there reaches whatever answers.
     ProxyCommand /usr/local/bin/fenice proxy fowl 22
   ```
 
+  This is a sketch. The real block also pins the host key file, turns off
+  the agent, X11 and every forward, and offers only the VM's key (#298;
+  `docs/research/ssh-client-hostile-guest.md`, section 11.1).
+
   `ssh`, `scp` and `rsync` work through it. Remote editors whose client
   trusts the VM, such as VS Code Remote SSH, are not supported (PLAN.md
   decision 13); editing happens inside the VM, in a terminal or in
-  code-server in the browser. A web server in a VM is reached with
-  `ssh -L 3000:localhost:3000 fowl`.
+  code-server in the browser. The block clears every forward, also
+  one given on the command line, so a web server in a VM is reached only
+  through a forward that `fenice` opens on purpose, such as `fenice code`
+  (#300).
 - **The same path at home and in the cloud.** There is no route on the
   Mac anywhere, so question 7 goes away, and the VM prefixes (ADR 0017)
   never collide with a network the Mac is on.
