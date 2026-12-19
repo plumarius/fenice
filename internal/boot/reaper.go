@@ -3,6 +3,7 @@
 package boot
 
 import (
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -87,14 +88,16 @@ func (r *Reaper) Run(cmd *exec.Cmd, timeout time.Duration) (ChildEnd, error) {
 
 // Reap collects every child that has exited. A child from Start gets its
 // status on its channel; any other child, such as an orphan, is dropped.
-func (r *Reaper) Reap() {
+// It says whether a child is still running: since every orphan becomes a
+// child of PID 1, in PID 1 false means that no other process is left.
+func (r *Reaper) Reap() (running bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for {
 		var ws syscall.WaitStatus
 		pid, err := syscall.Wait4(-1, &ws, syscall.WNOHANG, nil)
 		if pid <= 0 || err != nil { // 0: none has exited; ECHILD: no children
-			return
+			return !errors.Is(err, syscall.ECHILD)
 		}
 		if w, ok := r.waiting[pid]; ok {
 			delete(r.waiting, pid)
@@ -129,12 +132,12 @@ func CatchSignals() *Signals {
 	return s
 }
 
-// ReapForever never returns. It reaps on every SIGCHLD and every reapEvery,
-// and drops every other signal, such as the runtime's SIGURG. A SIGINT gets
-// a line from say first: with kernel.ctrl-alt-del=0 the kernel sends it on
-// Ctrl-Alt-Del, and the line shows a person at the keyboard that the key
-// arrived. Go cannot tell it from a kill -INT 1. Later issues give SIGTERM
-// and SIGINT a shutdown.
+// ReapForever never returns. It reaps on every SIGCHLD and every reapEvery.
+// SIGTERM and the power button's signal start a shutdown, which powers the
+// Host off. Every other signal is dropped, such as the runtime's SIGURG. A
+// SIGINT gets a line from say first: with kernel.ctrl-alt-del=0 the kernel
+// sends it on Ctrl-Alt-Del, and the line shows a person at the keyboard that
+// the key arrived. Go cannot tell it from a kill -INT 1.
 func (s *Signals) ReapForever(r *Reaper, say func(string)) {
 	tick := time.NewTicker(reapEvery)
 	for {
@@ -144,9 +147,42 @@ func (s *Signals) ReapForever(r *Reaper, say func(string)) {
 		case <-tick.C:
 			r.Reap()
 		case sig := <-s.other:
-			if sig == syscall.SIGINT {
+			switch {
+			case startsShutdown(sig):
+				s.shutdownSteps(r).shutdown(sig.(syscall.Signal), say)
+			case sig == syscall.SIGINT:
 				say("SIGINT (Ctrl-Alt-Del?) ignored")
 			}
+		}
+	}
+}
+
+// shutdownSteps gives the real system calls of a shutdown.
+func (s *Signals) shutdownSteps(r *Reaper) shutdownSteps {
+	return shutdownSteps{
+		// kill(-1) reaches every process but PID 1 and the kernel threads.
+		kill: func(sig syscall.Signal) error { return syscall.Kill(-1, sig) },
+		wait: func(limit time.Duration) { s.reapUntilNone(r, limit) },
+		sync: syscall.Sync,
+		// fenice-init mounts nothing on disk yet. FENICE-META is unmounted
+		// here once it is mounted (#398).
+		unmount: func() error { return nil },
+		reboot:  func() error { return syscall.Reboot(syscall.LINUX_REBOOT_CMD_POWER_OFF) },
+	}
+}
+
+// reapUntilNone reaps until no child is left or limit has passed. A short
+// tick is the safety net in case a SIGCHLD is lost.
+func (s *Signals) reapUntilNone(r *Reaper, limit time.Duration) {
+	deadline := time.After(limit)
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for r.Reap() {
+		select {
+		case <-s.chld:
+		case <-tick.C:
+		case <-deadline:
+			return
 		}
 	}
 }

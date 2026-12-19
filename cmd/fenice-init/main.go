@@ -11,7 +11,8 @@
 // with the argument "stage2". Stage 2 mounts the kernel file systems, writes
 // the hardening sysctls, tries what the hardening forbids (internal/
 // hardening), brings up the uplink with DHCP, starts SNTP once the uplink
-// has an address, and keeps running. When every check has a result, it
+// has an address, and keeps running until SIGTERM or the power button's
+// signal powers the Host off (internal/boot). When every check has a result, it
 // prints the health line, such as "fenice: HEALTHY root=tmpfs ...", or
 // "fenice: FAILED ..." with the checks that failed. Each line ends with the
 // time since the kernel started, such as "up=2.41s" (#156).
