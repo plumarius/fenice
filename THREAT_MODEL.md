@@ -89,17 +89,13 @@ that trusts the VM lets the VM reach the Mac.
 | The terminal acts on output that the VM controls | The terminal that runs `ssh` must not let that output write the clipboard (OSC 52) or run actions on the Mac. No terminal server runs inside VMs | Setup on the Mac |
 | A link printed by the VM leads somewhere else | The Claude `/login` flow prints a URL in the VM that you open on the Mac. A hostile VM can print any URL. Open only links whose address you checked | Your habit |
 
-What is left:
-
-- The route to the VMs stays on the Mac's Wi-Fi service away from home (question 7). The pinned host keys stop a login, but a connection attempt still goes out on the other network.
-
 ## 3. The network versus `feniced`
 
 `feniced` runs as root and listens on all addresses.
 
 | Threat | Control | When |
 |---|---|---|
-| Another device on the home network talks to `feniced` | nftables lets only the Mac's address reach its port | M3 |
+| Another device on the home network, or anyone on the internet, talks to `feniced` | One TCP port on every address; a client without the pinned key is refused in the TLS handshake, before any request; nftables limits new connections per source address (ADR 0020) | M3 |
 | Someone fakes the Mac's address, or sits in the middle | TLS 1.3 with pinned keys on both sides, like SSH; no CA and nothing that expires (decision 19) | M3 |
 | Recorded traffic is decrypted later by a quantum computer | Go's default hybrid post-quantum key exchange (`X25519MLKEM768`) stays on, and a test checks it (decision 19) | M3 |
 | A quantum computer forges the pinned key | ML-DSA keys, or Ed25519 replaced by ML-DSA before 2030, when NIST deprecates EdDSA (decision 19) | M3 |
