@@ -33,7 +33,7 @@ const (
 	ruleLeaf    = "internal/model, internal/keys, internal/version, internal/vmnet, internal/oplog and internal/api/gen import no other package of the module"
 	ruleGen     = "only internal/api/server, internal/api/client and internal/cli may import internal/api/gen"
 	ruleNoLayer = "is in no layer; add it to the rules in PLAN.md section 6 and in this package"
-	ruleHarness = "no package may import a test harness under tests/"
+	ruleHarness = "no package may import a test harness under tests/ or a Go tool under tools/"
 	ruleCLI     = "the CLI must not contain this package"
 	ruleAgent   = "the host agent must not contain this package"
 )
@@ -186,8 +186,9 @@ func reach(g Graph, start string) []string {
 	return out
 }
 
-// isHarness reports whether pkg is a test harness under tests/. Harnesses are
-// in no layer and may import anything; no other package may import them.
+// isHarness reports whether pkg is a test harness under tests/ or a Go tool
+// under tools/ (docs/agents/go-tools.md). They are in no layer and may
+// import anything; no other package may import them.
 func isHarness(pkg string) bool {
-	return pkg == "tests" || strings.HasPrefix(pkg, "tests/")
+	return pkg == "tests" || strings.HasPrefix(pkg, "tests/") || strings.HasPrefix(pkg, "tools/")
 }

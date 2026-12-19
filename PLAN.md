@@ -422,8 +422,8 @@ fenice/
   - A package belongs to the layer of its nearest named parent:
     `internal/driver/firecracker` is in the layer of `internal/driver`.
   - `api/gen` imports no other package of the module either.
-  - Test harnesses under `tests/` are in no layer and may import anything;
-    no other package may import them. Imports made only by `_test.go` files
+  - Test harnesses under `tests/` and Go tools under `tools/` are in no
+    layer and may import anything; no other package may import them. Imports made only by `_test.go` files
     are not checked.
   - The test lives in `tests/layers/`. A new package must be added both to
     the lines above and to `tests/layers/layers.go`.

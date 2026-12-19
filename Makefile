@@ -19,7 +19,7 @@ LINT     = $(shell go tool -n -modfile=tools/golangci-lint/go.mod golangci-lint)
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check check-linux lint generate os toolchain toolchain-hash kernel-config kernel-metrics kernel-metrics-compare guest-kernel-config test test-vm build-machine guest-image jail-tools
+.PHONY: cli agent check check-deps check-linux lint generate os toolchain toolchain-hash kernel-config kernel-metrics kernel-metrics-compare guest-kernel-config test test-vm build-machine guest-image jail-tools
 
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh) \
@@ -165,6 +165,13 @@ check:
 # the code that only Linux files use looks unused. No Go file is macOS only.
 lint:
 	GOOS=linux GOARCH=amd64 $(LINT) run ./...
+
+# Compares the dependency pins (Firecracker, the kernel, Buildroot, the Go
+# tool modules, the Debian snapshot) with upstream (tools/checkdeps, #479).
+# It reads the network, so it is not part of make check; a weekly workflow
+# runs it (#480).
+check-deps:
+	go run ./tools/checkdeps
 
 # The Go tests on a Linux VM with a stock Ubuntu kernel, also the ones that
 # need root, as CI runs them (scripts/check-linux). Runs on the Mac, and

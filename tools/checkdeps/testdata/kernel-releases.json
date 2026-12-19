@@ -1,0 +1,49 @@
+{
+  "releases": [
+    {
+      "moniker": "mainline",
+      "version": "7.4-rc7",
+      "iseol": false
+    },
+    {
+      "moniker": "stable",
+      "version": "7.3.10",
+      "iseol": false
+    },
+    {
+      "moniker": "longterm",
+      "version": "6.18.69",
+      "iseol": false
+    },
+    {
+      "moniker": "longterm",
+      "version": "6.12.123",
+      "iseol": false
+    },
+    {
+      "moniker": "longterm",
+      "version": "6.6.166",
+      "iseol": false
+    },
+    {
+      "moniker": "longterm",
+      "version": "6.1.196",
+      "iseol": false
+    },
+    {
+      "moniker": "longterm",
+      "version": "5.15.227",
+      "iseol": true
+    },
+    {
+      "moniker": "longterm",
+      "version": "5.10.276",
+      "iseol": true
+    },
+    {
+      "moniker": "linux-next",
+      "version": "next-20261218",
+      "iseol": false
+    }
+  ]
+}

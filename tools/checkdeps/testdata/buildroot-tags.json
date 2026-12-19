@@ -1,0 +1,602 @@
+[
+  {
+    "name": "settings-v1",
+    "commit": {
+      "sha": "d48a8beb39275a479185ab9b3232cd15dcfb87ab"
+    }
+  },
+  {
+    "name": "gcc3_legacy",
+    "commit": {
+      "sha": "961229caf56a6a3e3bc9fd58805d8e83dd6a84ae"
+    }
+  },
+  {
+    "name": "2026.11",
+    "commit": {
+      "sha": "fdd5941e9753447802dc5fdcd67da3fc31f86659"
+    }
+  },
+  {
+    "name": "2026.11-rc3",
+    "commit": {
+      "sha": "cede3c30a6b8aef7fa0eef2a7fee3fb459c921d4"
+    }
+  },
+  {
+    "name": "2026.11-rc2",
+    "commit": {
+      "sha": "cd21c00a15fa8c95acb1884d32eacc26d243a38b"
+    }
+  },
+  {
+    "name": "2026.11-rc1",
+    "commit": {
+      "sha": "25978dc1e65b8ec6ec27395a000708c53a5061f1"
+    }
+  },
+  {
+    "name": "2026.08.3",
+    "commit": {
+      "sha": "28a9639599778b052b72ac15045f42f96d917743"
+    }
+  },
+  {
+    "name": "2026.08.2",
+    "commit": {
+      "sha": "cd8011d7c9965e1bcfc9c18d4272943f9c333b68"
+    }
+  },
+  {
+    "name": "2026.08.1",
+    "commit": {
+      "sha": "7fdeadb3b9f12f78e5fccca914d7fef47090ab9a"
+    }
+  },
+  {
+    "name": "2026.08",
+    "commit": {
+      "sha": "d5180309b1b66ef3b8eaccca70ad69be8e0729a1"
+    }
+  },
+  {
+    "name": "2026.08-rc3",
+    "commit": {
+      "sha": "e6b06b8d9cb899a226eba62f6ec902115efbf27a"
+    }
+  },
+  {
+    "name": "2026.08-rc2",
+    "commit": {
+      "sha": "212b7edc22623e38aa2b0165e34e2b9a541d5ba3"
+    }
+  },
+  {
+    "name": "2026.08-rc1",
+    "commit": {
+      "sha": "5e53766dec8f09daf5a06dc2ba25536e4bb63360"
+    }
+  },
+  {
+    "name": "2026.05.3",
+    "commit": {
+      "sha": "93e8f75c559a6efd6d4b503123e4755bb2a49576"
+    }
+  },
+  {
+    "name": "2026.05.2",
+    "commit": {
+      "sha": "72d9d4fa636a371ef9eb99c92a735ce9f6d829d5"
+    }
+  },
+  {
+    "name": "2026.05.1",
+    "commit": {
+      "sha": "cb857ba4c87a93e5265a9e4a3f32071abf39e14a"
+    }
+  },
+  {
+    "name": "2026.05",
+    "commit": {
+      "sha": "313414b92c2501a2bc123ffa1b6383dca464de05"
+    }
+  },
+  {
+    "name": "2026.05-rc4",
+    "commit": {
+      "sha": "443bec78114bfd9e7062fc59a633cb9568c55859"
+    }
+  },
+  {
+    "name": "2026.05-rc3",
+    "commit": {
+      "sha": "d5aef8a047cf83e70868174da22891edd603003b"
+    }
+  },
+  {
+    "name": "2026.05-rc2",
+    "commit": {
+      "sha": "94b0b0c6c10471443bf75637ccf6d528177babdf"
+    }
+  },
+  {
+    "name": "2026.05-rc1",
+    "commit": {
+      "sha": "9684cb9b4406e01683a9b5136100d81040d56aa0"
+    }
+  },
+  {
+    "name": "2026.02.3",
+    "commit": {
+      "sha": "679b9ead7620bbf193620d1ebf56f53c1764d37a"
+    }
+  },
+  {
+    "name": "2026.02.2",
+    "commit": {
+      "sha": "71d1dddae12e7cbf322d96864d7757f459801f47"
+    }
+  },
+  {
+    "name": "2026.02.1",
+    "commit": {
+      "sha": "0141ca3fa5302c0c3c583cb898bd3f8792bced69"
+    }
+  },
+  {
+    "name": "2026.02",
+    "commit": {
+      "sha": "52ee2f5644da5389634b2465f1dc31deb5a4807c"
+    }
+  },
+  {
+    "name": "2026.02-rc3",
+    "commit": {
+      "sha": "8195c73ca33f47767b4e14f5d706acaebe0ee1f4"
+    }
+  },
+  {
+    "name": "2026.02-rc2",
+    "commit": {
+      "sha": "50b3b887cb55b91a470b27d5a29ef8af65546398"
+    }
+  },
+  {
+    "name": "2026.02-rc1",
+    "commit": {
+      "sha": "c97a7ad4aadffdc5e646021461847f8c3268f225"
+    }
+  },
+  {
+    "name": "2025.11.3",
+    "commit": {
+      "sha": "ffbffaea9f3fa08a5bdbad772441ee8e0e506401"
+    }
+  },
+  {
+    "name": "2025.11.2",
+    "commit": {
+      "sha": "a739fb7a0f34a83901cc90594a0050ad90a38893"
+    }
+  },
+  {
+    "name": "2025.11.1",
+    "commit": {
+      "sha": "1bf78b41855b907afd86327b1b96268c80ec3b44"
+    }
+  },
+  {
+    "name": "2025.11",
+    "commit": {
+      "sha": "08d71521d3da98939ce29dc0c673a21c8dc9277f"
+    }
+  },
+  {
+    "name": "2025.11-rc2",
+    "commit": {
+      "sha": "2b4ee4e72f9f0bdd8b1382bf5a2b02e3df89ea0e"
+    }
+  },
+  {
+    "name": "2025.11-rc1",
+    "commit": {
+      "sha": "36a2dc7f5e3d049e8f43435e1d1959b00fadf76c"
+    }
+  },
+  {
+    "name": "2025.08.4",
+    "commit": {
+      "sha": "ea71eadd504b18e29cafa36c98545bda05c99b93"
+    }
+  },
+  {
+    "name": "2025.08.3",
+    "commit": {
+      "sha": "dd1b0c2aafefaf9a0459257f654cf2cd6487ad3b"
+    }
+  },
+  {
+    "name": "2025.08.2",
+    "commit": {
+      "sha": "645f6f48241229869bf0eb08f279ed657403a116"
+    }
+  },
+  {
+    "name": "2025.08.1",
+    "commit": {
+      "sha": "8143b32cb5feec502faa63b88cc4c16647dbdcf7"
+    }
+  },
+  {
+    "name": "2025.08",
+    "commit": {
+      "sha": "3386677f0a4d1c0150e772eb07cede05e88a2d6d"
+    }
+  },
+  {
+    "name": "2025.08-rc3",
+    "commit": {
+      "sha": "56d9d5e8f0872737fd79abf6a60e66920bb7861c"
+    }
+  },
+  {
+    "name": "2025.08-rc2",
+    "commit": {
+      "sha": "5d46144eb34770586a8928cb366e0d86fd3c82c4"
+    }
+  },
+  {
+    "name": "2025.08-rc1",
+    "commit": {
+      "sha": "1349cd6031dcff9bdb30bd9c0bd61641cadc99b9"
+    }
+  },
+  {
+    "name": "2025.05.4",
+    "commit": {
+      "sha": "85c588cdf9bafa37eb2a2c24e50ffe070e85d2b9"
+    }
+  },
+  {
+    "name": "2025.05.3",
+    "commit": {
+      "sha": "019201c6e007d80c1ab1bf65b98d9902bc767bdd"
+    }
+  },
+  {
+    "name": "2025.05.2",
+    "commit": {
+      "sha": "b0311f5ba8fe4403668214ff2dc20a78eb15226b"
+    }
+  },
+  {
+    "name": "2025.05.1",
+    "commit": {
+      "sha": "344fcb4cdd77087aace63f3b0cf5c634da0ebb13"
+    }
+  },
+  {
+    "name": "2025.05",
+    "commit": {
+      "sha": "fcde5363aa35220a1f201159a05de652ec6f811f"
+    }
+  },
+  {
+    "name": "2025.05-rc2",
+    "commit": {
+      "sha": "1bdb79ba786c2043b080fe4a7ec1a2dfa9e4e1bb"
+    }
+  },
+  {
+    "name": "2025.05-rc1",
+    "commit": {
+      "sha": "37a715969f778322861a577ab345d364b2df8d97"
+    }
+  },
+  {
+    "name": "2025.02.21",
+    "commit": {
+      "sha": "6b6878cd7492cbe4aa0850b649a07599569022c0"
+    }
+  },
+  {
+    "name": "2025.02.20",
+    "commit": {
+      "sha": "2f9129e7909bff6d78ae8cfda3d0e73503dfcac6"
+    }
+  },
+  {
+    "name": "2025.02.19",
+    "commit": {
+      "sha": "4f924fd52841608d68ac3dcb83fccee8b8c90316"
+    }
+  },
+  {
+    "name": "2025.02.18",
+    "commit": {
+      "sha": "d030e36bbc9669230c015be971b14b6e062cfdde"
+    }
+  },
+  {
+    "name": "2025.02.17",
+    "commit": {
+      "sha": "d0820dd09916edcefc44e525355afbea30d5bee4"
+    }
+  },
+  {
+    "name": "2025.02.16",
+    "commit": {
+      "sha": "135af563b945b8c3d18f8fd370370075b9edb140"
+    }
+  },
+  {
+    "name": "2025.02.15",
+    "commit": {
+      "sha": "c49ae7216786d3cb62a8e8de5556007b4b539233"
+    }
+  },
+  {
+    "name": "2025.02.14",
+    "commit": {
+      "sha": "898251ee2b83a9cd5ae0ae5db57828035a5a6f85"
+    }
+  },
+  {
+    "name": "2025.02.13",
+    "commit": {
+      "sha": "cb24a5a52303abfcb050a160934d25d9042480d8"
+    }
+  },
+  {
+    "name": "2025.02.12",
+    "commit": {
+      "sha": "137a566bf5353831d97c068a4c22e6df5b4d07a0"
+    }
+  },
+  {
+    "name": "2025.02.11",
+    "commit": {
+      "sha": "ff3b00e7d01894963ce05f8cc9077ac0d61d4ad9"
+    }
+  },
+  {
+    "name": "2025.02.10",
+    "commit": {
+      "sha": "e644eca5aca05b375ec078a7bcff3112d21806b7"
+    }
+  },
+  {
+    "name": "2025.02.9",
+    "commit": {
+      "sha": "a6758069c24166b757580af1ea30d3304d9fd5d1"
+    }
+  },
+  {
+    "name": "2025.02.8",
+    "commit": {
+      "sha": "2c3329faca357c47d93dc756d1de544833e9eec0"
+    }
+  },
+  {
+    "name": "2025.02.7",
+    "commit": {
+      "sha": "0bb49547c347ecd0181cdb1ee5de9b591cb9d5c7"
+    }
+  },
+  {
+    "name": "2025.02.6",
+    "commit": {
+      "sha": "6360671c2801531e41ea52fff05829238dd3332f"
+    }
+  },
+  {
+    "name": "2025.02.5",
+    "commit": {
+      "sha": "745791cf6e117f7230f3e7d6bd759711f295358f"
+    }
+  },
+  {
+    "name": "2025.02.4",
+    "commit": {
+      "sha": "00d5d387f5b9be4398af4c684150785896ee7b7c"
+    }
+  },
+  {
+    "name": "2025.02.3",
+    "commit": {
+      "sha": "39928bc9a6a92f0b4336cbef0dff492406fca576"
+    }
+  },
+  {
+    "name": "2025.02.2",
+    "commit": {
+      "sha": "6824cf90ae0fb88c63f8f2f8cfde0ee105eb3317"
+    }
+  },
+  {
+    "name": "2025.02.1",
+    "commit": {
+      "sha": "3815d578c5759fa824322ea3d95ad51b55ab888e"
+    }
+  },
+  {
+    "name": "2025.02",
+    "commit": {
+      "sha": "aa2d7ca53f704af901f6c33c13e4bb1591886700"
+    }
+  },
+  {
+    "name": "2025.02-rc2",
+    "commit": {
+      "sha": "53f74f49c039a41c97875b3e6fe871b8e82a013b"
+    }
+  },
+  {
+    "name": "2025.02-rc1",
+    "commit": {
+      "sha": "a031b51637622570609807418d47d8441fdf2501"
+    }
+  },
+  {
+    "name": "2024.11.4",
+    "commit": {
+      "sha": "c9e65c2cd7d81f775bf17b2e480c7e86fe419c3b"
+    }
+  },
+  {
+    "name": "2024.11.3",
+    "commit": {
+      "sha": "8fdf9ed8d27ad4436cd9ac8a0d0c27dc47a8e285"
+    }
+  },
+  {
+    "name": "2024.11.2",
+    "commit": {
+      "sha": "2287e900c4cad44bad35e34aafdf10c5ef4975f1"
+    }
+  },
+  {
+    "name": "2024.11.1",
+    "commit": {
+      "sha": "31462e41696fb7a5e65679fd7c944cde95142da6"
+    }
+  },
+  {
+    "name": "2024.11",
+    "commit": {
+      "sha": "8f9ce0c913bc00127126456df89379daf9c1e03a"
+    }
+  },
+  {
+    "name": "2024.11-rc3",
+    "commit": {
+      "sha": "0901a670a88e039e08d47442dfe3c34ffd43a26f"
+    }
+  },
+  {
+    "name": "2024.11-rc2",
+    "commit": {
+      "sha": "81d111dbd49fd0597fdec3924c29f7c9e09e7d89"
+    }
+  },
+  {
+    "name": "2024.11-rc1",
+    "commit": {
+      "sha": "46fa2fcb7a32ef28b1ae9f0ebba01ff1a3c6eacb"
+    }
+  },
+  {
+    "name": "2024.08.4",
+    "commit": {
+      "sha": "4bffec37bb500ad2d7163fdce51a23d05fedfaf1"
+    }
+  },
+  {
+    "name": "2024.08.3",
+    "commit": {
+      "sha": "563852c4362c5128ecaae6deb8057b395681e087"
+    }
+  },
+  {
+    "name": "2024.08.2",
+    "commit": {
+      "sha": "a91b9c7400fcd7813668f2fe6342cbd762c849e6"
+    }
+  },
+  {
+    "name": "2024.08.1",
+    "commit": {
+      "sha": "c7618236c133fd7ad4cca084968707629c8e2fd2"
+    }
+  },
+  {
+    "name": "2024.08",
+    "commit": {
+      "sha": "769d71ae84c7a3d43ee92a1d126b2937713cc811"
+    }
+  },
+  {
+    "name": "2024.08-rc3",
+    "commit": {
+      "sha": "30450215aef6b077ad08f2a0740aa247dbbd84d3"
+    }
+  },
+  {
+    "name": "2024.08-rc2",
+    "commit": {
+      "sha": "106a098b7bd5520385981366abf5ef423deb7517"
+    }
+  },
+  {
+    "name": "2024.08-rc1",
+    "commit": {
+      "sha": "32161a3c4e0c238e0e44ccfcadffc62f72f5c4e4"
+    }
+  },
+  {
+    "name": "2024.05.3",
+    "commit": {
+      "sha": "e4a5ab3b319753f41e2b5cf22e90b6b0304ca225"
+    }
+  },
+  {
+    "name": "2024.05.2",
+    "commit": {
+      "sha": "078f99a31528e27b97cc49d51bca9da95a6a036c"
+    }
+  },
+  {
+    "name": "2024.05.1",
+    "commit": {
+      "sha": "2555f47788964d796c8a49e81ce1f5d63b9cb9ac"
+    }
+  },
+  {
+    "name": "2024.05",
+    "commit": {
+      "sha": "6a1f9b3c0c87814f9aa624c4271f1e33ec45f0af"
+    }
+  },
+  {
+    "name": "2024.05-rc2",
+    "commit": {
+      "sha": "e19ae5ecad7a12673d61781f9090c2610f2dcf18"
+    }
+  },
+  {
+    "name": "2024.05-rc1",
+    "commit": {
+      "sha": "e5173e0131b0e938f787fb03780bc552efc8f5aa"
+    }
+  },
+  {
+    "name": "2024.02.13",
+    "commit": {
+      "sha": "e687e3815f76c1c5ea9fb52b6558bedfe53ab117"
+    }
+  },
+  {
+    "name": "2024.02.12",
+    "commit": {
+      "sha": "aeeeefb855ab829e4de428a460ee5f59eecb6998"
+    }
+  },
+  {
+    "name": "2024.02.11",
+    "commit": {
+      "sha": "4d772ebe75a922695e3c0c71ae7236c89ba76e01"
+    }
+  },
+  {
+    "name": "2024.02.10",
+    "commit": {
+      "sha": "c9620ac37e658d177821be85b4c9484e71e19710"
+    }
+  },
+  {
+    "name": "2024.02.9",
+    "commit": {
+      "sha": "d37527ba498c34508b9f3fede34135686c94581e"
+    }
+  }
+]
