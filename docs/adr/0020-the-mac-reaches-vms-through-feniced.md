@@ -25,8 +25,11 @@ address there reaches whatever answers.
     ProxyCommand /usr/local/bin/fenice proxy fowl 22
   ```
 
-  `ssh`, `scp`, `rsync` and VS Code Remote SSH all work through it. A web
-  server in a VM is reached with `ssh -L 3000:localhost:3000 fowl`.
+  `ssh`, `scp` and `rsync` work through it. Remote editors whose client
+  trusts the VM, such as VS Code Remote SSH, are not supported (PLAN.md
+  decision 13); editing happens inside the VM, in a terminal or in
+  code-server in the browser. A web server in a VM is reached with
+  `ssh -L 3000:localhost:3000 fowl`.
 - **The same path at home and in the cloud.** There is no route on the
   Mac anywhere, so question 7 goes away, and the VM prefixes (ADR 0017)
   never collide with a network the Mac is on.
