@@ -236,6 +236,50 @@ What is left:
 - **Flooding.** Anyone can flood the Host's address; the provider's DDoS
   handling is the only defense.
 
+## 9. Every path in and out of a VM
+
+Sections 1 to 8 list threats. This section lists the paths: every way
+data, code or a request can cross a VM's boundary, in either direction,
+and how we know each closed path is closed. A path that is allowed is
+listed too, with what limits it. A new path, such as a new device, a new
+CLI command or a new client on the Mac, adds a row here first.
+
+"Proof" says where a test makes the dangerous thing happen and shows it
+fails. `net-test.sh` is `tests/jail/net-test.sh` (#316): it runs two VMs
+on the debug build in the Proxmox test VM. "None yet" means the control
+is designed but nothing shows it works.
+
+| Path | Direction | Allowed | Control | Proof |
+|---|---|---|---|---|
+| Another VM | out | no | Its own network namespace and `/30`; private destinations dropped (section 1) | `net-test.sh`: VM A's ping and TCP 22 to VM B time out |
+| The Host, `feniced` included | out | only DNS on the gateway | The VM namespace's input chain and the root's `input_from_vm` drop the rest (ADR 0013) | `net-test.sh`: SYNs from inside a VM to the root's `feniced` port and TCP 22 are dropped; other gateway ports are dropped |
+| The home network: router, NAS, other devices | out | no | Private, link-local, CGNAT and multicast destinations dropped | `net-test.sh`: `private_from_guest` drops them, and nothing with a VM address leaves the uplink |
+| The cloud metadata service (`169.254.169.254`) | out | no | The link-local drop above; more in section 8 | None of its own yet (M12) |
+| The internet | out | **yes, open** | NAT; every new connection logged; QUIC (UDP 443), DNS over TLS (TCP 853) and protocols other than TCP, UDP and ICMP refused; a per-VM connection cap | `net-test.sh`: the log names a connection; QUIC, TCP 853 and GRE are refused; the cap holds. **Nothing stops data from leaving**: the per-VM allowlist is #119, milestone 3b |
+| DNS | out | yes | The VM's own resolver on its gateway, which logs every lookup (#165, not built yet) | None yet. A guest can use another resolver, or DNS over HTTPS, and skip the log |
+| The internet or the home network, to the VM | in | no | `ingress: none`; NAT only; no route into the VM prefixes from outside | `net-test.sh`: a LAN host with a route through the Host cannot reach a guest's TCP 22 |
+| `ssh`, `scp` and `rsync` from the Mac | in and out | yes | `fenice proxy` over pinned-key TLS; `feniced` dials from the gateway inside the VM's namespace, to TCP 22 only (ADR 0020) | `net-test.sh` proves the gateway path in the ruleset. `fenice proxy` is not built yet (M4) |
+| The SSH connection back to the Mac | out | no | Plain `ssh` with no agent, X11 or other forwarding, and a pinned host key per VM (section 2) | None yet (M4) |
+| A web page the VM serves, such as code-server, in the Mac's browser | in | yes | `ssh -L` to one port (ADR 0020); never a VM's CA in the Mac's trust store (section 2) | None yet (M5). Gap: every port on `localhost` is the same site to the browser, and cookies ignore the port. Two VMs forwarded to `localhost` see each other's cookies, and one VM's page can send requests to the other's. The code-server design must give each VM its own site, such as `fowl.localhost` |
+| Terminal output on the Mac | in | yes | The terminal must not let VM output write the clipboard (OSC 52) or run actions; open only links you checked (section 2) | None yet: a setting on the Mac, not checked by fenice |
+| Remote editors and shared folders | in and out | no | Not supported, and none exist (decision 13) | Nothing to test: there is no code for them |
+| Code, in by `git clone` and out by `git push` | in and out | yes, through the internet path | One fine-grained token per VM, for the selected repositories; for `plumarius` repositories it cannot merge to `main` or tag (section 4) | The rulesets are in place. The CLI's write probe checks the token's reach (M5) |
+| Secrets: the GitHub token and the Claude login | in | yes, only for `--repo` VMs | Delivered over SSH from the Mac; the Host never holds them; `fenice` lists what to revoke (section 5) | None yet (M5) |
+| Settings at boot, from the Host | in | yes | The address on the guest kernel command line; pre-boot writes only into fresh clones of Base images (section 1) | None yet (M4) |
+| The VM's disk, read by the Host | out | backups only | The Host never parses a file system a guest used; backups copy the disk file with a reflink; a restored disk is never a trusted Base image (section 1) | None yet (M4, M8) |
+| Firecracker devices | in and out | net, block and the serial console | No vsock device and no shared file system are attached; serial output is rate-limited and bounded (section 7) | None of its own yet: no test reads the device list of a running VM |
+| Shared CPU cores and memory | both | no | Core scheduling, `nosmt` on the Dell Board, no KSM (section 1) | A Proof on every boot for KSM (#76). Side channels have no test |
+
+The three paths that matter most for a coding agent, and how they stand:
+
+- **Data out to the internet** is open until #119. Today an agent with
+  its token can send the code it reads anywhere; the log shows where, after
+  the fact.
+- **Pages served by the VM into the Mac's browser** need a design that
+  keeps two VMs apart, before code-server ships.
+- **Text from the VM in the Mac's terminal** depends on a setting that
+  fenice does not check.
+
 ## Unknowns
 
 - **Which Claude login is which VM** (rest of question 4). One login can be
