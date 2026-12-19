@@ -42,6 +42,18 @@ func (n *rtnl) linkUp(index int) error {
 	return n.do(syscall.RTM_NEWLINK, 0, b)
 }
 
+// setMTU sets the interface's MTU, as "ip link set mtu" does. The kernel
+// refuses a value above the driver's max_mtu with EINVAL.
+func (n *rtnl) setMTU(index, mtu int) error {
+	b := make([]byte, syscall.SizeofIfInfomsg)
+	b[0] = syscall.AF_UNSPEC
+	binary.NativeEndian.PutUint32(b[4:], uint32(index))
+	var v [4]byte
+	binary.NativeEndian.PutUint32(v[:], uint32(mtu))
+	b = rtattr(b, syscall.IFLA_MTU, v[:])
+	return n.do(syscall.RTM_SETLINK, 0, b)
+}
+
 // addAddr adds the address, or keeps it when it is already there.
 func (n *rtnl) addAddr(index int, p netip.Prefix) error {
 	return n.do(syscall.RTM_NEWADDR, syscall.NLM_F_CREATE|syscall.NLM_F_REPLACE, addrMsg(index, p))

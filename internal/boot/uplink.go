@@ -89,6 +89,9 @@ type uplink struct {
 	ifi    net.Interface
 	client *dhcpClient
 	say    func(string)
+	// mtu is the MTU that apply last tried to set, 0 before the first. A
+	// refused MTU is not tried again until a lease brings another one.
+	mtu int
 }
 
 // readUplinkPattern reads the first line that is not empty and not a
@@ -222,8 +225,15 @@ func (u *uplink) keep(lease Lease, start time.Time) {
 	}
 }
 
-// apply sets the address, the default route and the DNS servers.
+// apply sets the MTU, the address, the default route and the DNS servers.
+// A refused MTU does not fail the lease: the uplink keeps its old MTU.
 func (u *uplink) apply(lease Lease) error {
+	if mtu, ok := mtuToSet(lease, u.mtu); ok {
+		u.mtu = mtu
+		if err := u.rt.setMTU(u.ifi.Index, mtu); err != nil {
+			u.say(fmt.Sprintf("error: uplink: set mtu %d: %v; keeping the old mtu", mtu, err))
+		}
+	}
 	if err := u.rt.addAddr(u.ifi.Index, lease.Addr); err != nil {
 		return fmt.Errorf("add address %v: %w", lease.Addr, err)
 	}

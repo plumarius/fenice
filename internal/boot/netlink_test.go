@@ -75,6 +75,35 @@ func TestNetlinkConfiguresTheUplink(t *testing.T) {
 	}
 }
 
+// A lease with option 26 sets the uplink's MTU. The test runs in a network
+// namespace of its own, on its loopback interface, and needs root.
+func TestNetlinkSetsTheMTU(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root for a network namespace")
+	}
+	runtime.LockOSThread()
+	if err := syscall.Unshare(syscall.CLONE_NEWNET); err != nil {
+		t.Fatal(err)
+	}
+	lo, err := net.InterfaceByName("lo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := openRtnl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.close()
+
+	if err := rt.setMTU(lo.Index, 1460); err != nil {
+		t.Fatalf("set mtu 1460: %v", err)
+	}
+	lo, _ = net.InterfaceByName("lo")
+	if lo.MTU != 1460 {
+		t.Errorf("mtu = %d, want 1460", lo.MTU)
+	}
+}
+
 func addrsOf(t *testing.T, ifi *net.Interface) []string {
 	t.Helper()
 	addrs, err := ifi.Addrs()
