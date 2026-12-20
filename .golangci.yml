@@ -4,6 +4,7 @@ linters:
   default: standard
   enable:
     - forbidigo
+    - gosec
   settings:
     forbidigo:
       # Operational logs go through internal/oplog (ADR 0023,
@@ -17,11 +18,31 @@ linters:
         - pattern: ^slog\.(Default|SetDefault|NewJSONHandler|NewTextHandler)$
           pkg: ^log/slog$
           msg: build loggers with oplog.NewHandler, see docs/agents/logging.md
+    gosec:
+      # Only these rules are on. With all of them on, gosec reports hundreds
+      # of findings in syscall code, fixed /proc and /sys paths and chosen
+      # file modes, and none of them is a real bug. These rules catch easy
+      # mistakes in feniced and the TLS proxy. Add a rule only when it finds
+      # nothing false in the repository. tests/lint checks that G112 and G402
+      # run.
+      includes:
+        - G101 # hardcoded credentials
+        - G110 # decompression bomb (io.Copy from a decompressor)
+        - G112 # http.Server without ReadHeaderTimeout
+        - G401 # weak hash (md5, sha1)
+        - G402 # bad TLS settings, InsecureSkipVerify
+        - G403 # RSA key smaller than 2048 bits
+        - G405 # weak cipher (des, rc4)
+        - G501 # import of crypto/md5
+        - G502 # import of crypto/des
+        - G503 # import of crypto/rc4
+        - G505 # import of crypto/sha1
   exclusions:
     rules:
       - path: _test\.go
         linters:
           - forbidigo
+          - gosec
       - path: ^internal/oplog/
         linters:
           - forbidigo
