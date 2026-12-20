@@ -11,7 +11,7 @@ before you touch anything that a VM can reach. Coding agents also read
   changes: `main` is protected by a ruleset.
 - One pull request per user-visible change. It is squash merged after the
   owner approves it, and CI must pass: `make check`, `golangci-lint`,
-  `buf breaking`, `commit subjects` and `kernel config`.
+  `govulncheck`, `buf breaking`, `commit subjects` and `kernel config`.
 - Most work starts from an issue. Name it in the pull request
   (`Closes #12`).
 - By sending a pull request, you agree that your change is under the MIT
