@@ -22,7 +22,7 @@ VULNCHECK = $(shell go tool -n -modfile=tools/govulncheck/go.mod govulncheck)
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check check-deps check-linux lint vulncheck generate os toolchain toolchain-hash kernel-config kernel-metrics kernel-metrics-compare guest-kernel-config test test-vm build-machine guest-image jail-tools
+.PHONY: cli agent check check-deps check-linux lint vulncheck vulncheck-image generate os toolchain toolchain-hash kernel-config kernel-metrics kernel-metrics-compare guest-kernel-config test test-vm build-machine guest-image jail-tools
 
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh) \
@@ -177,6 +177,16 @@ lint:
 # check-deps, it is not part of make check; the govulncheck job of CI runs it.
 vulncheck:
 	GOOS=linux GOARCH=amd64 $(VULNCHECK) ./...
+
+# The same check on the Go binaries that the image of BOARD (and DEBUG)
+# ships, with the standard library of the Go that built them: Buildroot's,
+# not the Go that runs make vulncheck (#511). /init (fenice-init) is the only
+# one; firecracker and the jailer are Rust. Run make os first. The Image
+# workflow runs it. On the Mac the output is in the build machine, which has
+# no Go, so pass its folder as OrbStack shows it to the Mac:
+#   make vulncheck-image BR_OUT=~/OrbStack/fenice-build/home/$USER/.cache/fenice/output/<worktree folder>/qemu-test
+vulncheck-image:
+	$(VULNCHECK) -mode binary $(BR_OUT)/target/init
 
 # Compares the dependency pins (Firecracker, the kernel, Buildroot, the Go
 # tool modules, the Debian snapshot) with upstream (tools/checkdeps, #479).

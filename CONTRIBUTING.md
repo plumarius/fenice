@@ -56,7 +56,9 @@ pinned in `tools/golangci-lint/go.mod`). Go code is formatted with
 `gofmt` and `goimports`. `make vulncheck` runs govulncheck (pinned in
 `tools/govulncheck/go.mod`), which reports known vulnerabilities that the
 code can reach. It reads vuln.go.dev, so it is not part of `make check`;
-CI runs it on every pull request.
+CI runs it on every pull request. `make vulncheck-image` runs it on the Go
+binaries of a built image, with the Go that Buildroot built them with; the
+Image workflow runs it after `make os`.
 
 On the Mac, `make check` cannot run the Linux-only Go tests: files with
 `//go:build linux` are not even built. `make check-linux` builds their test
