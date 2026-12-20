@@ -83,6 +83,33 @@ jobs:
       # that make check runs on the Mac.
       - run: make lint
 
+  # Known vulnerabilities that the code can reach, in the Go dependencies and
+  # in the standard library. govulncheck checks the standard library of the
+  # Go that runs it, so this job checks CI's Go (1.27.x below), not the Go
+  # that Buildroot uses to build the Host image. Checking the shipped binaries
+  # (govulncheck -mode binary on the image output) is a separate check. It
+  # reads the database at vuln.go.dev, so it needs the network.
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.x
+          check-latest: true
+          cache-dependency-path: |
+            go.sum
+            tools/govulncheck/go.sum
+      # The version is pinned in tools/govulncheck/go.mod, the same one that
+      # make check runs on the Mac.
+      - run: make vulncheck
+
   breaking:
     name: buf breaking
     runs-on: ubuntu-24.04

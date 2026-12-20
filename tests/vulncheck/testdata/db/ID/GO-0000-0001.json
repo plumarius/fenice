@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.3.1",
+  "id": "GO-0000-0001",
+  "modified": "2026-01-01T00:00:00Z",
+  "published": "2026-01-01T00:00:00Z",
+  "summary": "Fixture: strings.ToUpper is vulnerable in every version",
+  "details": "Not a real vulnerability. tests/vulncheck uses it to check that govulncheck fails on a reachable vulnerable function.",
+  "database_specific": {},
+  "affected": [
+    {
+      "package": {"ecosystem": "Go", "name": "stdlib"},
+      "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}]}],
+      "ecosystem_specific": {
+        "imports": [{"path": "strings", "symbols": ["ToUpper"]}]
+      }
+    }
+  ]
+}

@@ -49,11 +49,14 @@ cd - && git worktree remove ../fenice-readme
 
 ## Checks
 
-`make check` runs what CI runs, except the image build: shellcheck (pinned in `scripts/shellcheck`, so the Mac and CI find the same warnings), the
+`make check` runs what CI runs, except the image build and govulncheck: shellcheck (pinned in `scripts/shellcheck`, so the Mac and CI find the same warnings), the
 script tests, `buf lint` and `buf format`, the generated-code check, builds
 for Linux and macOS, `go vet`, `go test`, and `golangci-lint` (`make lint`,
 pinned in `tools/golangci-lint/go.mod`). Go code is formatted with
-`gofmt` and `goimports`.
+`gofmt` and `goimports`. `make vulncheck` runs govulncheck (pinned in
+`tools/govulncheck/go.mod`), which reports known vulnerabilities that the
+code can reach. It reads vuln.go.dev, so it is not part of `make check`;
+CI runs it on every pull request.
 
 On the Mac, `make check` cannot run the Linux-only Go tests: files with
 `//go:build linux` are not even built. `make check-linux` builds their test
