@@ -5,6 +5,7 @@ linters:
   enable:
     - forbidigo
     - gosec
+    - nolintlint
   settings:
     forbidigo:
       # Operational logs go through internal/oplog (ADR 0023,
@@ -18,25 +19,39 @@ linters:
         - pattern: ^slog\.(Default|SetDefault|NewJSONHandler|NewTextHandler)$
           pkg: ^log/slog$
           msg: build loggers with oplog.NewHandler, see docs/agents/logging.md
+    nolintlint:
+      # Every //nolint names the linter and says why, as in
+      # //nolint:gosec // the certificate is pinned in VerifyConnection.
+      require-explanation: true
+      require-specific: true
     gosec:
       # Only these rules are on. With all of them on, gosec reports hundreds
       # of findings in syscall code, fixed /proc and /sys paths and chosen
       # file modes, and none of them is a real bug. These rules catch easy
       # mistakes in feniced and the TLS proxy. Add a rule only when it finds
-      # nothing false in the repository. tests/lint checks that G112 and G402
-      # run.
+      # nothing false in the repository. tests/lint checks that G112, G114,
+      # G305 and G402 run.
       includes:
         - G101 # hardcoded credentials
+        - G106 # ssh.InsecureIgnoreHostKey
         - G110 # decompression bomb (io.Copy from a decompressor)
         - G112 # http.Server without ReadHeaderTimeout
+        - G114 # http.ListenAndServe and friends, which have no timeouts
+        - G116 # Trojan Source: bidirectional Unicode in the source
+        - G117 # secrets written out by JSON, YAML, XML or TOML marshaling
+        - G305 # path traversal when extracting a zip archive
         - G401 # weak hash (md5, sha1)
         - G402 # bad TLS settings, InsecureSkipVerify
         - G403 # RSA key smaller than 2048 bits
         - G405 # weak cipher (des, rc4)
+        - G406 # weak hash (md4, ripemd160)
         - G501 # import of crypto/md5
         - G502 # import of crypto/des
         - G503 # import of crypto/rc4
         - G505 # import of crypto/sha1
+        - G506 # import of golang.org/x/crypto/md4
+        - G507 # import of golang.org/x/crypto/ripemd160
+        - G704 # SSRF: a request URL from outside input
   exclusions:
     rules:
       - path: _test\.go

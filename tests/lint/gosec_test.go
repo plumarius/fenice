@@ -14,8 +14,10 @@ import (
 
 // TestGosecRejectsFixture runs the pinned golangci-lint with the
 // repository's .golangci.yml on testdata/gosec, which has an http.Server
-// without ReadHeaderTimeout and a tls.Config with InsecureSkipVerify. A config
-// edit that drops G112 or G402, or turns gosec off, makes this test fail.
+// without ReadHeaderTimeout, a call to http.ListenAndServe, a zip extraction
+// that does not check names, and a tls.Config with InsecureSkipVerify. A
+// config edit that drops G112, G114, G305 or G402, or turns gosec off, makes
+// this test fail.
 //
 // golangci-lint reports paths relative to the config file, so the path
 // rules of .golangci.yml see the fixture as tests/lint/testdata/gosec/...,
@@ -36,7 +38,7 @@ func TestGosecRejectsFixture(t *testing.T) {
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		t.Fatalf("golangci-lint: got %v, want exit status 1\n%s", err, out)
 	}
-	for _, rule := range []string{"G112", "G402"} {
+	for _, rule := range []string{"G112", "G114", "G305", "G402"} {
 		if !bytes.Contains(out, []byte(rule)) {
 			t.Errorf("golangci-lint did not report %s\n%s", rule, out)
 		}
