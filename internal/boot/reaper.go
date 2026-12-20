@@ -132,12 +132,9 @@ func CatchSignals() *Signals {
 	return s
 }
 
-// ReapForever never returns. It reaps on every SIGCHLD and every reapEvery.
-// SIGTERM and the power button's signal start a shutdown, which powers the
-// Host off. Every other signal is dropped, such as the runtime's SIGURG. A
-// SIGINT gets a line from say first: with kernel.ctrl-alt-del=0 the kernel
-// sends it on Ctrl-Alt-Del, and the line shows a person at the keyboard that
-// the key arrived. Go cannot tell it from a kill -INT 1.
+// ReapForever never returns. It reaps on every SIGCHLD and every reapEvery,
+// and hands every other signal to handleSignal: SIGTERM and the power
+// button's signal power the Host off, and signal 39 restarts it.
 func (s *Signals) ReapForever(r *Reaper, say func(string)) {
 	tick := time.NewTicker(reapEvery)
 	for {
@@ -147,12 +144,7 @@ func (s *Signals) ReapForever(r *Reaper, say func(string)) {
 		case <-tick.C:
 			r.Reap()
 		case sig := <-s.other:
-			switch {
-			case startsShutdown(sig):
-				s.shutdownSteps(r).shutdown(sig.(syscall.Signal), say)
-			case sig == syscall.SIGINT:
-				say("SIGINT (Ctrl-Alt-Del?) ignored")
-			}
+			handleSignal(sig, s.shutdownSteps(r), s.other, say)
 		}
 	}
 }
@@ -167,7 +159,12 @@ func (s *Signals) shutdownSteps(r *Reaper) shutdownSteps {
 		// fenice-init mounts nothing on disk yet. FENICE-META is unmounted
 		// here once it is mounted (#398).
 		unmount: func() error { return nil },
-		reboot:  func() error { return syscall.Reboot(syscall.LINUX_REBOOT_CMD_POWER_OFF) },
+		reboot: func(cmd shutdownCommand) error {
+			if cmd == restart {
+				return syscall.Reboot(syscall.LINUX_REBOOT_CMD_RESTART)
+			}
+			return syscall.Reboot(syscall.LINUX_REBOOT_CMD_POWER_OFF)
+		},
 	}
 }
 
