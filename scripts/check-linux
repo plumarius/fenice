@@ -41,17 +41,22 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/src" "$work/bin"
 # --no-xattrs: tar on the Mac would add macOS attributes, such as
 # com.apple.provenance, and tar in the VM prints a warning for each one.
+# COPYFILE_DISABLE: it would also store them as extra files named ._NAME, and
+# go test reads those in testdata/fuzz as test cases (#527). GNU tar ignores
+# the variable.
+export COPYFILE_DISABLE=1
 git ls-files -z | xargs -0 tar --no-xattrs -cf - | tar -xf - -C "$work/src"
 
 # One test binary per package that has tests, built here: the VM needs no Go.
 pkgs=$(GOOS=linux GOARCH=amd64 go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}} {{.Dir}}{{end}}' ./...)
 echo "$pkgs" | while read -r pkg dir; do
 	[ -n "$pkg" ] || continue
-	# The layer test runs go list, and the lint and vulncheck tests run
-	# golangci-lint and govulncheck through go tool, and the VM has no Go.
+	# The layer test runs go list, the lint and vulncheck tests run
+	# golangci-lint and govulncheck through go tool, checkdeps runs go mod
+	# edit, and the VM has no Go.
 	# They do not depend on the OS, and make check runs them on the Mac.
 	case $pkg in
-	github.com/plumarius/fenice/tests/layers | github.com/plumarius/fenice/tests/lint | github.com/plumarius/fenice/tests/vulncheck) continue ;;
+	github.com/plumarius/fenice/tests/layers | github.com/plumarius/fenice/tests/lint | github.com/plumarius/fenice/tests/vulncheck | github.com/plumarius/fenice/tools/checkdeps) continue ;;
 	esac
 	rel=${dir#"$root"/}
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$work/bin/$(echo "$rel" | tr / _).test" "$pkg"
