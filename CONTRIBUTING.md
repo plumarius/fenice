@@ -183,6 +183,60 @@ The `kernel config` check fails when the file is stale. Pruning pull
 requests made at the same time conflict on this file. After a rebase, run
 `make kernel-metrics` again and commit the result.
 
+## A fixed bug gets a lint rule
+
+A regression test proves that a bug is fixed in one place. The same mistake
+can still be in other files, or come back later. A lint rule that matches
+the pattern of the bug finds every copy now, and blocks new ones in CI.
+
+1. When you fix a bug, check whether a lint rule can match its pattern.
+2. If one can, add the rule in the same pull request, and fix every place it
+   finds.
+3. Use the linters that `golangci-lint` already has. First check whether
+   `gosec` has a rule for the bug that is still off in `.golangci.yml`.
+   Otherwise use `forbidigo` for a call that is never allowed, and
+   `gocritic` with `ruleguard` for a pattern, as a rule written in Go. Add
+   no new tool such as Semgrep: `golangci-lint` is already pinned in
+   `tools/golangci-lint/go.mod`.
+4. Each rule has a test in `tests/lint`: code that the rule must flag, and
+   code that it must not flag.
+5. If no rule can match the bug, say so in one line in the pull request.
+
+A ban looks like the logging rule in `.golangci.yml` (issue #423). Outside
+`internal/oplog` and `_test.go` files, it fails on any call that matches:
+
+```yaml
+forbidigo:
+  analyze-types: true
+  forbid:
+    - pattern: ^log\.(Print|Fatal|Panic)
+      pkg: ^log$
+      msg: log through internal/oplog, see docs/agents/logging.md
+    - pattern: ^slog\.(Default|SetDefault|NewJSONHandler|NewTextHandler)$
+      pkg: ^log/slog$
+      msg: build loggers with oplog.NewHandler, see docs/agents/logging.md
+```
+
+A pattern rule looks like this. It is an example only: it does not say that
+fenice has this bug.
+
+```go
+//go:build ruleguard
+
+package gorules
+
+import "github.com/quasilyte/go-ruleguard/dsl"
+
+// Files on the Host that hold keys or VM state are 0600, never 0644.
+func worldReadableWrite(m dsl.Matcher) {
+	m.Match(`os.WriteFile($_, $_, 0644)`, `os.WriteFile($_, $_, 0o644)`).
+		Report(`write with 0600; see THREAT_MODEL.md`)
+}
+```
+
+`.golangci.yml` has no `ruleguard` setup yet. It comes with the first bug
+fix that needs a pattern rule, so that it is tested against a real case.
+
 ## Commit messages
 
 Commit subjects and pull request titles follow
