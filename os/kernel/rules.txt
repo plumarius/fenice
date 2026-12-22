@@ -340,11 +340,15 @@ CONFIG_IRQ_REMAP=y
 CONFIG_EFI_DISABLE_PCI_DMA=y
 
 # Memory: zero on allocation and on free, so data of one VM's Firecracker
-# process does not stay in freed kernel memory; no merging of slab caches;
-# a random kernel stack offset on each syscall; copies to and from user
-# space checked against object bounds.
+# process does not stay in freed kernel memory; every stack variable zeroed
+# at function entry, so a missed initialization leaks no old stack data; no
+# merging of slab caches; a random kernel stack offset on each syscall;
+# copies to and from user space checked against object bounds.
+# INIT_STACK_ALL_ZERO is the default of its choice only when the compiler
+# has -ftrivial-auto-var-init=zero, so the rule catches a compiler without it.
 CONFIG_INIT_ON_ALLOC_DEFAULT_ON=y
 CONFIG_INIT_ON_FREE_DEFAULT_ON=y
+CONFIG_INIT_STACK_ALL_ZERO=y
 # CONFIG_SLAB_MERGE_DEFAULT is not set
 CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT=y
 CONFIG_HARDENED_USERCOPY=y

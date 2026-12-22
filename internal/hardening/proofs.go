@@ -108,7 +108,7 @@ var Proofs = []Proof{
 	{Name: "page_alloc shuffle as root is Y", Covers: []string{"CONFIG_SHUFFLE_PAGE_ALLOCATOR", "cmdline:page_alloc.shuffle=1"}},
 	{Name: "/proc/slabinfo as root lists kmalloc-rnd- caches", Covers: []string{"CONFIG_RANDOM_KMALLOC_CACHES"}},
 	{Name: "/proc/slabinfo as root lists memdup_user- caches", Covers: []string{"CONFIG_SLAB_BUCKETS"}},
-	{Name: "kernel log says heap alloc:on, heap free:on", Covers: []string{"CONFIG_INIT_ON_ALLOC_DEFAULT_ON", "CONFIG_INIT_ON_FREE_DEFAULT_ON"}},
+	{Name: "kernel log says stack:all(zero), heap alloc:on, heap free:on", Covers: []string{"CONFIG_INIT_ON_ALLOC_DEFAULT_ON", "CONFIG_INIT_ON_FREE_DEFAULT_ON", "CONFIG_INIT_STACK_ALL_ZERO"}},
 	{Name: "seccomp filter in a child -> SIGSYS", Covers: []string{"CONFIG_SECCOMP_FILTER"}},
 	{Name: "new tap device as root has disable_ipv6 1", Covers: []string{"cmdline:ipv6.disable_ipv6=1"}},
 	{Name: "new tap device as root has send_redirects 0", Covers: []string{"net.ipv4.conf.default.send_redirects"}},

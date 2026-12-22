@@ -115,8 +115,8 @@ func trySpectreV1() error {
 const sysSyslogSizeBuffer = 10
 
 // tryMemAutoInit reads the kernel log, for judgeMemAutoInit. The kernel
-// says once, early in the boot, whether it clears memory when it hands it
-// out and when it takes it back.
+// says once, early in the boot, whether it zeroes stack variables, and
+// whether it clears memory when it hands it out and when it takes it back.
 func tryMemAutoInit() error {
 	log, err := readKernelLog()
 	if err != nil {

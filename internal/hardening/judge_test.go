@@ -341,8 +341,10 @@ func TestJudgeMemAutoInit(t *testing.T) {
 	tests := []struct{ name, log, want string }{
 		{"both on", before + "<6>[    0.012345] mem auto-init: stack:all(zero), heap alloc:on, heap free:on\n" +
 			"<6>[    0.012346] mem auto-init: clearing system memory may take some time...\n", ""},
-		{"Ubuntu", before + "<6>[    0.012345] mem auto-init: stack:off, heap alloc:on, heap free:off\n",
-			"got heap alloc:on, heap free:off"},
+		{"Ubuntu", before + "<6>[    0.025402] mem auto-init: stack:all(zero), heap alloc:on, heap free:off\n",
+			"got stack:all(zero), heap alloc:on, heap free:off"},
+		{"stack off", before + "<6>[    0.012345] mem auto-init: stack:off, heap alloc:on, heap free:on\n",
+			"got stack:off, heap alloc:on, heap free:on"},
 		{"no line", before, `control: no "mem auto-init: stack:" line in the kernel log`},
 	}
 	for _, tt := range tests {
