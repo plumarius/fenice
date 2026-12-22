@@ -35,11 +35,11 @@ From the Mac:
 
 ```
 $ fenice create fowl --repo <you>/fowl
-fowl running, 10.122.3.2 (2.4 s).
+fowl running, 10.122.0.14 (2.4 s).
 $ ssh fowl
 $ fenice list
 NAME   CPUS  MEM  DISK  STATE    ADDRESS     BACKUP            CLAUDE LOGIN  GH TOKEN
-fowl   4     4G   12G   running  10.122.3.2  2026-12-13 03:00  ok            expires in 61 d
+fowl   4     4G   12G   running  10.122.0.14 2026-12-13 03:00  ok            expires in 61 d
 ```
 
 ## How it works

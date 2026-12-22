@@ -25,8 +25,8 @@ from typed values that it checks first:
 out, err := network.RenderVMAdd(network.VM{
     ID:       3,
     Veth:     "vf-3",
-    Guest:    netip.MustParseAddr("10.122.3.2"),
-    Resolver: netip.MustParseAddr("10.123.3.1"),
+    Guest:    netip.MustParseAddr("10.122.0.14"),
+    Resolver: netip.MustParseAddr("10.123.0.7"),
 })
 // then: nft -f - with out on stdin, one transaction
 ```

@@ -16,8 +16,8 @@ an old UDP entry of the deleted VM, past its own allowlist and its log, for
 as long as the entry lives (120 s for a UDP stream).
 
 Example: VM A (`vf-3`, `egress: internet`) has a UDP flow from
-`10.200.0.14:5000` to `203.0.113.9:53`. A is deleted. VM B is created with
-`egress: allowlist`, gets `vf-3`, and so gets `10.200.0.14`. B sends from
+`10.122.0.14:5000` to `203.0.113.9:53`. A is deleted. VM B is created with
+`egress: allowlist`, gets `vf-3`, and so gets `10.122.0.14`. B sends from
 port 5000 to `203.0.113.9:53`: the packet matches A's entry and passes.
 
 ## Decision

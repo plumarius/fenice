@@ -42,7 +42,7 @@ Create a fine-grained GitHub token (opens the browser).
   Permissions: Contents, Pull requests, Issues (read and write)
 Paste the token: ****
 Token reaches <you>/fowl, expires 2027-03-14. OK.
-fowl running, 10.200.3.2 (2.4 s).
+fowl running, 10.122.0.14 (2.4 s).
 Installing dev tools (guest/setup/dev.sh)... done (1 min 10 s).
 Try: ssh fowl
 
@@ -53,7 +53,7 @@ fowl$ git push          # PRs squash-merge on GitHub, which signs main
 $ fenice list
 ! backup of fowl failed last night (NAS unreachable)
 NAME   CPUS  MEM  DISK  STATE    ADDRESS     BACKUP            CLAUDE LOGIN  GH TOKEN
-fowl   4     4G   12G   running  10.200.3.2  2026-12-13 03:00  ok            expires in 61 d
+fowl   4     4G   12G   running  10.122.0.14 2026-12-13 03:00  ok            expires in 61 d
 
 $ fenice create scratch                 # just an isolated VM, no credentials
 $ fenice create fuzz --cores 4 --mem 12G --no-backup

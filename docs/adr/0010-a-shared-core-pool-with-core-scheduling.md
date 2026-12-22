@@ -13,7 +13,7 @@ same moment. The rule of decision 26, "two VMs never share a core", becomes
 this is in `docs/research/vm-density-and-overcommit.md`.
 
 ```
-core 0       threads 0,6         Host: feniced, dnsmasq, interrupts
+core 0       threads 0,6         Host: feniced, DNS workers, interrupts
 cores 1-5    threads 1-5,7-11    Shared pool, minus any Dedicated cores
 
 $ fenice create fowl                     # Shared pool, 4 vCPUs, 4G
@@ -46,7 +46,23 @@ $ fenice create fuzz --cores 2 --mem 12G # cores 4-5 (threads 4,5,10,11) are Ded
   cookie too, so the Host's own tasks do not run beside them either.
 - A Shared pool VM gets `cpuset.cpus` set to the pool's threads and
   `cpu.weight` for fairness. A VM with Dedicated cores gets an exclusive
-  cpuset partition (`cpuset.cpus.partition=root`), as before.
+  cpuset partition (`cpuset.cpus.partition=root`), as before. Its parent
+  cgroup, `fenice/vms` (ADR 0015), is not a partition root, so this is what
+  the kernel calls a remote partition
+  (`Documentation/admin-guide/cgroup-v2.rst`). `feniced` must first write
+  the cores to `cpuset.cpus.exclusive` of every cgroup on the path, from the
+  top down:
+
+  ```
+  4-5,10-11 -> fenice/cpuset.cpus.exclusive
+  4-5,10-11 -> fenice/vms/cpuset.cpus.exclusive
+  4-5,10-11 -> fenice/vms/vm-3/cpuset.cpus.exclusive
+  root      -> fenice/vms/vm-3/cpuset.cpus.partition
+  ```
+
+  The first two files hold the cores of all Dedicated VMs together. A bad
+  partition gives no write error, so `feniced` reads the last file back and
+  fails the start when it says `root invalid (...)`.
 - Creating or starting a VM with Dedicated cores fails if the Shared pool
   would keep fewer than 1 core. The Shared pool shrinks and grows as
   Dedicated VMs start and stop, so `feniced` rewrites the cpuset of the pool's
@@ -76,3 +92,6 @@ $ fenice create fuzz --cores 2 --mem 12G # cores 4-5 (threads 4,5,10,11) are Ded
   mostly-idle coding VMs. `CONFIG_SCHED_CORE=y` stays in the Host kernel so
   Boards with newer CPUs (or the Dell, if M1b confirms GDS is mitigated and
   builds need the extra threads) can turn SMT + core scheduling on cleanly.
+  The Dell Board's command line does not have `nosmt` yet; #78 adds it. With
+  SMT off, the core scheduling calls return `ENODEV`, and `feniced` then
+  starts the VM without a cookie.

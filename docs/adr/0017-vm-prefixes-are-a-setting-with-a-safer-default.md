@@ -47,8 +47,9 @@ default should still work for almost everyone.
   It lives in the same Host-side settings file as #319's static address.
   The CLI writes it at install, from the Site config. With no file, the
   Host uses the default.
-- **A valid value** is a `/15` inside `10.0.0.0/8`, `172.16.0.0/12` or
-  `192.168.0.0/16`, aligned to its mask. Anything else is refused at boot
+- **A valid value** is a `/15` inside `10.0.0.0/8` or `172.16.0.0/12`, aligned
+  to its mask. `192.168.0.0/16` is smaller than a `/15`, so it cannot hold
+  one. Anything else is refused at boot
   with a clear message on the console, and the Host stays without VMs.
 - **The value changes only while no VM runs.** A VM's address comes from
   the prefix and its short id (ADR 0013, ADR 0014) and reaches the guest

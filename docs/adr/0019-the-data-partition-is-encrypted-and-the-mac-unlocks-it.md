@@ -163,7 +163,9 @@ reboot.
 - `discard` stays on through dm-crypt (`allow_discards`). A disk copy
   then shows which blocks are free, but not what is in them.
 - **Opening the partition without `feniced`.** Plain dm-crypt maps any
-  key with no error, so the Rescue path checks the key first. The Rescue
+  key with no error, so the Rescue path checks the key first. While the
+  Rescue image is on ice (ADR 0009), a Debian live USB with the script below
+  is the only path. When it exists, the Rescue
   image's static Go `fenice-probe` reads the recovery file, opens
   `wrapped` from `FENICE-META` with the unlock key, checks that it gives
   the same volume key as the file, and maps with the same Go code as

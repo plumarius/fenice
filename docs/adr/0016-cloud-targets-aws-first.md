@@ -38,7 +38,9 @@ and what "supported" means.
   open port is `feniced`'s, which refuses any client without a pinned
   key (ADR 0020), and the provider, the cloud account and a
   legal order to a US provider are named in THREAT_MODEL.md.
-- **The Host holds no cloud credential.** All cloud API calls run on the
+- **The Host holds no cloud credential, with one exception:** the key of
+  the backup bucket (ADR 0021), which can add backups and not delete them,
+  and reaches nothing else. All cloud API calls run on the
   Mac, with the user's own login, at install and for day-2 work (console,
   reboot, delete). On AWS the instance has no IAM role, and the metadata
   service is off after first boot (IMDSv2 with hop limit 1 until then).

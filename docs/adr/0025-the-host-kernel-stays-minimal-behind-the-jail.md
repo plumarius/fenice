@@ -63,7 +63,8 @@ code that escaped the jail        jail: no help   minimal kernel: helps
 - A change that turns a Host kernel option on must say why fenice needs
   it in `os/kernel/rules.txt` or in its fragment, and, if the option is
   hardening, follow ADR 0011.
-- Each option turned off for security has a **Proof** under ADR 0011
+- Each option turned off for security has a **Proof** under ADR 0011, or
+  an exception with a reason where no proof is possible. The proof shows
   that the dangerous thing fails on the running kernel, for example
   `finit_module -> ENOSYS` for `CONFIG_MODULES`.
 - A Linux CVE in code that is turned off is "not affected" with no
