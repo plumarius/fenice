@@ -47,9 +47,12 @@ git ls-files -z | xargs -0 tar --no-xattrs -cf - | tar -xf - -C "$work/src"
 pkgs=$(GOOS=linux GOARCH=amd64 go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}} {{.Dir}}{{end}}' ./...)
 echo "$pkgs" | while read -r pkg dir; do
 	[ -n "$pkg" ] || continue
-	# The layer test runs go list, and the VM has no Go. It does not depend
-	# on the OS, and make check runs it on the Mac.
-	[ "$pkg" != github.com/plumarius/fenice/tests/layers ] || continue
+	# The layer test runs go list, and the lint and vulncheck tests run
+	# golangci-lint and govulncheck through go tool, and the VM has no Go.
+	# They do not depend on the OS, and make check runs them on the Mac.
+	case $pkg in
+	github.com/plumarius/fenice/tests/layers | github.com/plumarius/fenice/tests/lint | github.com/plumarius/fenice/tests/vulncheck) continue ;;
+	esac
 	rel=${dir#"$root"/}
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$work/bin/$(echo "$rel" | tr / _).test" "$pkg"
 	echo "$rel" >>"$work/bin/packages"

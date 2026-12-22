@@ -33,6 +33,9 @@ var stock = map[string]string{
 	"swapon -> ENOSYS":          "fails",
 	// Ubuntu has IA32_EMULATION, so int 0x80 returns.
 	"int 0x80 -> SIGSEGV": "fails",
+	// Ubuntu has BPF_JIT, and COMPAT through IA32_EMULATION.
+	"/proc/sys/net/core/bpf_jit_enable -> ENOENT": "fails",
+	"/proc/sys/vm/mmap_rnd_compat_bits -> ENOENT": "fails",
 	// Ubuntu keeps the vsyscall page in mode XONLY, so the call returns.
 	"call vsyscall page -> SIGSEGV": "fails",
 	"syslog as non-root -> EPERM":   "same: Ubuntu sets kernel.dmesg_restrict=1 too",
@@ -136,9 +139,10 @@ var stock = map[string]string{
 	"/proc/slabinfo as root lists memdup_user- caches":        "same: Ubuntu turns on SLAB_BUCKETS too",
 	"/proc/sys/kernel/core_pattern -> ENOENT":                 "fails",
 	"write through /proc/self/mem to a read-only page -> EIO": "fails",
-	// Ubuntu clears memory on alloc but not on free.
-	"kernel log says heap alloc:on, heap free:on": "fails",
-	"spectre_v1 file says Mitigation":             "same: Ubuntu has the mitigations on too",
+	// Ubuntu zeroes stack variables and clears memory on alloc, but not on
+	// free.
+	"kernel log says stack:all(zero), heap alloc:on, heap free:on": "fails",
+	"spectre_v1 file says Mitigation":                              "same: Ubuntu has the mitigations on too",
 	// Ubuntu builds KVM with SMM, Xen and Hyper-V emulation, and kvm_intel
 	// and kvm_amd with nested on, and the runner has /dev/kvm.
 	"KVM_SMI on a vCPU -> ENOTTY":               "fails",

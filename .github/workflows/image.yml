@@ -214,10 +214,17 @@ jobs:
       # The ccache is on the root disk, which has little room (see Pick the
       # build disk), so it is kept small: the shared ccache of the Mac build
       # machine is 2.1 GB after many builds of both Boards.
+      # On a release tag the version is the tag without its "v", as the
+      # Makefile would find it with git describe. It is passed here, so it
+      # does not depend on the tag being in the shallow checkout.
       - name: make os
         env:
           CCACHE_MAXSIZE: 2G
-        run: make os BOARD="$BOARD"
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            set -- VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          make os BOARD="$BOARD" "$@"
 
       # The kernel's numbers against os/kernel/metrics.txt, which comes from
       # the build machine (#373): a difference is a warning, not a failure.

@@ -97,6 +97,7 @@ var allowedKeys = map[string]bool{
 	"up":        true,
 	"healthy":   true,
 	"line":      true,
+	"n":         true, // a count, see ReportDrops
 }
 
 // Options configures a SafeHandler returned by NewHandler.
