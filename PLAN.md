@@ -344,6 +344,8 @@ fenice/
   api/fenice/v1/*.proto
   tools/buf/go.mod       # buf alone, run with `go tool -modfile=tools/buf/go.mod buf`
   tools/protoc/go.mod    # protoc-gen-go and protoc-gen-connect-go
+  tools/golangci-lint/go.mod  # golangci-lint, run by make lint
+  tools/govulncheck/go.mod    # govulncheck, run by make vulncheck
   os/                    # Buildroot BR2_EXTERNAL tree, name FENICE
     external.desc  Config.in  external.mk
     configs/             # qemu_test_defconfig, dell_precision_5540_defconfig, rescue_defconfig,
@@ -439,7 +441,7 @@ fenice/
 
 ### CI (GitHub Actions)
 
-- Every pull request and push: `go vet`, golangci-lint, unit tests, `buf lint`
+- Every pull request and push: `go vet`, golangci-lint, govulncheck, unit tests, `buf lint`
   and `buf breaking`, generated code up to date, commit subjects, shellcheck,
   the kernel config check script, that `os/kernel/metrics.txt` matches
   the resolved config of each Board, and the nftables ruleset loaded into

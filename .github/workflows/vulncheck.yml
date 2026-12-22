@@ -1,0 +1,33 @@
+name: Vulnerabilities
+
+# A daily govulncheck run (#508). The govulncheck job in ci.yml checks every
+# pull request, but a vulnerability published for code that did not change
+# shows up there only at the next pull request. This run finds it within a
+# day. A failed scheduled run sends an email; it writes no issue.
+on:
+  schedule:
+    # Every day at 06:17 UTC.
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.x
+          check-latest: true
+          cache-dependency-path: |
+            go.sum
+            tools/govulncheck/go.sum
+      - run: make vulncheck

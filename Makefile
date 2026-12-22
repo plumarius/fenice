@@ -16,10 +16,13 @@ BUF     := go tool -modfile=tools/buf/go.mod buf
 # GOOS and GOARCH below change only what it checks, not the binary.
 LINT     = $(shell go tool -n -modfile=tools/golangci-lint/go.mod golangci-lint)
 
+# govulncheck, pinned in tools/govulncheck/go.mod, built the same way as LINT.
+VULNCHECK = $(shell go tool -n -modfile=tools/govulncheck/go.mod govulncheck)
+
 # Decision 5 in PLAN.md: no cgo, for the builds and for every check.
 export CGO_ENABLED := 0
 
-.PHONY: cli agent check check-deps check-linux lint generate os toolchain toolchain-hash kernel-config kernel-metrics kernel-metrics-compare guest-kernel-config test test-vm build-machine guest-image jail-tools
+.PHONY: cli agent check check-deps check-linux lint vulncheck generate os toolchain toolchain-hash kernel-config kernel-metrics kernel-metrics-compare guest-kernel-config test test-vm build-machine guest-image jail-tools
 
 # Every shell script, for shellcheck. scripts/ also holds the git hooks.
 SHELL_SCRIPTS := $(shell find scripts -type f) $(wildcard os/board/*/*.sh tests/*/run.sh) \
@@ -98,8 +101,18 @@ BOOT_EXPECT ?= login:
 BOOT_PLUG_AFTER ?=
 endif
 BOOT_EXPECT ?= $(BOOT_EXPECT_HOST)
+# After the health line, a normal build's first boot presses the ACPI power
+# button: the tiny power button driver sends signal 38 to fenice-init, which
+# shuts down and powers off (#465, #468). A debug build is left running.
+define BOOT_POWERDOWN_HOST
+fenice-init: shutdown: signal 38, power off
+reboot: Power down
+endef
+ifneq ($(DEBUG),1)
+BOOT_POWERDOWN ?= $(BOOT_POWERDOWN_HOST)
+endif
 BOOT_PLUG_AFTER ?= fenice-init: uplink: waiting for carrier
-export BOOT_EXPECT BOOT_TIMEOUT BOOT_PLUG_AFTER
+export BOOT_EXPECT BOOT_TIMEOUT BOOT_PLUG_AFTER BOOT_POWERDOWN
 
 # The boot budgets (#156): the first health line must be HEALTHY with an
 # uptime (up=) of at most this many seconds (scripts/check-boot-budget). Each
@@ -166,6 +179,15 @@ check:
 lint:
 	GOOS=linux GOARCH=amd64 $(LINT) run ./...
 
+# Known vulnerabilities that the code can reach, in the dependencies and in
+# the standard library of the Go that runs it. Linux and amd64 for the same
+# reason as lint: with GOOS=darwin the Linux-only files are not analyzed.
+# The text output is the gate: with -json or -format, govulncheck exits 0
+# whatever it finds. It reads the database at vuln.go.dev, so, like
+# check-deps, it is not part of make check; the govulncheck job of CI runs it.
+vulncheck:
+	GOOS=linux GOARCH=amd64 $(VULNCHECK) ./...
+
 # Compares the dependency pins (Firecracker, the kernel, Buildroot, the Go
 # tool modules, the Debian snapshot) with upstream (tools/checkdeps, #479).
 # It reads the network, so it is not part of make check; a weekly workflow
@@ -187,7 +209,7 @@ ifeq ($(shell uname -s),Darwin)
 # On the Mac, run the same target in the Linux build machine (scripts/build-machine).
 os toolchain kernel-config kernel-metrics kernel-metrics-compare guest-kernel-config guest-image test:
 	orb -m $(BUILD_MACHINE) env BOOT_EXPECT="$$BOOT_EXPECT" BOOT_TIMEOUT="$$BOOT_TIMEOUT" \
-		BOOT_PLUG_AFTER="$$BOOT_PLUG_AFTER" \
+		BOOT_PLUG_AFTER="$$BOOT_PLUG_AFTER" BOOT_POWERDOWN="$$BOOT_POWERDOWN" \
 		make -C $(CURDIR) $@ BOARD=$(BOARD) DEBUG=$(DEBUG)
 else
 # The real build checks its own kernel configs (the Host's and the guest's)
@@ -297,12 +319,12 @@ test:
 	tests/boot/run.sh bin/fenice-$(IMAGE).img bin/fenice-$(IMAGE).serial.log
 ifneq ($(DEBUG),1)
 	scripts/check-boot-budget bin/fenice-$(IMAGE).serial.log $(BOOT_BUDGET)
-	BOOT_NIC=none BOOT_PLUG_AFTER= BOOT_EXPECT='fenice: FAILED uplink: no address after 30s' \
+	BOOT_NIC=none BOOT_PLUG_AFTER= BOOT_POWERDOWN= BOOT_EXPECT='fenice: FAILED uplink: no address after 30s' \
 		BOOT_REJECT='fenice: HEALTHY' tests/boot/run.sh bin/fenice-$(IMAGE).img bin/fenice-$(IMAGE).no-uplink.serial.log
 	mkdir -p bin/loader-initrd
 	echo probe >bin/loader-initrd/fenice-probe
 	cd bin/loader-initrd && echo fenice-probe | cpio --quiet -o -H newc >../fenice-loader.initrd
-	BOOT_KERNEL=bin/fenice-$(IMAGE).efi BOOT_APPEND=fenice_probe BOOT_INITRD=bin/fenice-loader.initrd \
+	BOOT_POWERDOWN= BOOT_KERNEL=bin/fenice-$(IMAGE).efi BOOT_APPEND=fenice_probe BOOT_INITRD=bin/fenice-loader.initrd \
 		BOOT_EXPECT='fenice: HEALTHY' BOOT_REJECT="$$(printf 'Unknown kernel command line parameters\nRAMDISK:')" \
 		tests/boot/run.sh bin/fenice-$(IMAGE).img bin/fenice-$(IMAGE).loader.serial.log
 endif
