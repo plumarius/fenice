@@ -22,7 +22,7 @@ a setting with the default `10.122.0.0/15`: `10.122.0.0/16` for VMs and
 `10.123.0.0/16` for the links, as in the examples below. ADR 0020 adds
 one stateless rule to the VM namespace's input table, described under
 "The VM namespace". #134 wrote the ruleset and added rules from its
-review and from `docs/research/vm-network-isolation-cases.md`; they are
+review and from a study of VM network isolation cases; they are
 under "The ruleset of #134". ADR 0024 says how the rules are rendered.
 
 ```
@@ -33,18 +33,32 @@ under "The ruleset of #134". ADR 0024 says how the rules are rendered.
  |     one chain and its sets per VM, masquerade to the uplink        |
  |   conntrack: one entry per connection; a ct count cap per VM       |
  |   feniced: the only process that writes any nftables table         |
- |   vf-3  10.123.3.0/31     route 10.122.3.0/30 via 10.123.3.1       |
+ |   vf-3  10.123.0.6/31     route 10.122.0.12/30 via 10.123.0.7      |
  +------+-------------------------------------------------------------+
         | veth
  +------+-----------------------------------------+
  | VM namespace of VM 3 (fowl)                    |
- |   up0   10.123.3.1/31, default via 10.123.3.0  |
- |   tap0  10.122.3.1/30 (gateway), rp_filter=1   |
- |   feniced dns-worker on 10.122.3.1:53, CapEff 0|
+ |   up0   10.123.0.7/31, default via 10.123.0.6  |
+ |   tap0  10.122.0.13/30 (gateway), rp_filter=1  |
+ |   feniced dns-worker 10.122.0.13:53, CapEff 0  |
  |   table inet fenice_vm: stateless, no ct       |
- |   jailer -> firecracker, guest 10.122.3.2      |
+ |   jailer -> firecracker, guest 10.122.0.14     |
  +------------------------------------------------+
 ```
+
+A VM's addresses come from its short id `n` alone. The VM's `/30` starts
+at the VM prefix plus `4 * n`, and its link's `/31` at the link prefix plus
+`2 * n`:
+
+```
+n = 3:    10.122.0.12/30, gateway .13, guest .14   link 10.123.0.6/31, root .6, up0 .7
+n = 300:  10.122.4.176/30, gateway .177, guest .178   link 10.123.2.88/31, root .88, up0 .89
+```
+
+A `/16` then holds a `/30` for each id from 1 to 16383, the range that
+`internal/network` accepts. The test scripts of milestone 2 in `tests/jail`
+use a simpler form, `10.122.n.0/30`, for ids 1 to 99. They are not in any
+image, and `feniced` does not copy that form.
 
 The VM's own table, loaded by `feniced` from the root namespace, as
 `internal/network/nft/fenice_vm.nft.tmpl` renders it for VM 3:
@@ -78,16 +92,16 @@ table inet fenice_vm {
         type filter hook input priority filter; policy drop;
         meta nfproto != ipv4 drop
         iifname "lo" accept
-        iifname "tap0" ip saddr != 10.122.3.2 counter name "spoof_to_local" drop
-        iifname "tap0" ip daddr 10.122.3.1 meta l4proto { tcp, udp } th dport 53 accept
-        iifname "tap0" ip saddr 10.122.3.2 ip daddr 10.122.3.1 tcp dport 40000-40999 accept
-        iifname "up0" ip daddr 10.123.3.1 accept
+        iifname "tap0" ip saddr != 10.122.0.14 counter name "spoof_to_local" drop
+        iifname "tap0" ip daddr 10.122.0.13 meta l4proto { tcp, udp } th dport 53 accept
+        iifname "tap0" ip saddr 10.122.0.14 ip daddr 10.122.0.13 tcp dport 40000-40999 accept
+        iifname "up0" ip daddr 10.123.0.7 accept
         counter name "input_other" drop
     }
     chain forward {
         type filter hook forward priority filter; policy accept;
         meta nfproto != ipv4 drop
-        iifname "tap0" ip saddr != 10.122.3.2 counter name "spoof_from_guest" drop
+        iifname "tap0" ip saddr != 10.122.0.14 counter name "spoof_from_guest" drop
         iifname "tap0" ip daddr @private4 counter name "private_from_guest" drop
     }
 }
@@ -190,17 +204,17 @@ The numbers are those of the research note. Options 1 to 3 are the ones
   the table stateless. `feniced` binds each forward's socket to a port
   from a range kept out of the kernel's ephemeral ports
   (`net.ipv4.ip_local_reserved_ports`), so the resolver never uses one. The
-  rule accepts TCP from the guest address to that range only:
+  rule accepts TCP from the guest address to that range on the gateway only:
 
   ```
-  iifname "tap0" ip saddr 10.122.3.2 tcp dport 40000-40999 accept
+  iifname "tap0" ip saddr 10.122.0.14 ip daddr 10.122.0.13 tcp dport 40000-40999 accept
   ```
 
   A guest can then reach only sockets that a forward opened, and those
   carry its own traffic anyway.
 - **`feniced` enters each VM namespace** to load this table and to set
-  `rp_filter=1` on `tap0` (for example with `google/nftables`'
-  `WithNetNSFd`). Nothing else in the namespace can change the table.
+  `rp_filter=1` on `tap0`. It starts `nft` inside the namespace (ADR 0024).
+  Nothing else in the namespace can change the table.
 - **The resolver holds no capability and never starts as root.** `feniced`
   pre-binds the UDP and TCP `:53` sockets inside the VM namespace and passes
   the file descriptors (`ExtraFiles`) to `/proc/self/exe dns-worker` running

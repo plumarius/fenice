@@ -17,7 +17,9 @@ for people who run fenice on their own AMD machine.
 
 - **A Board has exactly one CPU vendor.** A Board is one machine model
   (ADR 0009), so it never needs both. The Hardware report already names
-  the CPU; `make board-config` writes the vendor into the Board.
+  the CPU; `make board-config` writes the vendor into the Board. While
+  milestone 7b is on ice (ADR 0009), a person writes the vendor in the
+  Board by hand.
 - **The kernel rules split by vendor.** `os/kernel/rules.txt` keeps the
   rules for every Board. Two new files hold the rest, and
   `scripts/check-kernel-config` adds the one for the Board's vendor:
