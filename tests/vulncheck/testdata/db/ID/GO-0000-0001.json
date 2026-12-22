@@ -1,0 +1,13 @@
+{
+  "id": "GO-0000-0001",
+  "modified": "2026-01-01T00:00:00Z",
+  "summary": "Fixture: strings.ToUpper is vulnerable in every version",
+  "database_specific": {},
+  "affected": [
+    {
+      "package": {"ecosystem": "Go", "name": "stdlib"},
+      "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}]}],
+      "ecosystem_specific": {"imports": [{"path": "strings", "symbols": ["ToUpper"]}]}
+    }
+  ]
+}
