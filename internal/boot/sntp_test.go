@@ -194,6 +194,21 @@ func TestParseSNTPReplyFarPastTheFloor(t *testing.T) {
 	}
 }
 
+// time.cloudflare.com has two IPv4 addresses, so two samples is the usual
+// case. With a clock 150 years past the floor, the sum of the two offsets is
+// below the smallest time.Duration.
+func TestCombineOffsetsFarPastTheFloor(t *testing.T) {
+	const year = 365 * 24 * time.Hour
+	a, b := -150*year, -150*year+10*time.Millisecond
+	got, err := combineOffsets([]sntpSample{{offset: a}, {offset: b}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := a + 5*time.Millisecond; got != want {
+		t.Errorf("combineOffsets = %v, want %v", got, want)
+	}
+}
+
 func TestCombineOffsets(t *testing.T) {
 	s := func(offsets ...time.Duration) []sntpSample {
 		var list []sntpSample

@@ -144,7 +144,9 @@ func combineOffsets(samples []sntpSample) (time.Duration, error) {
 		if offsets[1]-offsets[0] > time.Second {
 			return 0, fmt.Errorf("the servers disagree: %v and %v", offsets[0], offsets[1])
 		}
-		return (offsets[0] + offsets[1]) / 2, nil
+		// Not (a + b) / 2: with a clock far past the floor, the sum of the
+		// two offsets would overflow a Duration.
+		return offsets[0] + (offsets[1]-offsets[0])/2, nil
 	}
 	return offsets[len(offsets)/2], nil
 }
