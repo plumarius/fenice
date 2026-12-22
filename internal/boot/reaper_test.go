@@ -76,6 +76,28 @@ func TestReaperCollectsAChildItDidNotStart(t *testing.T) {
 	}
 }
 
+// The shutdown reaps until Reap says that no child is running.
+func TestReaperSaysWhenNoChildIsLeft(t *testing.T) {
+	r := NewReaper()
+	done, err := r.Start(exec.Command("sh", "-c", "sleep 0.2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Reap() {
+		t.Fatal("Reap says no child is running while sleep runs")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for r.Reap() {
+		if time.Now().After(deadline) {
+			t.Fatal("Reap still says a child is running after 10 s")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if ws := <-done; ws.ExitStatus() != 0 {
+		t.Errorf("got exit status %d, want 0", ws.ExitStatus())
+	}
+}
+
 func TestReaperRunGivesTheEndAndTheOutput(t *testing.T) {
 	r := NewReaper()
 	reapAllTheTime(t, r)

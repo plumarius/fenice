@@ -5,8 +5,8 @@
 # the serial console.
 #
 # Usage: BOOT_EXPECT=TEXT [BOOT_TIMEOUT=SECONDS] [BOOT_PLUG_AFTER=TEXT]
-#        [BOOT_NIC=none] [BOOT_REJECT=TEXT] [BOOT_KERNEL=FILE
-#        [BOOT_APPEND=TEXT] [BOOT_INITRD=FILE]] run.sh IMG LOG
+#        [BOOT_NIC=none] [BOOT_REJECT=TEXT] [BOOT_POWERDOWN=TEXT]
+#        [BOOT_KERNEL=FILE [BOOT_APPEND=TEXT] [BOOT_INITRD=FILE]] run.sh IMG LOG
 #   IMG              the host disk image (bin/fenice-BOARD.img)
 #   LOG              where the serial console is written; kept after the test
 #   BOOT_EXPECT      fixed strings, one per line; the test passes when each
@@ -17,6 +17,11 @@
 #   BOOT_NIC         "none" boots with no network card at all
 #   BOOT_REJECT      fixed strings, one per line; the test fails when one of
 #                    them is in a line of LOG
+#   BOOT_POWERDOWN   fixed strings, one per line. When set, after BOOT_EXPECT
+#                    the test presses the ACPI power button (QMP
+#                    system_powerdown), and passes only when each string is
+#                    in a line of LOG and QEMU has stopped by itself, within
+#                    BOOT_TIMEOUT seconds more
 #   BOOT_KERNEL      when set, QEMU starts this EFI file itself instead of
 #                    the firmware starting the disk, the way a boot loader
 #                    can; the disk stays attached
@@ -48,6 +53,7 @@ timeout=${BOOT_TIMEOUT:-120}
 plug_after=${BOOT_PLUG_AFTER:-}
 nic=${BOOT_NIC:-}
 reject=${BOOT_REJECT:-}
+powerdown=${BOOT_POWERDOWN:-}
 kernel=${BOOT_KERNEL:-}
 append=${BOOT_APPEND:-}
 initrd=${BOOT_INITRD:-}
@@ -142,10 +148,11 @@ complete_lines() {
 	fi
 }
 
-# all_found: every line of BOOT_EXPECT is in a complete line of LOG.
+# all_found [TEXT]: every line of TEXT, BOOT_EXPECT by default, is in a
+# complete line of LOG.
 all_found() {
 	complete_lines >"$work/complete.log"
-	printf '%s\n' "$expect" | while IFS= read -r line; do
+	printf '%s\n' "${1-$expect}" | while IFS= read -r line; do
 		[ -z "$line" ] || grep -qF -- "$line" "$work/complete.log" || exit 1
 	done
 }
@@ -186,11 +193,34 @@ if [ -n "$plug_after" ]; then
 	reason="\"$plug_after\" never appeared, so the cable was never plugged in"
 elif found=$(rejected) && [ -n "$found" ]; then
 	reason="\"$found\" appeared"
-elif all_found; then
+elif all_found && [ -z "$powerdown" ]; then
 	echo "boot-test: found every line of BOOT_EXPECT after about ${waited}s"
 	exit 0
+elif all_found; then
+	echo "boot-test: found every line of BOOT_EXPECT after about ${waited}s; pressing the power button"
+	qmp system_powerdown
+	# Both: the lines show that the Host powered off and did not restart
+	# (with -no-reboot QEMU stops on either), and the stop shows that the
+	# power off reached the firmware.
+	waited=0
+	while ! { all_found "$powerdown" && ! kill -0 "$pid" 2>/dev/null; }; do
+		if [ "$waited" -ge "$timeout" ]; then
+			break
+		fi
+		sleep 1
+		waited=$((waited + 1))
+	done
+	if ! all_found "$powerdown"; then
+		reason="no power down lines after ${timeout}s"
+	elif kill -0 "$pid" 2>/dev/null; then
+		reason="QEMU still runs ${timeout}s after the power down lines"
+	else
+		echo "boot-test: powered off after about ${waited}s"
+		exit 0
+	fi
+	expect=$powerdown
 fi
-echo "boot-test: $reason. BOOT_EXPECT:" >&2
+echo "boot-test: $reason. Expected:" >&2
 printf '%s\n' "$expect" | sed 's/^/  /' >&2
 echo "The end of $log:" >&2
 # Only printable ASCII: the firmware writes terminal escape codes.

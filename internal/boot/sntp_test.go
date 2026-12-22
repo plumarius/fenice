@@ -87,15 +87,18 @@ func goodReply(ahead time.Duration, edit func(b []byte)) func(req []byte) []byte
 }
 
 func TestSNTPQueryMeasuresTheOffset(t *testing.T) {
-	var req []byte
+	// The reply function runs on the server goroutine. The channel hands
+	// the request to the test, so the race detector sees the two ordered.
+	reqs := make(chan []byte, 1)
 	server := ntpServer(t, func(r []byte) []byte {
-		req = append([]byte(nil), r...)
+		reqs <- append([]byte(nil), r...)
 		return goodReply(365*24*time.Hour, nil)(r)
 	})
 	s, err := sntpQuery(server, testFloor, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
+	req := <-reqs
 	if d := s.offset - 365*24*time.Hour; d < -50*time.Millisecond || d > 50*time.Millisecond {
 		t.Errorf("offset = %v, want about one year", s.offset)
 	}
