@@ -11,6 +11,7 @@ import (
 	"net/netip"
 
 	"github.com/plumarius/fenice/internal/network"
+	"github.com/plumarius/fenice/internal/vmnet"
 )
 
 // FenicedPort is feniced's port in the rendered root table.
@@ -27,8 +28,8 @@ func Root(uplink string) network.Root {
 	return network.Root{
 		Uplink:      uplink,
 		FenicedPort: FenicedPort,
-		VMPrefix:    netip.MustParsePrefix("10.122.0.0/16"),
-		LinkPrefix:  netip.MustParsePrefix("10.123.0.0/16"),
+		VMPrefix:    vmnet.VMs,
+		LinkPrefix:  vmnet.Namespaces,
 	}
 }
 

@@ -1,18 +1,19 @@
 // Package vmnet holds the address prefixes that fenice keeps for its VMs.
-// ADR 0013 lays out these addresses. The nftables ruleset
-// (internal/network) takes them as values when it is rendered. The start
-// script of #315 is not Go, so it must use the same prefixes by hand.
+// ADR 0013 lays out these addresses, and these are the defaults of ADR 0017;
+// #346 makes them a setting. The nftables ruleset (internal/network) takes
+// them as values when it is rendered. tests/jail/vm.sh is not Go, so it must
+// use the same prefixes by hand.
 package vmnet
 
 import "net/netip"
 
 var (
-	// VMs holds one /30 per VM on the guest side, such as 10.200.3.0/30:
+	// VMs holds one /30 per VM on the guest side, such as 10.122.0.12/30:
 	// the gateway on tap0 and the guest.
-	VMs = netip.MustParsePrefix("10.200.0.0/16")
-	// Namespaces holds one /31 per VM, such as 10.201.3.0/31: the veth link
+	VMs = netip.MustParsePrefix("10.122.0.0/16")
+	// Namespaces holds one /31 per VM, such as 10.123.0.6/31: the veth link
 	// from the root namespace to the VM namespace.
-	Namespaces = netip.MustParsePrefix("10.201.0.0/16")
+	Namespaces = netip.MustParsePrefix("10.123.0.0/16")
 )
 
 // Reserved lists every prefix that fenice keeps for its VMs.

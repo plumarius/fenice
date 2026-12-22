@@ -26,9 +26,12 @@ func TestReservedPrefixes(t *testing.T) {
 
 func TestOverlap(t *testing.T) {
 	for in, want := range map[string]string{
-		"10.200.3.2/30":   "10.200.0.0/16",
-		"10.201.3.1/31":   "10.201.0.0/16",
-		"10.0.0.5/8":      "10.200.0.0/16",
+		"10.122.0.14/30":  "10.122.0.0/16",
+		"10.123.0.7/31":   "10.123.0.0/16",
+		"10.0.0.5/8":      "10.122.0.0/16",
+		"10.121.0.5/16":   "",
+		"10.124.0.5/16":   "",
+		"10.200.0.5/20":   "", // Google Cloud, europe-west9 (ADR 0017)
 		"192.168.1.20/24": "",
 	} {
 		got, ok := Overlap(netip.MustParsePrefix(in))

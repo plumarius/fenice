@@ -256,7 +256,7 @@ func TestDHCPAcquireFailsOnNak(t *testing.T) {
 // A refused lease shows up in the error, not only as a timeout: the log
 // must say why the Host has no address.
 func TestDHCPAcquireNamesARefusedLease(t *testing.T) {
-	vm := netip.MustParseAddr("10.200.3.2")
+	vm := netip.MustParseAddr("10.122.0.14")
 	conn := &fakeConn{}
 	conn.answer = func(msg []byte) [][]byte {
 		xid := binary.BigEndian.Uint32(msg[4:])
@@ -266,7 +266,7 @@ func TestDHCPAcquireNamesARefusedLease(t *testing.T) {
 		}
 	}
 	_, err := newTestClient(conn).Acquire(time.Second, time.Now())
-	if err == nil || !strings.Contains(err.Error(), "overlaps 10.200.0.0/16") {
+	if err == nil || !strings.Contains(err.Error(), "overlaps 10.122.0.0/16") {
 		t.Errorf("err = %v, want one that names the overlap", err)
 	}
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
@@ -353,7 +353,7 @@ func lanOpts(ones int, routers, dns []byte) [][]byte {
 // (ADR 0013), and a /32 leaves no room for a router on the subnet.
 func TestParseDHCPReplyRefusesLeases(t *testing.T) {
 	router := []byte{192, 168, 1, 1}
-	for _, lease := range []string{"10.200.3.2/24", "10.201.0.9/24", "10.0.0.5/8", "192.168.1.20/32", "192.168.1.0/24", "192.168.1.255/24"} {
+	for _, lease := range []string{"10.122.3.2/24", "10.123.0.9/24", "10.0.0.5/8", "192.168.1.20/32", "192.168.1.0/24", "192.168.1.255/24"} {
 		p := netip.MustParsePrefix(lease)
 		b := serverMsg(dhcpAck, 7, testMAC, p.Addr(), lanOpts(p.Bits(), router, router)...)
 		if r, err := parseDHCPReply(b, 7, testMAC); err == nil {
@@ -363,10 +363,11 @@ func TestParseDHCPReplyRefusesLeases(t *testing.T) {
 }
 
 // A /31 has no network or broadcast address (RFC 3021), and on a /16
-// 192.168.1.0 and 192.168.1.255 are hosts like any other.
+// 192.168.1.0 and 192.168.1.255 are hosts like any other. 10.200.0.0/20 is
+// a default subnet of Google Cloud, outside the VM prefixes (ADR 0017).
 func TestParseDHCPReplyAcceptsHostAddresses(t *testing.T) {
 	router := []byte{192, 168, 1, 1}
-	for _, lease := range []string{"192.168.1.0/31", "192.168.1.0/16", "192.168.1.255/16"} {
+	for _, lease := range []string{"192.168.1.0/31", "192.168.1.0/16", "192.168.1.255/16", "10.200.0.5/20"} {
 		p := netip.MustParsePrefix(lease)
 		b := serverMsg(dhcpAck, 7, testMAC, p.Addr(), lanOpts(p.Bits(), router, router)...)
 		r, err := parseDHCPReply(b, 7, testMAC)
@@ -393,14 +394,14 @@ func TestParseDHCPReplyPicksRouterAndDNS(t *testing.T) {
 	}{
 		{"router on the subnet", 24, []byte{192, 168, 1, 1}, []byte{1, 1, 1, 1}, "192.168.1.1", []string{"1.1.1.1"}},
 		{"a /31 lease", 31, []byte{192, 168, 1, 21}, []byte{1, 1, 1, 1}, "192.168.1.21", []string{"1.1.1.1"}},
-		{"router in the VM prefixes, off the subnet", 24, []byte{10, 200, 3, 1}, []byte{1, 1, 1, 1}, "", []string{"1.1.1.1"}},
+		{"router in the VM prefixes, off the subnet", 24, []byte{10, 122, 3, 1}, []byte{1, 1, 1, 1}, "", []string{"1.1.1.1"}},
 		{"router is the lease's own address", 24, []byte{192, 168, 1, 20}, nil, "", nil},
 		{"router is the network address", 24, []byte{192, 168, 1, 0}, nil, "", nil},
 		{"router is the broadcast address", 24, []byte{192, 168, 1, 255}, nil, "", nil},
 		{"a /31 lease, router is its own address", 31, []byte{192, 168, 1, 20}, nil, "", nil},
 		{"router off the subnet", 24, []byte{203, 0, 113, 1}, []byte{1, 1, 1, 1}, "", []string{"1.1.1.1"}},
 		{"first router off the subnet", 24, []byte{203, 0, 113, 1, 192, 168, 1, 1}, nil, "192.168.1.1", nil},
-		{"DNS in the VM prefixes", 24, []byte{192, 168, 1, 1}, []byte{10, 201, 0, 1, 192, 168, 1, 1}, "192.168.1.1", []string{"192.168.1.1"}},
+		{"DNS in the VM prefixes", 24, []byte{192, 168, 1, 1}, []byte{10, 123, 0, 1, 192, 168, 1, 1}, "192.168.1.1", []string{"192.168.1.1"}},
 	}
 	for _, tt := range tests {
 		b := serverMsg(dhcpAck, 7, testMAC, lan, lanOpts(tt.ones, tt.routers, tt.dns)...)
