@@ -4,7 +4,7 @@ package boot
 
 import (
 	"errors"
-	"io"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -79,11 +79,44 @@ func (r *Reaper) Run(cmd *exec.Cmd, timeout time.Duration) (ChildEnd, error) {
 		end.Status = <-done // SIGKILL cannot be caught
 		end.TimedOut = true
 	}
-	// The child is dead, so the read ends at once, unless a child of the
-	// child still holds the pipe: the deadline covers that.
-	_ = out.SetReadDeadline(time.Now().Add(time.Second))
-	end.Out, _ = io.ReadAll(io.LimitReader(out, maxChildOut))
+	if end.Out, err = readNow(out, maxChildOut); err != nil {
+		return end, fmt.Errorf("read the child's output: %w", err)
+	}
 	return end, nil
+}
+
+// readNow returns what is in the pipe now, at most limit bytes, and never
+// waits. After a child's death that is all it wrote. A read to the end would
+// wait while a child of the child still holds the pipe, and a deadline for
+// it loses the output when the machine stalls past the deadline (#529).
+func readNow(pipe *os.File, limit int) ([]byte, error) {
+	conn, err := pipe.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	buf := make([]byte, limit)
+	n := 0
+	var readErr error
+	// The function returns true, so Read calls it once and does not wait.
+	err = conn.Read(func(fd uintptr) bool {
+		for n < limit {
+			m, err := syscall.Read(int(fd), buf[n:])
+			switch {
+			case errors.Is(err, syscall.EINTR):
+				continue
+			case errors.Is(err, syscall.EAGAIN): // empty, but still held open
+				return true
+			case err != nil:
+				readErr = err
+				return true
+			case m == 0: // the end
+				return true
+			}
+			n += m
+		}
+		return true
+	})
+	return buf[:n], errors.Join(err, readErr)
 }
 
 // Reap collects every child that has exited. A child from Start gets its
