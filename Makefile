@@ -1,5 +1,14 @@
-VERSION ?= 0.0.0-dev
-COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null)
+# The version and commit that the programs print (internal/version). A
+# build of a commit that has a v* tag gets the tag without its "v", such as
+# 0.4.0; any other build gets 0.0.0-dev. The version never counts commits
+# since a tag, as git describe does: CI checks out one commit without its
+# history, so the count would make the same commit build a different image
+# there and on the build machine. COMMIT names the commit, with -dirty when
+# a tracked file differs from it. It is always 7 characters: git rev-parse
+# --short picks a length from the size of the repository, so CI's checkout
+# of one commit could get a shorter one.
+VERSION ?= $(or $(patsubst v%,%,$(shell git describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null)),0.0.0-dev)
+COMMIT  ?= $(shell git rev-parse HEAD 2>/dev/null | cut -c1-7)$(shell git status --porcelain --untracked-files=no 2>/dev/null | grep -q . && echo -dirty)
 # The commit time in Unix seconds: the Host's clock floor (decision 25).
 COMMIT_TIME ?= $(shell git log -1 --format=%ct 2>/dev/null)
 
