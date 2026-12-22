@@ -24,7 +24,7 @@ var run = map[string]try{
 	"/proc/bootconfig -> ENOENT":         {inInit, tryGone("/proc/bootconfig", "/proc/version")},
 	"mount debugfs -> ENODEV":            {asRoot, tryDebugfs},
 	"/sys/kernel/kexec_loaded -> ENOENT": {inInit, tryGone("/sys/kernel/kexec_loaded", "/sys/kernel")},
-	// /sys/power/state needs PM, which SUSPEND turns on now.
+	// /sys/power/state needs PM, which os/kernel/power.config keeps on.
 	"/sys/power/disk -> ENOENT": {inInit, tryGone("/sys/power/disk", "/sys/power/state")},
 	"/sys/firmware/efi/runtime-map -> ENOENT": {inInit,
 		tryGone("/sys/firmware/efi/runtime-map", "/sys/firmware/efi")},

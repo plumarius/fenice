@@ -127,6 +127,9 @@ A bug is fixed when its pull request adds a regression test that fails before
 the fix and passes after it. For the `fenice.net=` example above: a test boots
 init with that cmdline and checks for a clean error instead of a panic.
 
+When a lint rule can match the pattern of the bug, the pull request also adds
+the rule, as `CONTRIBUTING.md` ("A fixed bug gets a lint rule") says.
+
 When no test can show the bug, such as a hardware fault that shows only on
 the laptop, the pull request says why, and describes the manual check that
 was done and its result.

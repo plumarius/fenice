@@ -11,7 +11,7 @@ before you touch anything that a VM can reach. Coding agents also read
   changes: `main` is protected by a ruleset.
 - One pull request per user-visible change. It is squash merged after the
   owner approves it, and CI must pass: `make check`, `golangci-lint`,
-  `buf breaking`, `commit subjects` and `kernel config`.
+  `govulncheck`, `buf breaking`, `commit subjects` and `kernel config`.
 - Most work starts from an issue. Name it in the pull request
   (`Closes #12`).
 - By sending a pull request, you agree that your change is under the MIT
@@ -49,11 +49,14 @@ cd - && git worktree remove ../fenice-readme
 
 ## Checks
 
-`make check` runs what CI runs, except the image build: shellcheck (pinned in `scripts/shellcheck`, so the Mac and CI find the same warnings), the
+`make check` runs what CI runs, except the image build and govulncheck: shellcheck (pinned in `scripts/shellcheck`, so the Mac and CI find the same warnings), the
 script tests, `buf lint` and `buf format`, the generated-code check, builds
 for Linux and macOS, `go vet`, `go test`, and `golangci-lint` (`make lint`,
 pinned in `tools/golangci-lint/go.mod`). Go code is formatted with
-`gofmt` and `goimports`.
+`gofmt` and `goimports`. `make vulncheck` runs govulncheck (pinned in
+`tools/govulncheck/go.mod`), which reports known vulnerabilities that the
+code can reach. It reads vuln.go.dev, so it is not part of `make check`;
+CI runs it on every pull request.
 
 On the Mac, `make check` cannot run the Linux-only Go tests: files with
 `//go:build linux` are not even built. `make check-linux` builds their test
@@ -162,6 +165,13 @@ an item has neither a proof nor an exception, or has both, when a proof or
 exception names something that is no item anymore, and when a reason is
 empty.
 
+The command line items come from each Board's own `CONFIG_CMDLINE`, so a
+parameter removed from a Board would also remove its item. So
+`boardCmdline` in `internal/hardening/coverage.go` lists the parameters
+that every Board must have, such as `kvm_intel.nested=0`, and a test fails
+for each Board that lacks one. A parameter that only some Boards need, such
+as `console=ttyS0`, is not in that list.
+
 A rule in `scripts/check-rootfs`, such as "no shell in the image", together
 with its case in `tests/rootfs/run.sh`, is already a proof: it opens the
 real image on every build. Those rules are not items.
@@ -179,6 +189,60 @@ on than the current config.
 The `kernel config` check fails when the file is stale. Pruning pull
 requests made at the same time conflict on this file. After a rebase, run
 `make kernel-metrics` again and commit the result.
+
+## A fixed bug gets a lint rule
+
+A regression test proves that a bug is fixed in one place. The same mistake
+can still be in other files, or come back later. A lint rule that matches
+the pattern of the bug finds every copy now, and blocks new ones in CI.
+
+1. When you fix a bug, check whether a lint rule can match its pattern.
+2. If one can, add the rule in the same pull request, and fix every place it
+   finds.
+3. Use the linters that `golangci-lint` already has. First check whether
+   `gosec` has a rule for the bug that is still off in `.golangci.yml`.
+   Otherwise use `forbidigo` for a call that is never allowed, and
+   `gocritic` with `ruleguard` for a pattern, as a rule written in Go. Add
+   no new tool such as Semgrep: `golangci-lint` is already pinned in
+   `tools/golangci-lint/go.mod`.
+4. Each rule has a test in `tests/lint`: code that the rule must flag, and
+   code that it must not flag.
+5. If no rule can match the bug, say so in one line in the pull request.
+
+A ban looks like the logging rule in `.golangci.yml` (issue #423). Outside
+`internal/oplog` and `_test.go` files, it fails on any call that matches:
+
+```yaml
+forbidigo:
+  analyze-types: true
+  forbid:
+    - pattern: ^log\.(Print|Fatal|Panic)
+      pkg: ^log$
+      msg: log through internal/oplog, see docs/agents/logging.md
+    - pattern: ^slog\.(Default|SetDefault|NewJSONHandler|NewTextHandler)$
+      pkg: ^log/slog$
+      msg: build loggers with oplog.NewHandler, see docs/agents/logging.md
+```
+
+A pattern rule looks like this. It is an example only: it does not say that
+fenice has this bug.
+
+```go
+//go:build ruleguard
+
+package gorules
+
+import "github.com/quasilyte/go-ruleguard/dsl"
+
+// Files on the Host that hold keys or VM state are 0600, never 0644.
+func worldReadableWrite(m dsl.Matcher) {
+	m.Match(`os.WriteFile($_, $_, 0644)`, `os.WriteFile($_, $_, 0o644)`).
+		Report(`write with 0600; see THREAT_MODEL.md`)
+}
+```
+
+`.golangci.yml` has no `ruleguard` setup yet. It comes with the first bug
+fix that needs a pattern rule, so that it is tested against a real case.
 
 ## Commit messages
 
