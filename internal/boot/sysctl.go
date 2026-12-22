@@ -35,8 +35,15 @@ var Sysctls = []Sysctl{
 	{"kernel.kptr_restrict", "2"},
 	// Reading the kernel log needs CAP_SYSLOG.
 	{"kernel.dmesg_restrict", "1"},
-	// No perf events for users. 3 is the KSPP value; mainline Linux has no
-	// level 3 (it is a Debian and Android patch) and treats it like 2.
+	// Users get only perf events of their own process, in user space.
+	// Kernel and CPU-wide events give EACCES without CAP_PERFMON. 3 is the
+	// KSPP value; mainline Linux has no level 3 (it is a Debian and Android
+	// patch) and treats it like 2, which still allows those own-process
+	// events (kernel/events/core.c, perf_allow_kernel).
+	// The ring buffer pages of such an event are not charged to the memory
+	// cgroup, so they sit outside memory.max. Only
+	// kernel.perf_event_mlock_kb per uid and RLIMIT_MEMLOCK bound them
+	// (kernel/events/ring_buffer.c, perf_mmap_alloc_page).
 	{"kernel.perf_event_paranoid", "3"},
 	// A serial BREAK or a keyboard SysRq cannot reboot the Host or dump
 	// memory. Also CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x0.

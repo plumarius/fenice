@@ -5,9 +5,10 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug. For a security problem, do not use this form.
+        Thanks for reporting a bug. For a security problem, do not use this form:
+        a VM that reaches something it must not (the Host, another VM, the Mac or your network) is one.
         Report it privately instead, as [SECURITY.md](https://github.com/plumarius/fenice/blob/main/SECURITY.md) explains.
-        Do not paste addresses, MAC addresses or hostnames of your own network.
+        Do not paste tokens, SSH keys, DNS or connection logs, or addresses, MAC addresses or hostnames of your own network.
 
   - type: textarea
     id: what-happened
@@ -51,9 +52,27 @@ body:
       required: true
 
   - type: textarea
+    id: diagnostics
+    attributes:
+      label: fenice doctor and fenice bugreport
+      description: |
+        If your version has them, paste the output of `fenice doctor`, and attach the archive that `fenice bugreport` writes after you look inside it.
+        If your version does not have them yet, write "not available".
+    validations:
+      required: false
+
+  - type: textarea
     id: extra
     attributes:
       label: Anything else?
       description: Error messages, the Host's serial console output, or anything else that helps. Remove every secret before you paste it.
     validations:
       required: false
+
+  - type: checkboxes
+    id: no-secrets
+    attributes:
+      label: Nothing private
+      options:
+        - label: I did not paste tokens, SSH keys, DNS or connection logs, or addresses, MAC addresses or hostnames of my own network.
+          required: true
