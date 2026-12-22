@@ -84,7 +84,8 @@ jobs:
       - run: make lint
 
   # Checks the standard library of CI's Go (1.27.x below), not the Go that
-  # Buildroot uses for the Host image (#511). See vulncheck in the Makefile.
+  # Buildroot uses for the Host image: the Image workflow checks that one
+  # with make vulncheck-image (#511). See vulncheck in the Makefile.
   govulncheck:
     name: govulncheck
     runs-on: ubuntu-24.04

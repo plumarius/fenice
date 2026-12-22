@@ -215,6 +215,7 @@ jobs:
       # build disk), so it is kept small: the shared ccache of the Mac build
       # machine is 2.1 GB after many builds of both Boards.
       - name: make os
+        id: os
         env:
           CCACHE_MAXSIZE: 2G
         run: make os BOARD="$BOARD"
@@ -273,12 +274,27 @@ jobs:
             bin/fenice-${{ env.BOARD }}.img
           if-no-files-found: error
 
+      # Only for govulncheck below. It is set up after make os, so that the
+      # build uses Buildroot's Go alone.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.x
+          check-latest: true
+          cache-dependency-path: tools/govulncheck/go.sum
+
       # QEMU uses TCG (tests/boot/run.sh), so a slow runner gets more time
       # than the default 120 s. The deadlines inside the guest do not change.
       - name: make test
         env:
           BOOT_TIMEOUT: 300
         run: make test BOARD="$BOARD"
+
+      # Known vulnerabilities in the Go binaries of the image, with the Go
+      # that built them (#511); a finding fails the job. It runs also when
+      # the boot test failed, so each result shows on its own.
+      - name: make vulncheck-image
+        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
+        run: make vulncheck-image BOARD="$BOARD"
 
       - name: Keep the serial logs
         if: always()
