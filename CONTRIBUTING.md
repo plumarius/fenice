@@ -192,12 +192,14 @@ the pattern of the bug finds every copy now, and blocks new ones in CI.
 1. When you fix a bug, check whether a lint rule can match its pattern.
 2. If one can, add the rule in the same pull request, and fix every place it
    finds.
-3. Use the linters that `golangci-lint` already has: `forbidigo` for a call
-   that is never allowed, and `gocritic` with `ruleguard` for a pattern, as a
-   rule written in Go. Add no new tool such as Semgrep: `golangci-lint` is
-   already pinned in `tools/golangci-lint/go.mod`.
-4. Each rule has a test: code that the rule must flag, and code that it must
-   not flag.
+3. Use the linters that `golangci-lint` already has. First check whether
+   `gosec` has a rule for the bug that is still off in `.golangci.yml`.
+   Otherwise use `forbidigo` for a call that is never allowed, and
+   `gocritic` with `ruleguard` for a pattern, as a rule written in Go. Add
+   no new tool such as Semgrep: `golangci-lint` is already pinned in
+   `tools/golangci-lint/go.mod`.
+4. Each rule has a test in `tests/lint`: code that the rule must flag, and
+   code that it must not flag.
 5. If no rule can match the bug, say so in one line in the pull request.
 
 A ban looks like the logging rule in `.golangci.yml` (issue #423). Outside
