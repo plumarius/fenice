@@ -64,6 +64,36 @@ func TestHealthGuardTurnsAPanicIntoAFailedCheck(t *testing.T) {
 	}
 }
 
+// The health line prints only when no check is pending, so a panic fails
+// every check that the function sets, also the one it had set already.
+func TestHealthGuardChecksLeavesNoCheckPending(t *testing.T) {
+	h, lines := newTestHealth()
+	h.Set("kvm", "no", nil)
+	panicked := h.GuardChecks([]string{"root", "uplink"}, func() {
+		h.Set("root", "tmpfs", nil)
+		panic("boom")
+	})
+	want := "fenice: FAILED root: panic: boom; uplink: panic: boom"
+	if got := (*lines)[len(*lines)-1]; !panicked || got != want {
+		t.Errorf("panicked = %v, last line = %q, want %q", panicked, got, want)
+	}
+}
+
+// Guard records a failure with Set, which calls the OnChange function. When
+// that function is what panics, Guard must not panic a second time.
+func TestHealthOnChangePanicStaysInside(t *testing.T) {
+	h, lines := newTestHealth()
+	h.Set("root", "tmpfs", nil)
+	h.Set("uplink", "eth0", nil)
+	h.OnChange(func(HealthSnapshot) { panic("boom") })
+	h.Guard("kvm", func() { h.Set("kvm", "no", nil) })
+	all := strings.Join(*lines, "\n")
+	if !strings.Contains(all, "health change: panic: boom") ||
+		!strings.Contains(all, "fenice: HEALTHY root=tmpfs uplink=eth0 kvm=no") {
+		t.Errorf("lines = %q", *lines)
+	}
+}
+
 // Supervise runs a step that panicked again, after a pause.
 func TestHealthSuperviseRestartsAfterAPanic(t *testing.T) {
 	h, lines := newTestHealth()

@@ -185,8 +185,20 @@ func (h *Health) emit() {
 		}
 	}
 	if onChange != nil {
-		onChange(snap)
+		h.callOnChangeLocked(onChange, snap)
 	}
+}
+
+// callOnChangeLocked runs fn and prints a panic in it. Guard records a
+// failure with Set, which runs fn again: a panic that left Set there would
+// kill PID 1. The caller holds h.emitMu.
+func (h *Health) callOnChangeLocked(fn func(HealthSnapshot), snap HealthSnapshot) {
+	defer func() {
+		if r := recover(); r != nil && h.print != nil {
+			h.print(fmt.Sprintf("fenice-init: health change: panic: %v\n%s", r, debug.Stack()))
+		}
+	}()
+	fn(snap)
 }
 
 func (h *Health) emitRaw(line string) {
@@ -202,10 +214,19 @@ func (h *Health) emitRaw(line string) {
 // health line, such as "getty", only labels the stack. It reports whether f
 // panicked. It covers only f's own goroutine.
 func (h *Health) Guard(name string, f func()) (panicked bool) {
+	return h.GuardChecks([]string{name}, f)
+}
+
+// GuardChecks is Guard for an f that sets more than one check. A panic fails
+// every check in names, also one that f has set already, so that none stays
+// pending: the health line prints only when every check has a result.
+func (h *Health) GuardChecks(names []string, f func()) (panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			h.emitRaw(fmt.Sprintf("fenice-init: %s: panic: %v\n%s", name, r, debug.Stack()))
-			h.Set(name, "", fmt.Errorf("panic: %v", r))
+			h.emitRaw(fmt.Sprintf("fenice-init: %s: panic: %v\n%s", strings.Join(names, ", "), r, debug.Stack()))
+			for _, name := range names {
+				h.Set(name, "", fmt.Errorf("panic: %v", r))
+			}
 			panicked = true
 		}
 	}()
