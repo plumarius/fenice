@@ -113,6 +113,11 @@ CONFIG_CGROUP_PIDS=y
 # Nothing on the host uses BPF: the jailer does not, and we use no cgroup v2
 # device control. With BPF_SYSCALL off, CGROUP_BPF stays off too.
 # CONFIG_BPF_SYSCALL is not set
+# Seccomp and socket filters are classic BPF, which NET still builds. The
+# interpreter runs them. The JIT would compile any process's filter to
+# machine code in the kernel, and a JIT bug such as CVE-2021-29154 runs
+# code of the process's choice (docs/research/ebpf.md).
+# CONFIG_BPF_JIT is not set
 # cpu.max for VMs in the Shared pool (ADR 0010). CFS_BANDWIDTH needs
 # FAIR_GROUP_SCHED.
 CONFIG_FAIR_GROUP_SCHED=y
@@ -298,10 +303,13 @@ CONFIG_PM=y
 # CONFIG_FTRACE is not set
 # CONFIG_TRACING is not set
 # fenice and Firecracker are 64-bit programs. vsyscall is a fixed address
-# that old libc used; 32-bit syscalls are a second syscall table. Without
-# them COMPAT is off, so the vm.mmap_rnd_compat_bits sysctl is gone (#54).
+# that old libc used; 32-bit syscalls and x32 syscalls each are a second
+# syscall table. COMPAT depends on IA32_EMULATION or X86_X32_ABI, so only
+# with both off is COMPAT off, and the vm.mmap_rnd_compat_bits sysctl gone
+# (#54).
 CONFIG_LEGACY_VSYSCALL_NONE=y
 # CONFIG_IA32_EMULATION is not set
+# CONFIG_X86_X32_ABI is not set
 # Only boot loaders use these EFI entry paths; the firmware starts our EFI
 # file directly.
 # CONFIG_EFI_HANDOVER_PROTOCOL is not set

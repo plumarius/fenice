@@ -33,6 +33,9 @@ var stock = map[string]string{
 	"swapon -> ENOSYS":          "fails",
 	// Ubuntu has IA32_EMULATION, so int 0x80 returns.
 	"int 0x80 -> SIGSEGV": "fails",
+	// Ubuntu has BPF_JIT, and COMPAT through IA32_EMULATION.
+	"/proc/sys/net/core/bpf_jit_enable -> ENOENT": "fails",
+	"/proc/sys/vm/mmap_rnd_compat_bits -> ENOENT": "fails",
 	// Ubuntu keeps the vsyscall page in mode XONLY, so the call returns.
 	"call vsyscall page -> SIGSEGV": "fails",
 	"syslog as non-root -> EPERM":   "same: Ubuntu sets kernel.dmesg_restrict=1 too",
