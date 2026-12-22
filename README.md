@@ -86,4 +86,9 @@ make guest-image                   # the Debian 13 Base image for VMs, bin/debia
 
 ## License
 
-[MIT](LICENSE)
+Copyright (c) 2026 plumarius.
+
+fenice is under the [GNU Affero General Public License, version 3 only](LICENSE)
+(`AGPL-3.0-only`). Versions published before the change from MIT stay under
+the MIT License. Other software in the images, such as Linux and Firecracker,
+keeps its own license.

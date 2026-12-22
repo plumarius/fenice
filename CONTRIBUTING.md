@@ -14,8 +14,9 @@ before you touch anything that a VM can reach. Coding agents also read
   `govulncheck`, `buf breaking`, `commit subjects` and `kernel config`.
 - Most work starts from an issue. Name it in the pull request
   (`Closes #12`).
-- By sending a pull request, you agree that your change is under the MIT
-  License, like the rest of fenice (`LICENSE`).
+- Pull requests from outside the project are on hold until fenice has a
+  contributor license agreement. Issues and bug reports are welcome. fenice
+  is under the GNU AGPL, version 3 only (`LICENSE`).
 
 ## Reporting a bug
 
