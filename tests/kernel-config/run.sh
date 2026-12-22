@@ -108,6 +108,29 @@ near_miss rules.txt '# CONFIG_DEVMEM is not set.' 'rules.txt' 'a not-set rule wi
 near_miss rules.txt '  # CONFIG_DEVMEM is not set' 'rules.txt' 'a not-set rule with a space in front'
 near_miss efi.config '#CONFIG_DEVMEM is not set' 'efi.config' 'a not-set rule in a fragment with no space after #'
 
+# A fragment or rules file without a final newline is bad input. Buildroot's
+# merge_config.sh glues the next fragment onto its last line, so the real
+# build would lose that option.
+no_newline() {
+	cp "$dir/os/kernel/$1" "$dir/file.bak"
+	printf '%s' "$(cat "$dir/file.bak")" >"$dir/os/kernel/$1"
+	expect 2 "$1: no final newline" "$2" "$good"
+	mv "$dir/file.bak" "$dir/os/kernel/$1"
+}
+no_newline efi.config 'a fragment without a final newline'
+no_newline rules.txt 'a rules file without a final newline'
+
+# An empty fragment has no last line to lose.
+cp "$defconfig" "$dir/defconfig.bak"
+cat >"$defconfig" <<'END'
+BR2_x86_64=y
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_FENICE_PATH)/kernel/efi.config $(BR2_EXTERNAL_FENICE_PATH)/kernel/empty.config"
+END
+: >"$dir/os/kernel/empty.config"
+expect 0 '' 'an empty fragment' "$good"
+mv "$dir/defconfig.bak" "$defconfig"
+rm "$dir/os/kernel/empty.config"
+
 # The example line in the header of os/kernel/rules.txt stays a comment.
 cp "$dir/os/kernel/rules.txt" "$dir/rules.bak"
 echo '#   # CONFIG_X is not set     the config must not set CONFIG_X' >>"$dir/os/kernel/rules.txt"
@@ -160,6 +183,10 @@ run_expect 1 'CONFIG_EFI: want CONFIG_EFI=y' 'rules form: a fragment named like 
 printf '%s\nCONFIG_CMDLINE="console=ttyS0"\n' "$guest_good" >"$dir/.config"
 run_expect 1 'CONFIG_EFI: want CONFIG_EFI=y' 'rules form: the second fragment is checked too' \
 	"$check" --rules "$dir/guest/rules.txt" "$dir/.config" "$dir/guest/fenice.config" "$dir/os/kernel/efi.config"
+printf 'CONFIG_EFI=y' >"$dir/nonl.config"
+printf '%s\nCONFIG_EFI=y\n' "$guest_good" >"$dir/.config"
+run_expect 2 'nonl.config: no final newline' 'rules form: a fragment without a final newline' \
+	"$check" --rules "$dir/guest/rules.txt" "$dir/.config" "$dir/guest/fenice.config" "$dir/nonl.config"
 
 # Bad usage of the second form. Without a fragment the check would pass on
 # the rules alone.
