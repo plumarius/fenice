@@ -104,37 +104,17 @@ func main() {
 }
 
 // stage2 runs the checks of the health line, starts the long-running steps,
-// and never returns. The long-running steps run under a guard of the health
-// line, since a panic in PID 1 would panic the kernel; a guard covers only
-// the goroutine it runs in.
+// and never returns. Everything runs under a guard of the health line, since
+// a panic in PID 1 would panic the kernel: a check that panics fails, and the
+// boot goes on, so the Host stays reachable (#506). A guard covers only the
+// goroutine it runs in.
 func stage2(signals *boot.Signals, health *boot.Health) {
 	reaper := boot.NewReaper()
 	checkMounts(health)
-	if floor := version.Floor(); time.Now().Before(floor) {
-		health.Set("clock", "", fmt.Errorf("before the floor %s", floor.UTC().Format(time.RFC3339)))
-	} else {
-		health.Set("clock", "ok", nil)
-	}
-	// kvm=no is not a failure: QEMU on the Mac has no KVM.
-	kvm := "yes"
-	if err := boot.CheckKVM(); err != nil {
-		say("kvm: " + err.Error())
-		kvm = "no"
-	}
-	health.Set("kvm", kvm, nil)
-	// hypervisor=yes is not a failure: make test and the test VM run the
-	// Host as a guest. It says that the side-channel controls depend on the
-	// outer hypervisor, so a Host on the laptop must say no. ucode=none is
-	// not a failure yet; milestone 7 compares it with the revision the image
-	// carries. A failed read gives hypervisor=no and ucode=none.
-	cpuinfo, _ := os.ReadFile("/proc/cpuinfo")
-	underHypervisor := boot.UnderHypervisor(string(cpuinfo))
-	hypervisor := "no"
-	if underHypervisor {
-		hypervisor = "yes"
-	}
-	health.Set("hypervisor", hypervisor, nil)
-	health.Set("ucode", boot.UcodeRevision(string(cpuinfo)), nil)
+	health.Guard("clock", func() { checkClock(health) })
+	health.Guard("kvm", func() { checkKVM(health) })
+	underHypervisor := false
+	health.GuardChecks([]string{"hypervisor", "ucode"}, func() { underHypervisor = checkCPU(health) })
 	// KVM's PTP clock (KVM_HC_CLOCK_PAIRING) exposes /dev/ptp0 to guests only
 	// when the Host uses tsc (#362). Under a hypervisor the value is only
 	// reported. Run in a goroutine so a brief "tsc-early" calibration settles
@@ -148,7 +128,9 @@ func stage2(signals *boot.Signals, health *boot.Health) {
 	// child gives its exit status only to ReapForever, at the end.
 	go health.Guard("hardening", func() { proveHardening(health, reaper) })
 	time.AfterFunc(hardeningDeadline, func() {
-		health.FailIfPending("hardening", fmt.Errorf("no result after %v", hardeningDeadline))
+		health.Guard("hardening", func() {
+			health.FailIfPending("hardening", fmt.Errorf("no result after %v", hardeningDeadline))
+		})
 	})
 
 	if gettyPort != "" {
@@ -172,29 +154,45 @@ func stage2(signals *boot.Signals, health *boot.Health) {
 		})
 	})
 	time.AfterFunc(uplinkDeadline, func() {
-		health.FailIfPending("uplink", fmt.Errorf("no address after %v", uplinkDeadline))
-		// Without an uplink the check above never ran. The line needs a
-		// result to print the failure.
-		checkIPv6(health)
+		health.Guard("ipv6", func() {
+			health.FailIfPending("uplink", fmt.Errorf("no address after %v", uplinkDeadline))
+			// Without an uplink the check above never ran. The line needs a
+			// result to print the failure.
+			checkIPv6(health)
+		})
 	})
-	signals.ReapForever(reaper, say)
+	// ReapForever never returns, so after a panic it starts again.
+	health.Supervise("reaper", func() { signals.ReapForever(reaper, say) })
 }
 
-// checkMounts mounts the kernel file systems, opens the stage 2 operational
-// log ring and health.json handoff on tmpfs, writes the sysctls, and checks
-// that the root is the tmpfs and that cgroup2 is mounted.
+// checkMounts mounts the kernel file systems, writes the sysctls, opens the
+// stage 2 operational log ring and health.json handoff on tmpfs, and checks
+// that the root is the tmpfs and that cgroup2 is mounted. Each step has its
+// own guard, so a panic in one does not skip the next.
 func checkMounts(health *boot.Health) {
-	if err := boot.MountAll(boot.BaseMounts); err != nil {
-		say("error: " + err.Error())
-	}
+	mounts := []string{"root", "cgroup2"}
+	mountPanicked := health.GuardChecks(mounts, func() {
+		if err := boot.MountAll(boot.BaseMounts); err != nil {
+			say("error: " + err.Error())
+		}
+	})
 	// Right after /proc is mounted: before the getty, the uplink and any
 	// other program.
-	writeSysctls(health)
-	if err := boot.ReopenConsole(); err != nil {
-		say("error: console: " + err.Error())
+	health.Guard("sysctl", func() { writeSysctls(health) })
+	health.Guard("console", func() {
+		if err := boot.ReopenConsole(); err != nil {
+			say("error: console: " + err.Error())
+		}
+	})
+	health.Guard("oplog", func() { setupStage2Logging(health) })
+	health.Guard("fpdt", sayFirmwareTimes)
+	if !mountPanicked { // else its result would hide the panic
+		health.GuardChecks(mounts, func() { checkRoot(health) })
 	}
-	setupStage2Logging(health)
-	sayFirmwareTimes()
+}
+
+// checkRoot reports whether the root is the tmpfs and cgroup2 is mounted.
+func checkRoot(health *boot.Health) {
 	root, cgroup2, rootLine, err := boot.MountState()
 	if err != nil {
 		health.Set("root", "", fmt.Errorf("mount table: %w", err))
@@ -211,6 +209,46 @@ func checkMounts(health *boot.Health) {
 	}
 	health.Set("root", root, rootErr)
 	health.Set("cgroup2", "ok", cgroupErr)
+}
+
+// checkClock reports whether the clock is at the floor or later.
+func checkClock(health *boot.Health) {
+	if floor := version.Floor(); time.Now().Before(floor) {
+		health.Set("clock", "", fmt.Errorf("before the floor %s", floor.UTC().Format(time.RFC3339)))
+		return
+	}
+	health.Set("clock", "ok", nil)
+}
+
+// checkKVM reports whether KVM works. kvm=no is not a failure: QEMU on the
+// Mac has no KVM.
+func checkKVM(health *boot.Health) {
+	kvm := "yes"
+	if err := boot.CheckKVM(); err != nil {
+		say("kvm: " + err.Error())
+		kvm = "no"
+	}
+	health.Set("kvm", kvm, nil)
+}
+
+// checkCPU reports the hypervisor and the microcode revision, and returns
+// whether the Host runs under a hypervisor.
+//
+// hypervisor=yes is not a failure: make test and the test VM run the Host as
+// a guest. It says that the side-channel controls depend on the outer
+// hypervisor, so a Host on the laptop must say no. ucode=none is not a
+// failure yet; milestone 7 compares it with the revision the image carries.
+// A failed read gives hypervisor=no and ucode=none.
+func checkCPU(health *boot.Health) bool {
+	cpuinfo, _ := os.ReadFile("/proc/cpuinfo")
+	underHypervisor := boot.UnderHypervisor(string(cpuinfo))
+	hypervisor := "no"
+	if underHypervisor {
+		hypervisor = "yes"
+	}
+	health.Set("hypervisor", hypervisor, nil)
+	health.Set("ucode", boot.UcodeRevision(string(cpuinfo)), nil)
+	return underHypervisor
 }
 
 // setupStage2Logging opens /run/fenice/init.ndjson (512 KiB rotating ring) and
