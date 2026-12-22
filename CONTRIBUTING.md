@@ -165,6 +165,13 @@ an item has neither a proof nor an exception, or has both, when a proof or
 exception names something that is no item anymore, and when a reason is
 empty.
 
+The command line items come from each Board's own `CONFIG_CMDLINE`, so a
+parameter removed from a Board would also remove its item. So
+`boardCmdline` in `internal/hardening/coverage.go` lists the parameters
+that every Board must have, such as `kvm_intel.nested=0`, and a test fails
+for each Board that lacks one. A parameter that only some Boards need, such
+as `console=ttyS0`, is not in that list.
+
 A rule in `scripts/check-rootfs`, such as "no shell in the image", together
 with its case in `tests/rootfs/run.sh`, is already a proof: it opens the
 real image on every build. Those rules are not items.

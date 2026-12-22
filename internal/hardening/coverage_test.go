@@ -1,7 +1,10 @@
 package hardening
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -71,5 +74,49 @@ func TestCoverage(t *testing.T) {
 	}
 	for _, problem := range check(items, Proofs, Exceptions) {
 		t.Error(problem)
+	}
+}
+
+// TestBoardCmdline holds every Board's real command line to boardCmdline.
+func TestBoardCmdline(t *testing.T) {
+	problems, err := checkCmdline("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, problem := range problems {
+		t.Error(problem)
+	}
+}
+
+// TestBoardCmdlineLacks removes kvm_intel.nested=0 from a copy of a real
+// Board fragment, and the check must name that Board and that parameter.
+func TestBoardCmdlineLacks(t *testing.T) {
+	const board = "dell-precision-5540"
+	b, err := os.ReadFile(filepath.Join("../../os/board", board, "linux.config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The comments above the line name the parameter too, so only the
+	// CONFIG_CMDLINE line is changed.
+	const line = `CONFIG_CMDLINE="kvm_intel.nested=0 `
+	if !strings.Contains(string(b), line) {
+		t.Fatalf("%s: no %s line to change", board, line)
+	}
+	root := t.TempDir()
+	file := filepath.Join(root, "os/board", board, "linux.config")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b = []byte(strings.Replace(string(b), line, `CONFIG_CMDLINE="`, 1))
+	if err := os.WriteFile(file, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := checkCmdline(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{file + ": CONFIG_CMDLINE lacks kvm_intel.nested=0"}
+	if !slices.Equal(got, want) {
+		t.Errorf("checkCmdline() =\n%q\nwant\n%q", got, want)
 	}
 }
