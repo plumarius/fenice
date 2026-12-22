@@ -314,7 +314,7 @@ column names the ADR in `docs/adr/`, or the milestone that will write it.
 ```
 fenice/
   AGENTS.md  CLAUDE.md (@AGENTS.md)
-  README.md  LICENSE (MIT)  SECURITY.md  THREAT_MODEL.md  GLOSSARY.md
+  README.md  LICENSE (AGPL-3.0)  SECURITY.md  THREAT_MODEL.md  GLOSSARY.md
   CHANGELOG.md  CONTRIBUTING.md  CODE_OF_CONDUCT.md
   Makefile               # entry point: make cli, agent, check, generate, os BOARD=..., kernel-config BOARD=..., kernel-metrics, guest-kernel-config, board-config REPORT=... BOARD=..., rescue, guest-image, test, release
   go.mod  go.sum         # one Go module: github.com/plumarius/fenice
