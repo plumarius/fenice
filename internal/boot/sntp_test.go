@@ -172,6 +172,43 @@ func TestSNTPQueryIgnoresAWrongOrigin(t *testing.T) {
 	}
 }
 
+// RaiseClockToFloor never moves a clock back, so an RTC far in the future
+// stays there. 150 years past the floor, each half of the offset is about
+// -150 years, and their sum is below the smallest time.Duration (about -292
+// years). The offset must still bring the clock to the server's time.
+func TestParseSNTPReplyFarPastTheFloor(t *testing.T) {
+	server := testFloor.Add(16 * 24 * time.Hour)
+	b := goodReply(0, func(b []byte) {
+		binary.BigEndian.PutUint64(b[32:], ntpTime(server))
+		binary.BigEndian.PutUint64(b[40:], ntpTime(server))
+	})(make([]byte, 48))
+	t1 := testFloor.AddDate(150, 0, 0)
+	t4 := t1.Add(10 * time.Millisecond)
+	s, err := parseSNTPReply(b, t1, t4, testFloor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The reply took 10 ms, so the server's time at t4 is 5 ms past server.
+	if got, want := t4.Add(s.offset), server.Add(5*time.Millisecond); !got.Equal(want) {
+		t.Errorf("offset %v sets the clock to %v, want %v", s.offset, got, want)
+	}
+}
+
+// time.cloudflare.com has two IPv4 addresses, so two samples is the usual
+// case. With a clock 150 years past the floor, the sum of the two offsets is
+// below the smallest time.Duration.
+func TestCombineOffsetsFarPastTheFloor(t *testing.T) {
+	const year = 365 * 24 * time.Hour
+	a, b := -150*year, -150*year+10*time.Millisecond
+	got, err := combineOffsets([]sntpSample{{offset: a}, {offset: b}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := a + 5*time.Millisecond; got != want {
+		t.Errorf("combineOffsets = %v, want %v", got, want)
+	}
+}
+
 func TestCombineOffsets(t *testing.T) {
 	s := func(offsets ...time.Duration) []sntpSample {
 		var list []sntpSample
