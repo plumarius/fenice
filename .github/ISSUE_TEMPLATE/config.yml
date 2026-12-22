@@ -2,4 +2,4 @@ blank_issues_enabled: true
 contact_links:
   - name: Report a security problem
     url: https://github.com/plumarius/fenice/security/advisories/new
-    about: Report it privately here, not in a public issue.
+    about: A VM that reaches the Host, another VM, the Mac or your network, or any other security problem. Report it privately here, as SECURITY.md says, not in a public issue.

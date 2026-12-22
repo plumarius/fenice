@@ -268,6 +268,28 @@ CONFIG_TIMERFD=y
 # (Firecracker's production host setup says to turn swap off).
 # CONFIG_HIBERNATION is not set
 # CONFIG_SWAP is not set
+# The power button powers the Host off (#468). The tiny power button driver
+# sends signal 38 to PID 1 when the ACPI button is pressed, by the Dell's
+# button or by the hypervisor (qm shutdown, QMP system_powerdown), and
+# fenice-init shuts down on it (#465). The full ACPI button driver only
+# reports an input event and a netlink event, which nothing on the Host
+# reads; the tiny driver needs it off (drivers/acpi/Kconfig in 6.18.67). The
+# tiny driver handles both forms of the button, the PNP0C0C device and the
+# fixed event, and has no input from a VM or the network.
+# CONFIG_ACPI_BUTTON is not set
+CONFIG_ACPI_TINY_POWER_BUTTON=y
+CONFIG_ACPI_TINY_POWER_BUTTON_SIGNAL=38
+# No suspend: the Host never sleeps. It is also the one known way for the
+# tiny driver to power the Host off by mistake: on some laptops the firmware
+# sends a power button notify on s2idle wake, which the full driver takes as
+# a wakeup (NixOS/nixpkgs#577729). The power off itself does not need it
+# (acpi_power_off in drivers/acpi/sleep.c is outside CONFIG_ACPI_SLEEP).
+# CONFIG_SUSPEND is not set
+# PM stays on: SUSPEND selected it through PM_SLEEP, and PM has no default of
+# its own. /sys/power/state needs it (kernel/power/Makefile), and the
+# /sys/power/disk proof uses that file as its control
+# (internal/hardening/run_linux_amd64.go).
+CONFIG_PM=y
 # No debugfs: a large interface for kernel debugging only. blktrace (from
 # the x86 default config) selects it, so blktrace goes too.
 # CONFIG_DEBUG_FS is not set
