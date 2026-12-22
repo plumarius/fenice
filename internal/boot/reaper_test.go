@@ -4,6 +4,7 @@ package boot
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"strconv"
 	"sync"
@@ -129,5 +130,69 @@ func TestReaperRunKillsAChildAfterTheTimeout(t *testing.T) {
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("Run took %v", d)
+	}
+}
+
+// A child of the child can hold the pipe open after the child's death. Run
+// gives the child's line and does not wait for the other process.
+func TestReaperRunDoesNotWaitForAChildOfTheChild(t *testing.T) {
+	r := NewReaper()
+	reapAllTheTime(t, r)
+	start := time.Now()
+	end, err := r.Run(exec.Command("sh", "-c", "sleep 3 & echo ok"), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(end.Out) != "ok\n" || end.TimedOut {
+		t.Errorf("got output %q, timed out %v; want %q in time", end.Out, end.TimedOut, "ok\n")
+	}
+	if d := time.Since(start); d > 900*time.Millisecond {
+		t.Errorf("Run took %v, so it waited for the pipe", d)
+	}
+}
+
+func TestReadNow(t *testing.T) {
+	const limit = 8
+	tests := []struct {
+		name, data string
+		closed     bool // the write end
+		want       string
+	}{
+		{"data, still open", "ok\n", false, "ok\n"},
+		{"data, closed", "ok\n", true, "ok\n"},
+		{"empty, still open", "", false, ""},
+		{"empty, closed", "", true, ""},
+		{"more than the limit", "0123456789", false, "01234567"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = r.Close(); _ = w.Close() }()
+			if _, err := w.WriteString(tt.data); err != nil {
+				t.Fatal(err)
+			}
+			if tt.closed {
+				_ = w.Close()
+			}
+			got, err := readNow(r, limit)
+			if err != nil || string(got) != tt.want {
+				t.Errorf("readNow = %q, %v; want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// A failed read is an error, not a child that wrote nothing.
+func TestReadNowReportsAnError(t *testing.T) {
+	dir, err := os.Open(t.TempDir()) // read gives EISDIR
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dir.Close() }()
+	if got, err := readNow(dir, 8); !errors.Is(err, syscall.EISDIR) {
+		t.Errorf("readNow of a folder = %q, %v; want EISDIR", got, err)
 	}
 }
