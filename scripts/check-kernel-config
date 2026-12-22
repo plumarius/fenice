@@ -25,7 +25,8 @@
 # such as "#CONFIG_X is not set" or one with a space at the end, is an error,
 # not a comment: otherwise a mistyped rule would silently check nothing.
 # The defconfig must have a BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES list:
-# without fragments the check would pass on the rules alone.
+# without fragments the check would pass on the rules alone. A fragment or
+# rules file that is not empty must end in a newline.
 #
 # Exit status: 0 when every rule holds, 1 when one does not, 2 on bad input.
 set -eu
@@ -77,6 +78,20 @@ fi
 for f in "$config" "$rules"; do
 	if [ ! -f "$f" ]; then
 		echo "check-kernel-config: $f: no such file" >&2
+		exit 2
+	fi
+done
+
+# Buildroot's merge_config.sh appends each fragment right after the previous
+# one, so a fragment whose last byte is not a newline gets the next one's
+# first line glued onto its last line, and that option is lost in the real
+# build. The kernel's copy, which resolve-kernel-config uses, adds a newline
+# first, so the resolved config does not show it. The command substitution
+# drops a final newline, so it is empty exactly when the last byte is one,
+# or when the file is empty.
+for f in "$@" "$rules"; do
+	if [ -n "$(tail -c 1 "$f")" ]; then
+		echo "check-kernel-config: $f: no final newline" >&2
 		exit 2
 	fi
 done
