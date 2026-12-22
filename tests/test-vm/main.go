@@ -151,7 +151,7 @@ func readSite(path string) (map[string]string, error) {
 func pinned(fp string) *tls.Config {
 	want := strings.ToLower(strings.ReplaceAll(fp, ":", ""))
 	return &tls.Config{
-		InsecureSkipVerify: true, // replaced by the check below
+		InsecureSkipVerify: true, //nolint:gosec // replaced by the pin check in VerifyConnection below
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			sum := sha256.Sum256(cs.PeerCertificates[0].Raw)
 			if hex.EncodeToString(sum[:]) != want {
