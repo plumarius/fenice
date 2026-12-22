@@ -14,17 +14,24 @@ import (
 	"time"
 )
 
-// fakeRtnl records each netlink call, and fails addAddr with addErr.
+// fakeRtnl records each netlink call. It fails addAddr with addErr, and
+// setMTU with mtuErr.
 type fakeRtnl struct {
 	mu     sync.Mutex
 	calls  []string
 	addErr error
+	mtuErr error
 }
 
 func (f *fakeRtnl) record(call string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, call)
+}
+
+func (f *fakeRtnl) setMTU(index, mtu int) error {
+	f.record(fmt.Sprintf("mtu %d %d", index, mtu))
+	return f.mtuErr
 }
 
 func (f *fakeRtnl) addAddr(index int, p netip.Prefix) error {
@@ -112,5 +119,35 @@ func TestKeepLeavesTheAddressWhenOnlyDNSFails(t *testing.T) {
 	want := []string{"add 2 10.0.2.15/24", "route 2 10.0.2.2"}
 	if !reflect.DeepEqual(rt.calls, want) {
 		t.Errorf("netlink calls = %q, want %q", rt.calls, want)
+	}
+}
+
+// The kernel refuses an MTU above the driver's max_mtu. The lease still
+// applies, and the same lease does not try that MTU, or print it, again.
+func TestApplyKeepsTheLeaseWhenTheMTUIsRefused(t *testing.T) {
+	rt := &fakeRtnl{mtuErr: syscall.EINVAL}
+	var said []string
+	u := &uplink{
+		rt:     rt,
+		ifi:    net.Interface{Index: 2, Name: "eth0"},
+		say:    func(line string) { said = append(said, line) },
+		setDNS: func([]netip.Addr) error { return nil },
+	}
+	lease := wantLease
+	lease.MTU = 9000
+	for range 2 {
+		if err := u.apply(lease); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+	}
+	want := []string{
+		"mtu 2 9000", "add 2 10.0.2.15/24", "route 2 10.0.2.2",
+		"add 2 10.0.2.15/24", "route 2 10.0.2.2",
+	}
+	if !reflect.DeepEqual(rt.calls, want) {
+		t.Errorf("netlink calls = %q, want %q", rt.calls, want)
+	}
+	if len(said) != 1 || !strings.Contains(said[0], "set mtu 9000") {
+		t.Errorf("lines = %q, want one about mtu 9000", said)
 	}
 }

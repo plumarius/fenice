@@ -90,11 +90,15 @@ type uplink struct {
 	client *dhcpClient
 	say    func(string)
 	setDNS func([]netip.Addr) error // writeResolvConf, or a fake in tests
+	// mtu is the MTU that apply last tried to set, 0 before the first. A
+	// refused MTU is not tried again until a lease brings another one.
+	mtu int
 }
 
 // addrRoutes is the part of rtnl that apply and keep use. Tests put a fake
 // in its place, to make a netlink call fail.
 type addrRoutes interface {
+	setMTU(index, mtu int) error
 	addAddr(index int, p netip.Prefix) error
 	delAddr(index int, p netip.Prefix) error
 	addDefaultRoute(index int, gw netip.Addr) error
@@ -247,8 +251,15 @@ func (u *uplink) keep(lease Lease, start time.Time) {
 // only the DNS servers are not.
 var errSetDNS = errors.New("set DNS servers")
 
-// apply sets the address, the default route and the DNS servers.
+// apply sets the MTU, the address, the default route and the DNS servers.
+// A refused MTU does not fail the lease: the uplink keeps its old MTU.
 func (u *uplink) apply(lease Lease) error {
+	if mtu, ok := mtuToSet(lease, u.mtu); ok {
+		u.mtu = mtu
+		if err := u.rt.setMTU(u.ifi.Index, mtu); err != nil {
+			u.say(fmt.Sprintf("error: uplink: set mtu %d: %v; keeping the old mtu", mtu, err))
+		}
+	}
 	if err := u.rt.addAddr(u.ifi.Index, lease.Addr); err != nil {
 		return fmt.Errorf("add address %v: %w", lease.Addr, err)
 	}

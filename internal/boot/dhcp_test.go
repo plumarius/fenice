@@ -426,6 +426,84 @@ func TestParseDHCPReplyPicksRouterAndDNS(t *testing.T) {
 	}
 }
 
+// The client asks for the interface MTU, option 26 (RFC 2132 section 5.1):
+// Google Cloud's network has an MTU of 1460, and an image must honor it.
+func TestDHCPRequestsTheMTU(t *testing.T) {
+	conn := &fakeConn{}
+	conn.answer = server(t, func(xid uint32) []byte {
+		return serverMsg(dhcpAck, xid, testMAC, testAddr, leaseOpts()...)
+	})
+	c := newTestClient(conn)
+	if _, err := c.Acquire(time.Second, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Renew(wantLease, time.Second, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range conn.sent {
+		opts, err := dhcpOptions(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(opts[optParams], []byte{optMTU}) {
+			t.Errorf("message %d: parameter request list % x has no option 26", i, opts[optParams])
+		}
+	}
+}
+
+// Option 26 must be exactly 2 bytes and at least 576 (RFC 791). Any other
+// value leaves Lease.MTU at 0, and the lease stays good.
+func TestParseDHCPReplyReadsTheMTU(t *testing.T) {
+	tests := []struct {
+		name string
+		opt  []byte // nil for no option 26
+		want int
+	}{
+		{"1460", []byte{optMTU, 0x05, 0xb4}, 1460},
+		{"576, the smallest", []byte{optMTU, 0x02, 0x40}, 576},
+		{"40, below 576", []byte{optMTU, 0, 40}, 0},
+		{"1 byte", []byte{optMTU, 0xb4}, 0},
+		{"4 bytes", []byte{optMTU, 0x05, 0xb4, 0, 0}, 0},
+		{"no option 26", nil, 0},
+	}
+	for _, tt := range tests {
+		opts := leaseOpts()
+		if tt.opt != nil {
+			opts = append(opts, tt.opt)
+		}
+		r, err := parseDHCPReply(serverMsg(dhcpAck, 7, testMAC, testAddr, opts...), 7, testMAC)
+		if err != nil {
+			t.Errorf("%s: %v", tt.name, err)
+			continue
+		}
+		if r.lease.MTU != tt.want {
+			t.Errorf("%s: MTU = %d, want %d", tt.name, r.lease.MTU, tt.want)
+		}
+	}
+}
+
+// apply sets the MTU only when the lease has one, and on a renewal only
+// when it changed.
+func TestMTUToSet(t *testing.T) {
+	tests := []struct {
+		name      string
+		mtu, last int
+		wantSet   bool
+	}{
+		{"first lease with 1460", 1460, 0, true},
+		{"first lease without an MTU", 0, 0, false},
+		{"renewal with the same MTU", 1460, 1460, false},
+		{"renewal with another MTU", 1500, 1460, true},
+		{"renewal without an MTU", 0, 1460, false},
+	}
+	for _, tt := range tests {
+		mtu, set := mtuToSet(Lease{MTU: tt.mtu}, tt.last)
+		if set != tt.wantSet || (set && mtu != tt.mtu) {
+			t.Errorf("%s: mtuToSet = %d, %v, want %d, %v", tt.name, mtu, set, tt.mtu, tt.wantSet)
+		}
+	}
+}
+
 func FuzzParseDHCPReply(f *testing.F) {
 	f.Add(serverMsg(dhcpAck, 7, testMAC, testAddr, leaseOpts()...))
 	f.Add(serverMsg(dhcpNak, 7, testMAC, netip.IPv4Unspecified()))
@@ -456,6 +534,9 @@ func FuzzParseDHCPReply(f *testing.F) {
 			if vmnet.Contains(a) {
 				t.Errorf("DNS server %v is inside the VM prefixes", a)
 			}
+		}
+		if r.lease.MTU != 0 && (r.lease.MTU < minMTU || r.lease.MTU > 0xffff) {
+			t.Errorf("MTU %d is out of range", r.lease.MTU)
 		}
 	})
 }

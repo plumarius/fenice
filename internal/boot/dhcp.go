@@ -31,6 +31,7 @@ const (
 	optMask      = 1
 	optRouter    = 3
 	optDNS       = 6
+	optMTU       = 26
 	optRequested = 50
 	optLeaseTime = 51
 	optType      = 53
@@ -50,6 +51,11 @@ var (
 // minLease is the shortest lease the client accepts.
 const minLease = time.Minute
 
+// minMTU is the smallest MTU the client takes from a lease: every IPv4 host
+// must accept a datagram of 576 bytes (RFC 791), so a smaller link MTU
+// would break IPv4 itself.
+const minMTU = 576
+
 var errDHCPNak = errors.New("the DHCP server refused the address (NAK)")
 
 // errOtherClient is a reply that is not for this client. The network has
@@ -63,6 +69,7 @@ type Lease struct {
 	DNS      []netip.Addr
 	Server   netip.Addr // the DHCP server that gave the lease
 	Duration time.Duration
+	MTU      int // the interface MTU (option 26); 0 when the lease has none
 }
 
 // dhcpConn sends DHCP messages on one interface and receives the replies.
@@ -209,7 +216,7 @@ func (c *dhcpClient) message(kind byte, xid uint32, ciaddr, requested, server ne
 	if server.IsValid() {
 		b = append(append(b, optServer, 4), server.AsSlice()...)
 	}
-	b = append(b, optParams, 4, optMask, optRouter, optDNS, optLeaseTime, optEnd)
+	b = append(b, optParams, 5, optMask, optRouter, optDNS, optLeaseTime, optMTU, optEnd)
 	// Some servers drop messages shorter than a BOOTP message, 300 bytes
 	// (RFC 1542 section 2.1).
 	return append(b, make([]byte, max(0, 300-len(b)))...)
@@ -301,7 +308,23 @@ func parseDHCPReply(b []byte, xid uint32, mac net.HardwareAddr) (dhcpReply, erro
 			r.lease.DNS = append(r.lease.DNS, a)
 		}
 	}
+	// Option 26 is exactly 2 bytes (RFC 2132 section 5.1). A bad or too
+	// small value leaves MTU at 0, so the uplink keeps the MTU it has: the
+	// lease itself is still good.
+	if v := opts[optMTU]; len(v) == 2 {
+		if mtu := int(binary.BigEndian.Uint16(v)); mtu >= minMTU {
+			r.lease.MTU = mtu
+		}
+	}
 	return r, nil
+}
+
+// mtuToSet returns the MTU to set on the uplink for lease, and whether to
+// set one at all. last is the MTU that apply last tried to set, 0 before
+// the first. A lease without an MTU leaves the uplink's MTU
+// alone, and a renewal with the same MTU does not set it again.
+func mtuToSet(lease Lease, last int) (int, bool) {
+	return lease.MTU, lease.MTU != 0 && lease.MTU != last
 }
 
 // usableRouter reports whether a can be the gateway for lease. The kernel
