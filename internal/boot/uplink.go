@@ -61,7 +61,7 @@ func KeepUplink(say func(string), addressed func(ifname string)) {
 	}
 	defer func() { _ = unbound.f.Close() }()
 	client := &dhcpClient{unbound: unbound, bound: bound, mac: ifi.HardwareAddr, xid: randomXID, jitter: randomJitter}
-	u := &uplink{rt: rt, ifi: ifi, client: client, say: say}
+	u := &uplink{rt: rt, ifi: ifi, client: client, say: say, setDNS: writeResolvConf}
 	for {
 		lease, start := u.acquire()
 		if err := u.apply(lease); err != nil {
@@ -89,6 +89,7 @@ type uplink struct {
 	ifi    net.Interface
 	client *dhcpClient
 	say    func(string)
+	setDNS func([]netip.Addr) error // writeResolvConf, or a fake in tests
 }
 
 // addrRoutes is the part of rtnl that apply and keep use. Tests put a fake
@@ -198,10 +199,10 @@ func (u *uplink) acquire() (Lease, time.Time) {
 // keep renews the lease from half its time on. After a failure it tries
 // again when half of the time left has passed, but at least a minute later
 // (RFC 2131 section 4.4.5). It returns after a NAK, when the lease ends, or
-// when a renewed lease cannot be applied, with the address removed. The
-// caller then gets a new lease at once: a renewal that is not applied must
-// not leave the uplink without an address or route until half of the new
-// lease.
+// when the address or route of a renewed lease cannot be set, with the
+// address removed. The caller then gets a new lease at once: a renewal that
+// is not applied must not leave the uplink without an address or route until
+// half of the new lease.
 func (u *uplink) keep(lease Lease, start time.Time) {
 	for {
 		end := start.Add(lease.Duration)
@@ -214,7 +215,12 @@ func (u *uplink) keep(lease Lease, start time.Time) {
 				if renewed.Addr != lease.Addr {
 					_ = u.rt.delAddr(u.ifi.Index, lease.Addr) // apply adds the new one
 				}
-				if err := u.apply(renewed); err != nil {
+				err := u.apply(renewed)
+				if errors.Is(err, errSetDNS) {
+					// The address and the route work. Removing them would
+					// break the VMs' connections and fix nothing.
+					u.say("error: uplink: " + err.Error())
+				} else if err != nil {
 					// apply may have failed before it added the address,
 					// so an error here says nothing new.
 					_ = u.rt.delAddr(u.ifi.Index, renewed.Addr)
@@ -237,6 +243,10 @@ func (u *uplink) keep(lease Lease, start time.Time) {
 	}
 }
 
+// errSetDNS is in apply's error when the address and the route are set, and
+// only the DNS servers are not.
+var errSetDNS = errors.New("set DNS servers")
+
 // apply sets the address, the default route and the DNS servers.
 func (u *uplink) apply(lease Lease) error {
 	if err := u.rt.addAddr(u.ifi.Index, lease.Addr); err != nil {
@@ -247,7 +257,10 @@ func (u *uplink) apply(lease Lease) error {
 			return fmt.Errorf("add route via %v: %w", lease.Router, err)
 		}
 	}
-	return writeResolvConf(lease.DNS)
+	if err := u.setDNS(lease.DNS); err != nil {
+		return fmt.Errorf("%w: %w", errSetDNS, err)
+	}
+	return nil
 }
 
 // writeResolvConf replaces the file in one step, so Go's resolver never
