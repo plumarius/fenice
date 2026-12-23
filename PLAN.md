@@ -407,7 +407,7 @@ fenice/
   import only packages to its right on its own line:
 
   ```
-  cmd/feniced -> api/server -> core -> driver, network, store, backup, image -> model, keys, version, vmnet, oplog
+  cmd/feniced -> api/server -> core -> driver, network, store, backup, image, dnsworker -> model, keys, version, vmnet, oplog
   cmd/fenice  -> cli -> api/client -> model, keys, version, vmnet, oplog
   cmd/fenice-init -> hardening -> boot -> model, keys, version, vmnet, oplog
   ```

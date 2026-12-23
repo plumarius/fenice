@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/plumarius/fenice/internal/vmnet"
 )
 
 // The example values of the tests, inside the default prefixes of
@@ -432,6 +434,10 @@ func TestPrivate4IsTheSameInBothTables(t *testing.T) {
 	if !slices.Equal(root, vmns) {
 		t.Errorf("set private4 differs:\nroot table: %q\nVM table:   %q", root, vmns)
 	}
+	want := slices.Sorted(slices.Values(privateDestinations))
+	if !slices.Equal(root, want) {
+		t.Errorf("set private4 differs from vmnet.NonGlobal:\nroot table: %q\nNonGlobal:  %q", root, want)
+	}
 }
 
 // elements returns the elements of the set head in text, sorted.
@@ -442,11 +448,14 @@ func elements(text, head string) []string {
 }
 
 // privateDestinations are the destinations no VM may reach (#134, item 6).
-var privateDestinations = []string{
-	"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
-	"172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
-	"192.0.0.0/24", "198.18.0.0/15", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24",
-}
+// The DNS worker refuses answers from the same list.
+var privateDestinations = func() []string {
+	var out []string
+	for _, p := range vmnet.NonGlobal {
+		out = append(out, p.String())
+	}
+	return out
+}()
 
 // nfprotoFirst fails unless text has want base chains, and each starts
 // with the drop of everything that is not IPv4.
