@@ -266,9 +266,12 @@ A line for one VM (example values):
 
 ```
 console=ttyS0 quiet reboot=k panic=1 nomodule i8042.noaux i8042.nomux
-i8042.nopnp i8042.dumbkbd swiotlb=noforce net.ifnames=0
+i8042.dumbkbd swiotlb=noforce net.ifnames=0
 ip=10.200.3.2::10.200.3.1:255.255.255.252:fowl:eth0:off:10.200.3.1
 ```
+
+No `i8042.nopnp`: with it the i8042 driver cannot find its IRQ, and
+`SendCtrlAltDel` does nothing (`docs/research/lab-verification.md` section 11).
 
 The `ip=` fields are client, server, gateway, netmask, hostname, device,
 autoconf and DNS server (`net/ipv4/ipconfig.c` lines 1756 to 1810).
@@ -326,10 +329,15 @@ masked `99-default.link` in the Base image, keeps the name `eth0`, as
 Firecracker CI and Kata do (`docs/research/guest-kernel-and-base-image.md`,
 section 3.3).
 
-Do not add `cryptomgr.notests`. It skips the crypto self-tests
-(`kernel-parameters.txt` line 1136), which the CI config runs
-(`CONFIG_CRYPTO_SELFTESTS=y`, line 3172). The gain is small and the test is
-a safety check.
+Add `cryptomgr.notests selinux=0 audit=0`. This section said before not to
+add `cryptomgr.notests` without a measurement; #163 made it. Six boots
+each on the test VM, in turns, all with `quiet`: from `InstanceStart` to the
+SSH banner 3.71 s without the three and 3.43 s with them (means). They skip
+the crypto self-tests (`kernel-parameters.txt` line 1136), which the CI
+config runs (`CONFIG_CRYPTO_SELFTESTS=y`), SELinux, for which Debian
+installs no policy, and audit, for which `minbase` has no `auditd`. The
+self-tests check the guest's own crypto code, and the guest is not a
+security layer for the Host.
 
 ### The disk: clone, pre-boot writes, first boot of ext4
 
@@ -551,7 +559,7 @@ do not block boot; they only add load after it.
   limiter instead.
 - Do not delete `/etc/machine-id` in clones or write `uninitialized` to it.
 - Do not run `debugfs`, `e2fsck` or `resize2fs` on a disk a guest has used.
-- Do not add `cryptomgr.notests`, `favordynmods` or
+- Do not add `favordynmods` or
   `kvm.nx_huge_pages=never` for boot time without a measurement that shows
   the need (and see section 3 for `nx_huge_pages`).
 
@@ -1318,7 +1326,6 @@ unless it says otherwise.
 | `init_on_free=0` for boot time | A hardening item with a proof; the deferred init gives most of the gain |
 | virtio-pmem with DAX as root disk | Whole-file `msync` per flush; shared files are a side channel |
 | Shared read-only Base image with overlay | Unattended upgrades write everywhere; one more guest design; not needed for speed |
-| `cryptomgr.notests` in the guest | Small gain; drops a self-check |
 | `favordynmods` | Costs every fork and exit; the 6.1 problem it fixed does not apply to 6.18 |
 | Multi-queue TAP, vhost-net | Firecracker supports neither, by design |
 

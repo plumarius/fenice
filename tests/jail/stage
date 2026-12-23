@@ -32,6 +32,10 @@
 # perl of the Base image (perl-base is Essential in Debian), so the Host's
 # kvm-pit thread of that VM has work to do.
 #
+# VM 1's copy also gets fenice-flood.service (#163). It does nothing unless
+# the guest's command line has fenice.flood=1 (host-test.sh section 13).
+# Then it writes to the serial console's I/O port in a loop for 10 s.
+#
 # Both copies also get fenice-analyze.service (Type=simple, After=ssh.service)
 # for #162: it waits until systemd marks boot finished, then writes
 # systemd-analyze, systemd-analyze blame and systemd-analyze critical-chain
@@ -246,6 +250,42 @@ EOF
 put "$tree/disks/vm-1.ext4" "$out/fenice-pit" /usr/local/sbin/fenice-pit 0755
 put "$tree/disks/vm-1.ext4" "$out/fenice-pit.service" /etc/systemd/system/fenice-pit.service 0644
 enable_unit "$tree/disks/vm-1.ext4" fenice-pit.service
+# The console flood (#163), as a script and a unit, enabled the same way.
+cat >"$out/fenice-flood" <<'EOF'
+#!/bin/sh
+# Test only (#163, tests/jail/stage): with fenice.flood=1 on the kernel
+# command line, writes to the serial console in a loop for 10 s. It writes
+# to the UART's data port, 0x3f8, through /dev/port, as root in a hostile
+# guest can, so the guest's serial driver does not set the pace.
+grep -qw fenice.flood=1 /proc/cmdline || exit 0
+trap '' HUP
+echo "fenice-flood: begin" >/dev/ttyS0
+exec perl -e '
+	open(my $p, "+<", "/dev/port") or die "/dev/port: $!";
+	my $end = time + 10;
+	while (time < $end) {
+		for (1 .. 256) {
+			sysseek($p, 0x3f8, 0) or die "seek: $!";
+			syswrite($p, "x", 1) == 1 or die "write: $!";
+		}
+	}
+'
+EOF
+cat >"$out/fenice-flood.service" <<'EOF'
+[Unit]
+Description=fenice console flood when fenice.flood=1 is set (test only, #163)
+After=getty.target ssh.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/fenice-flood
+
+[Install]
+WantedBy=multi-user.target
+EOF
+put "$tree/disks/vm-1.ext4" "$out/fenice-flood" /usr/local/sbin/fenice-flood 0755
+put "$tree/disks/vm-1.ext4" "$out/fenice-flood.service" /etc/systemd/system/fenice-flood.service 0644
+enable_unit "$tree/disks/vm-1.ext4" fenice-flood.service
 
 # Both guests get fenice-analyze.service (test only, #162). Type=simple
 # completes its start job at fork so systemd can record boot completion
