@@ -143,7 +143,14 @@ func TestLinkEventsWakeOnALinkChange(t *testing.T) {
 	}
 	defer ev.close()
 
-	// Nothing changes: the wait ends at its limit, and says so.
+	// Nothing changes: the wait ends at its limit, and says so. A signal in
+	// the middle, such as the one the Go runtime sends to itself, does not
+	// end it.
+	tid := syscall.Gettid()
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_ = syscall.Tgkill(os.Getpid(), tid, syscall.SIGURG)
+	}()
 	start := time.Now()
 	if ev.wait(200 * time.Millisecond) {
 		t.Error("wait reported a change when there was none")
