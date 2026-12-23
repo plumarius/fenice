@@ -47,7 +47,7 @@ var (
 		{"cmd/feniced"},
 		{"internal/api/server"},
 		{"internal/core"},
-		{"internal/driver", "internal/network", "internal/store", "internal/backup", "internal/image"},
+		{"internal/driver", "internal/network", "internal/store", "internal/backup", "internal/image", "internal/dnsworker"},
 		leaves,
 	}
 	cliLine = [][]string{
