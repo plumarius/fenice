@@ -169,16 +169,19 @@ func (e *linkEvents) close() { _ = syscall.Close(e.fd) }
 // itself, so what the messages say does not matter.
 func (e *linkEvents) wait(max time.Duration) bool {
 	deadline := time.Now().Add(max)
-	tv := syscall.NsecToTimeval(max.Nanoseconds())
-	if tv.Sec == 0 && tv.Usec == 0 {
-		tv.Usec = 1 // zero would mean no limit
-	}
-	if err := syscall.SetsockoptTimeval(e.fd, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &tv); err != nil {
-		time.Sleep(time.Until(deadline))
-		return false
-	}
 	buf := make([]byte, 8192)
-	_, _, err := syscall.Recvfrom(e.fd, buf, 0)
+	err := error(syscall.EINTR)
+	// A signal ends the read early, also one that the Go runtime sends to
+	// itself. Then wait for the time that is left.
+	for left := max; err == syscall.EINTR && left > 0; left = time.Until(deadline) {
+		tv := syscall.NsecToTimeval(left.Nanoseconds())
+		if tv.Sec == 0 && tv.Usec == 0 {
+			tv.Usec = 1 // zero would mean no limit
+		}
+		if err = syscall.SetsockoptTimeval(e.fd, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &tv); err == nil {
+			_, _, err = syscall.Recvfrom(e.fd, buf, 0)
+		}
+	}
 	switch err {
 	case nil, syscall.ENOBUFS:
 		// ENOBUFS: the kernel dropped messages because the queue was full,
