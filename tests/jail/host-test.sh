@@ -645,6 +645,74 @@ verdict "12. vm-1 with --no-seccomp: $nt threads, and no thread passes the check
 vm stop 1 && gone 1
 verdict "12. vm-1: stop, nothing left"
 
+echo "== 13. The serial console's rate limiter (#163)"
+# Firecracker's limiter bounds what a guest can write to the Host through
+# its console. VM 1's fenice-flood unit (tests/jail/stage) writes to the
+# console in a loop for 10 s. A token bucket passes at most its size plus
+# the refill since it was made, at the VM's start: it adds the refill only
+# once it is empty, so time before the loop counts too. The control without
+# the limiter must pass more than that bound: else the loop is too slow to
+# prove anything.
+s_size=$(sed -n 's/^serial_size=//p' "$here/vm.sh")
+s_ms=$(sed -n 's/^serial_refill_ms=//p' "$here/vm.sh")
+check "13. vm.sh has the limiter's numbers (size $s_size bytes, refill $s_ms ms)" [ $((${s_size:-0} * ${s_ms:-0})) -gt 0 ]
+# dropped N: the bytes that the limiter of VM N dropped. Firecracker runs
+# with --metrics-path, and each flush appends one JSON line with the
+# counts since the flush before it.
+dropped() {
+	"$fcapi" "$(sock "$1")" PUT /actions '{"action_type":"FlushMetrics"}' >/dev/null &&
+		grep -o '"rate_limiter_dropped_bytes":[0-9]*' "$base/vm-$1/root/metrics" |
+		awk -F: '{ n += $2 } END { if (NR == 0) exit 1; print n }'
+}
+# guest_bytes: the bytes in the console file of VM 1 that the guest wrote.
+# Firecracker's own log lines go to the same file, but not through the
+# serial limiter.
+guest_bytes() {
+	gf=$logs/vm-1.$(cur 1).console
+	own=$(grep -a -o '20[0-9-]*T[0-9:.]* \[vm-1:.*' "$gf" | wc -c)
+	echo $(($(wc -c <"$gf") - own))
+}
+# flood: waits for the loop's first line and 10 s more. Sets wrote (the
+# guest's bytes since the start) and bound (the most that the limiter may
+# pass in that time).
+flood() {
+	within 60 console_has 1 'fenice-flood: begin' || return 1
+	sleep 10
+	wrote=$(guest_bytes)
+	ms=$((($("$fcapi" -now) - $(cat "$logs/vm-1.$(cur 1).t3")) / 1000000))
+	bound=$((s_size + ms * s_size / s_ms))
+}
+
+# A normal boot fits in the burst. measure waits for the last line that the
+# guest writes at boot, so the count covers all of it.
+out=$(VMSH_FC_ARGS='--metrics-path /metrics' vm measure 1 2>&1)
+verdict "13. vm-1: a normal boot with the limiter, measured"
+d=$(dropped 1)
+info "13. vm-1: the console of a normal boot has $(guest_bytes) bytes from the guest"
+check "13. vm-1: a normal boot loses no console text (dropped ${d:-unknown} bytes)" [ "${d:-1}" = 0 ]
+vm stop 1 && gone 1
+verdict "13. vm-1: stop, nothing left"
+
+p13=$(VMSH_BOOT_ARGS=fenice.flood=1 VMSH_FC_ARGS='--metrics-path /metrics' vm start 1)
+check "13. flood: vm-1 started, pids agree ($p13)" pids_agree 1 "$p13"
+flood
+verdict "13. flood: the guest's loop started"
+d=$(dropped 1)
+check "13. flood: the Host got ${wrote:-unknown} bytes from the guest, at most ${bound:-unknown}" [ "${wrote:-1}" -le "${bound:-0}" ]
+check "13. flood: the limiter dropped bytes (${d:-unknown})" [ "${d:-0}" -gt 0 ]
+vm stop 1 && gone 1
+verdict "13. flood: vm-1: stop, nothing left"
+
+wrote=
+bound=
+p13=$(VMSH_SERIAL=unlimited VMSH_BOOT_ARGS=fenice.flood=1 vm start 1)
+check "13. control: vm-1 without the limiter started, pids agree ($p13)" pids_agree 1 "$p13"
+flood
+verdict "13. control: the guest's loop started"
+check "13. control: without the limiter the same loop wrote ${wrote:-unknown} bytes, more than ${bound:-unknown}" [ "${wrote:-0}" -gt "${bound:-0}" ]
+vm stop 1 && gone 1
+verdict "13. control: vm-1: stop, nothing left"
+
 echo "== End"
 [ -z "$(ls "$base")" ] && [ -z "$(ls -d "$cgroups"/*/ 2>/dev/null)" ]
 verdict "nothing left in $base or $cgroups"

@@ -137,12 +137,16 @@ func usage(w io.Writer) {
 	say(w, "       fcapi -now\n")
 }
 
-// vmConfig is the subset of Firecracker's config JSON that vm.sh writes.
+// vmConfig is the subset of Firecracker's config JSON that vm.sh writes,
+// plus "serial", the body of PUT /serial. Firecracker does not read that key
+// from a config file (v1.18.0 src/vmm/src/resources.rs, serial_config is
+// serde(skip)), so only the API can set the console's rate limiter (#163).
 type vmConfig struct {
 	BootSource        json.RawMessage   `json:"boot-source"`
 	Drives            []json.RawMessage `json:"drives"`
 	NetworkInterfaces []json.RawMessage `json:"network-interfaces"`
 	MachineConfig     json.RawMessage   `json:"machine-config"`
+	Serial            json.RawMessage   `json:"serial"`
 }
 
 type apiStep struct {
@@ -190,10 +194,11 @@ func parseBootConfig(data []byte) ([]apiStep, error) {
 		}
 		steps = append(steps, apiStep{path: "/network-interfaces/" + meta.ID, body: string(raw)})
 	}
-	steps = append(steps,
-		apiStep{path: "/machine-config", body: string(cfg.MachineConfig)},
-		apiStep{path: "/actions", body: `{"action_type":"InstanceStart"}`},
-	)
+	steps = append(steps, apiStep{path: "/machine-config", body: string(cfg.MachineConfig)})
+	if len(cfg.Serial) != 0 {
+		steps = append(steps, apiStep{path: "/serial", body: string(cfg.Serial)})
+	}
+	steps = append(steps, apiStep{path: "/actions", body: `{"action_type":"InstanceStart"}`})
 	return steps, nil
 }
 

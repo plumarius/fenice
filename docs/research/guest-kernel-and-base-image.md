@@ -736,9 +736,9 @@ analysis. What this note adds:
   `test_boottime.py` lines 18 to 21), but not `i8042.nopnp`: Firecracker
   removed it from its default line because it breaks `SendCtrlAltDel` on
   ACPI guests, and the lab saw the same (`lab-verification.md` section
-  11). Do not add `cryptomgr.notests`
-  (`speed-and-efficiency.md`). E2B uses `i8042.nokbd`; fenice cannot,
-  because Ctrl-Alt-Del goes through the keyboard (`ci.config` line 7).
+  11). Add `cryptomgr.notests selinux=0 audit=0`: #163 measured about
+  280 ms less to the SSH banner (`speed-and-efficiency.md`). E2B uses
+  `i8042.nokbd`; fenice cannot, because Ctrl-Alt-Del goes through the keyboard (`ci.config` line 7).
 - **Firecracker's boot timer** (`--boot-timer`) logs "Guest-boot-time" when
   the guest writes 123 to a magic MMIO address
   (`resources/rebuild.sh` lines 69 to 80; `test_boottime.py` lines 33 to

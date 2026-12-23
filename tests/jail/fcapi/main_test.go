@@ -49,7 +49,8 @@ const sampleBootCfg = `{
   "boot-source": {"kernel_image_path": "/vmlinux", "boot_args": "console=ttyS0"},
   "drives": [{"drive_id": "rootfs", "path_on_host": "/rootfs.ext4", "is_root_device": true, "is_read_only": false}],
   "network-interfaces": [{"iface_id": "eth0", "host_dev_name": "tap0", "guest_mac": "06:00:0a:7a:01:02"}],
-  "machine-config": {"vcpu_count": 1, "mem_size_mib": 512}
+  "machine-config": {"vcpu_count": 1, "mem_size_mib": 512},
+  "serial": {"rate_limiter": {"size": 49152, "refill_time": 12000}}
 }`
 
 func TestRequest(t *testing.T) {
@@ -188,6 +189,7 @@ func TestBootSequence(t *testing.T) {
 		"PUT /drives/rootfs",
 		"PUT /network-interfaces/eth0",
 		"PUT /machine-config",
+		`PUT /serial {"rate_limiter": {"size": 49152, "refill_time": 12000}}`,
 		`PUT /actions {"action_type":"InstanceStart"}`,
 	}
 	mu.Lock()
@@ -276,9 +278,18 @@ func TestParseBootConfigErrors(t *testing.T) {
 	for _, s := range steps {
 		paths = append(paths, s.path)
 	}
-	want := []string{"/boot-source", "/drives/rootfs", "/network-interfaces/eth0", "/machine-config", "/actions"}
+	want := []string{"/boot-source", "/drives/rootfs", "/network-interfaces/eth0", "/machine-config", "/serial", "/actions"}
 	if !slices.Equal(paths, want) {
 		t.Errorf("paths = %v, want %v", paths, want)
+	}
+	steps, err = parseBootConfig([]byte(`{"boot-source":{},"machine-config":{}}`))
+	if err != nil {
+		t.Fatalf("parseBootConfig(no serial): %v", err)
+	}
+	for _, s := range steps {
+		if s.path == "/serial" {
+			t.Error("a config without serial gives a PUT /serial")
+		}
 	}
 }
 

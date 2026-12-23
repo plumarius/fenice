@@ -78,6 +78,8 @@
 # VMSH_FC_ARGS adds words to Firecracker's own arguments, such as
 # --no-seccomp, so host-test.sh can show that its seccomp check of every
 # thread can fail (section 12).
+# VMSH_SERIAL=unlimited leaves out the serial console's rate limiter, so
+# host-test.sh can show what the limiter stops (section 13).
 #
 # The kvm-pit thread (#164): KVM makes one kernel thread per VM, named
 # kvm-pit/<Firecracker's pid>, when the VM is built, and leaves it in the
@@ -127,8 +129,21 @@ pids_max=64
 jail_mib=16
 jail_inodes=256
 # No i8042.nopnp: it breaks SendCtrlAltDel (lab-verification.md section 11).
-# start adds ip= for the VM's network.
-boot_args='console=ttyS0 reboot=k panic=1 i8042.noaux i8042.nomux i8042.dumbkbd'
+# start adds ip= for the VM's network. quiet: each byte on the serial
+# console is a VM exit, and dmesg in the guest still has every message
+# (#163). console=ttyS0 stays, for fenice console. The last three skip the
+# crypto self-tests, SELinux (Debian installs no policy) and audit (no
+# auditd): about 280 ms less to the SSH banner on the test VM (#163). They
+# check or guard only the guest itself, which is no security layer for the
+# Host.
+boot_args='console=ttyS0 quiet reboot=k panic=1 i8042.noaux i8042.nomux i8042.dumbkbd cryptomgr.notests selinux=0 audit=0'
+# The rate limiter of the serial console (#163), a token bucket in bytes and
+# milliseconds: a burst of 48 KiB, then 4 KiB/s. Firecracker drops the bytes
+# over it. A guest writes about 3 KB at boot, and 37 KB without quiet. The
+# limiter bounds the console log on the Host, not the guest's CPU time,
+# which the cgroup bounds. host-test.sh reads both numbers from here.
+serial_size=49152
+serial_refill_ms=12000
 # iproute2 keeps a namespace made by "ip netns add" in this folder (its
 # Makefile's NETNS_RUN_DIR); setup-cgroup and net-init make /var/run a
 # link to /run (var_run).
@@ -636,6 +651,12 @@ start() {
 	cpus=${VMSH_CPUS:-$(cat /sys/devices/system/cpu/online)}
 	extra=${VMSH_BOOT_ARGS:+ $VMSH_BOOT_ARGS}
 	mem=$(((guest_mib + margin_mib) * 1024 * 1024))
+	case ${VMSH_SERIAL:-} in
+	'') serial=",
+  \"serial\": {\"rate_limiter\": {\"size\": $serial_size, \"refill_time\": $serial_refill_ms}}" ;;
+	unlimited) serial= ;;
+	*) die "$id: VMSH_SERIAL is \"$VMSH_SERIAL\", not empty or unlimited" ;;
+	esac
 
 	jail_up "size=${jail_mib}m,nr_inodes=$jail_inodes,mode=0700,nosuid" "$kernel" ro
 
@@ -651,7 +672,7 @@ start() {
   "boot-source": {"kernel_image_path": "/vmlinux", "boot_args": "$boot_args $ip_arg$extra"},
   "drives": [{"drive_id": "rootfs", "path_on_host": "/rootfs.ext4", "is_root_device": true, "is_read_only": false}],
   "network-interfaces": [{"iface_id": "eth0", "host_dev_name": "tap0", "guest_mac": "$mac"}],
-  "machine-config": {"vcpu_count": $vcpus, "mem_size_mib": $guest_mib}
+  "machine-config": {"vcpu_count": $vcpus, "mem_size_mib": $guest_mib}$serial
 }
 EOF
 	fi
@@ -1169,10 +1190,11 @@ EOF
 	# The guest's CLOCK_MONOTONIC misses about 1 s of real time on the test
 	# VM: it starts late, and early in boot it runs on the jiffies clock
 	# source while the kernel writes its buffered log to ttyS0 with
-	# interrupts off ("sched_clock: Marking stable" in the console shows
-	# the difference). So systemd-analyze's kernel time is too short, and
-	# the boot times to compare are the Host's t4 to t6. Both lines are
-	# printed so that the difference stays visible.
+	# interrupts off ("sched_clock: Marking stable" in the guest's dmesg
+	# shows the difference; quiet makes this part short). So
+	# systemd-analyze's kernel time is too short, and the boot times to
+	# compare are the Host's t4 to t6. Both lines are printed so that the
+	# difference stays visible.
 	ssh_us=$(extract_prefixed "$console" 'fenice-analyze:ssh-active-us:' | tail -n 1)
 	case $ssh_us in
 	'' | *[!0-9]*) die "$id: bad ssh.service ActiveEnterTimestampMonotonic: \"$ssh_us\"" ;;
